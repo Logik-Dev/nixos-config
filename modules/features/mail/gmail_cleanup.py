@@ -16,9 +16,13 @@ classé NOT_IMPORTANT par les deux modèles au seuil retenu ». `apply` met en
 quarantaine les candidats (`+X-GM-LABELS` puis sortie d'`\\Inbox`) après
 re-vérification anti-TOCTOU de l'`UIDVALIDITY`, de l'UID (re-résolution par
 `X-GM-MSGID`) et des protections, vérification post-action par re-fetch, une
-transaction SQLite par message et reprise idempotente après `^C`. Les phases
-`purge` et `rescue` restent des stubs ; elles seront remplies par les étapes
-suivantes sans changer cette entrée (`run`) ni la config.
+transaction SQLite par message et reprise idempotente après `^C`. La couche
+d'archive préalable à la purge est en place (`archive_for_purge`) : le message
+complet est relu en lecture seule (`BODY.PEEK[]`), compressé en `.eml.gz` de
+façon atomique et idempotente, puis vérifié ; une archive absente ou incomplète
+fait refuser la purge. Les phases `purge` et `rescue` restent des stubs ; elles
+seront remplies par les étapes suivantes sans changer cette entrée (`run`) ni la
+config.
 
 Usage :
     gmail-cleanup status
@@ -39,6 +43,7 @@ import email.utils
 import fcntl
 import fnmatch
 import functools
+import gzip
 import html
 import imaplib
 import json
@@ -52,6 +57,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import zlib
 from pathlib import Path
 
 PROG = "gmail-cleanup"
@@ -2887,6 +2893,127 @@ def phase_apply(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection)
     finally:
         close_imap(client)
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Archive .eml avant purge
+# ---------------------------------------------------------------------------
+
+# Message complet relu en lecture seule : `BODY.PEEK[]` ne pose pas \Seen.
+ARCHIVE_FETCH_ITEMS = "(UID BODY.PEEK[])"
+ARCHIVE_SUFFIX = ".eml.gz"
+ARCHIVE_TMP_SUFFIX = ".part"
+
+
+class ArchiveError(GmailCleanupError):
+    """Archive .eml absente, incomplète ou incohérente : purge refusée."""
+
+
+@dataclasses.dataclass(frozen=True)
+class ArchiveResult:
+    path: Path
+    size: int
+    created: bool
+
+
+def archive_path(cfg: Config, msgid) -> Path:
+    """Chemin `<archive_dir>/<X-GM-MSGID>.eml.gz` (msgid strictement numérique)."""
+    name = str(msgid)
+    if not name.isdigit():
+        raise ArchiveError(f"X-GM-MSGID inattendu {name!r} — archive refusée")
+    return cfg.archive_dir / f"{name}{ARCHIVE_SUFFIX}"
+
+
+def read_archive(path) -> bytes | None:
+    """Contenu décompressé, ou `None` si l'archive est absente ou tronquée."""
+    try:
+        with gzip.open(Path(path), "rb") as handle:
+            return handle.read()
+    except (OSError, EOFError, zlib.error):
+        return None
+
+
+def verify_archive(path, expected: bytes | None = None) -> bool:
+    """Archive lisible jusqu'au bout et, si `expected` est fourni, identique."""
+    content = read_archive(path)
+    if content is None:
+        return False
+    return expected is None or content == expected
+
+
+def write_archive(path, raw: bytes) -> None:
+    """Écrit l'archive en une passe atomique : fichier partiel, fsync, rename."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ARCHIVE_TMP_SUFFIX)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp, "wb") as handle:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=handle, mtime=0) as stream:
+                stream.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if read_archive(tmp) != raw:
+            raise ArchiveError(f"archive {tmp} incomplète après écriture")
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise ArchiveError(f"écriture de l'archive {path} impossible: {exc}") from exc
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def archive_message(cfg: Config, msgid, raw: bytes) -> ArchiveResult:
+    """Archive idempotente d'un message, refus si l'archive existante diffère.
+
+    Une archive conforme n'est jamais réécrite ; une archive présente mais
+    illisible, tronquée ou d'un autre contenu lève `ArchiveError` (purge
+    refusée, pas de réparation silencieuse).
+    """
+    path = archive_path(cfg, msgid)
+    if path.exists():
+        if not verify_archive(path, raw):
+            raise ArchiveError(f"archive {path} incomplète ou incohérente — purge refusée")
+        return ArchiveResult(path=path, size=len(raw), created=False)
+    write_archive(path, raw)
+    if not verify_archive(path, raw):
+        raise ArchiveError(f"archive {path} invérifiable après écriture — purge refusée")
+    return ArchiveResult(path=path, size=len(raw), created=True)
+
+
+def check_archive(cfg: Config, msgid) -> Path:
+    """Archive existante et complète, sinon `ArchiveError` (purge refusée)."""
+    path = archive_path(cfg, msgid)
+    if not verify_archive(path):
+        raise ArchiveError(f"archive {path} absente ou incomplète — purge refusée")
+    return path
+
+
+def fetch_raw_message(client, uid: int, *, sleep=time.sleep) -> bytes:
+    """Message complet en lecture seule (`BODY.PEEK[]`, sans poser \\Seen)."""
+    item = fetch_uid(client, uid, ARCHIVE_FETCH_ITEMS, sleep=sleep)
+    if item is None:
+        raise GmailCleanupError(f"FETCH BODY.PEEK[] sans réponse pour l'UID {uid}")
+    return item.header
+
+
+def archive_for_purge(
+    cfg: Config, client, msgid, uid: int, *, sleep=time.sleep
+) -> Path | None:
+    """Archive vérifiée d'un message juste avant purge, sinon `None`.
+
+    Récupère le message complet en lecture seule puis l'archive de façon
+    idempotente. Toute erreur (msgid invalide, FETCH impossible, écriture ou
+    vérification en échec) est journalisée et renvoie `None` : l'appelant doit
+    alors refuser la purge du message.
+    """
+    try:
+        raw = fetch_raw_message(client, uid, sleep=sleep)
+        return archive_message(cfg, msgid, raw).path
+    except GmailCleanupError as exc:
+        log_error(f"purge: {msgid} refusé — archive .eml: {exc}")
+        return None
 
 
 # ---------------------------------------------------------------------------

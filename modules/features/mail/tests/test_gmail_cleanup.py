@@ -31,6 +31,7 @@ from gmail_cleanup import (
     SCAN_QUERY,
     SCHEMA_VERSION,
     SWEEP_THRESHOLDS,
+    ArchiveError,
     Config,
     ConfigError,
     FileLock,
@@ -43,14 +44,19 @@ from gmail_cleanup import (
     StateError,
     StopRequested,
     analyze_message,
+    archive_for_purge,
+    archive_message,
+    archive_path,
     bodystructure,
     build_sample,
+    check_archive,
     check_mutation_allowed,
     combine_verdicts,
     connect,
     detect_host,
     extract_body,
     fetch_model_digests,
+    fetch_raw_message,
     get_meta,
     header_addresses,
     header_sender,
@@ -70,6 +76,7 @@ from gmail_cleanup import (
     parse_special_use,
     parse_verdict,
     protection_layer,
+    read_archive,
     read_secret,
     recompute_decisions,
     request_stop,
@@ -85,6 +92,8 @@ from gmail_cleanup import (
     select_text_part,
     set_meta,
     strip_html,
+    verify_archive,
+    write_archive,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -292,7 +301,16 @@ def make_message(
     size=1000,
     has_pdf=False,
     structure=None,
+    raw=None,
 ):
+    if raw is None:
+        raw = (
+            f"From: {from_addr}\r\n"
+            f"Subject: {subject}\r\n"
+            "Date: Thu, 02 Oct 2020 12:00:00 +0000\r\n"
+            "\r\n"
+            "Corps du message.\r\n"
+        ).encode("utf-8")
     return {
         "uid": uid,
         "msgid": str(msgid) if msgid is not None else str(1000 + uid),
@@ -308,6 +326,7 @@ def make_message(
         "size": size,
         "has_pdf": has_pdf,
         "structure": structure,
+        "raw": raw,
     }
 
 
@@ -478,6 +497,8 @@ class FakeImap:
         requested = [by_uid[int(token)] for token in idset.split(",") if int(token) in by_uid]
         if "BODYSTRUCTURE" in items:
             return "OK", [self._structure(message) for message in requested]
+        if "BODY.PEEK[]" in items:
+            return "OK", self._raw_items(requested)
         if "HEADER.FIELDS (TO CC)" in items:
             return "OK", self._literal_items(requested, "BODY[HEADER.FIELDS (TO CC)]", ("To", "Cc"))
         if "HEADER.FIELDS (FROM)" in items:
@@ -493,6 +514,14 @@ class FakeImap:
         for message in messages:
             header = self._header(message, fields)
             data.append((self._prefix(message, body_key, len(header)), header))
+            data.append(b")")
+        return data
+
+    def _raw_items(self, messages):
+        data = []
+        for message in messages:
+            raw = message["raw"]
+            data.append((self._prefix(message, "BODY[]", len(raw)), raw))
             data.append(b")")
         return data
 
@@ -2269,6 +2298,137 @@ class ApplyPhaseTest(unittest.TestCase):
         self.assertEqual(len(client.store_calls(uid=1)), 2)
         self.assertIsNone(self.action("1002")["action"])
         self.assertIsNone(self.action("1003")["action"])
+
+
+class ArchiveTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.cfg = make_config(
+            state_dir=self.root,
+            archive_dir=self.root / "archive",
+        )
+        self.raw = (
+            b"From: promo@example.com\r\n"
+            b"Subject: Soldes\r\n"
+            b"\r\n"
+            b"Corps du message.\r\n"
+        )
+
+    def selected_client(self, messages):
+        client = make_client(all_messages=messages)
+        client.select(ALL_TOKEN, readonly=True)
+        return client
+
+    def test_archive_path_is_msgid_based_and_safe(self):
+        self.assertEqual(
+            archive_path(self.cfg, "12345"),
+            self.root / "archive" / "12345.eml.gz",
+        )
+        for bad in ("../escape", "12/34", "abc", ""):
+            with self.subTest(msgid=bad):
+                with self.assertRaises(ArchiveError):
+                    archive_path(self.cfg, bad)
+
+    def test_archive_roundtrip_and_verification(self):
+        result = archive_message(self.cfg, "12345", self.raw)
+        self.assertTrue(result.created)
+        self.assertEqual(result.size, len(self.raw))
+        self.assertEqual(result.path, self.root / "archive" / "12345.eml.gz")
+        self.assertEqual(read_archive(result.path), self.raw)
+        self.assertTrue(verify_archive(result.path, self.raw))
+        self.assertTrue(verify_archive(result.path))
+        self.assertEqual(check_archive(self.cfg, "12345"), result.path)
+
+    def test_conforme_archive_is_never_rewritten(self):
+        first = archive_message(self.cfg, "1", self.raw)
+        with mock.patch.object(gmail_cleanup, "write_archive") as writer:
+            second = archive_message(self.cfg, "1", self.raw)
+        writer.assert_not_called()
+        self.assertFalse(second.created)
+        self.assertEqual(second.path, first.path)
+        self.assertEqual(read_archive(second.path), self.raw)
+
+    def test_missing_archive_refused(self):
+        with self.assertRaises(ArchiveError):
+            check_archive(self.cfg, "404")
+
+    def test_truncated_archive_refused_and_left_untouched(self):
+        path = archive_path(self.cfg, "1")
+        write_archive(path, self.raw)
+        truncated = path.read_bytes()[: len(path.read_bytes()) // 2]
+        path.write_bytes(truncated)
+        self.assertFalse(verify_archive(path))
+        with self.assertRaises(ArchiveError):
+            check_archive(self.cfg, "1")
+        with self.assertRaises(ArchiveError):
+            archive_message(self.cfg, "1", self.raw)
+        self.assertEqual(path.read_bytes(), truncated)
+
+    def test_archive_of_another_message_refused(self):
+        path = archive_path(self.cfg, "1")
+        write_archive(path, b"un autre message\r\n")
+        with self.assertRaises(ArchiveError):
+            archive_message(self.cfg, "1", self.raw)
+        self.assertEqual(read_archive(path), b"un autre message\r\n")
+
+    def test_write_is_atomic_and_leaves_no_partial_file(self):
+        result = archive_message(self.cfg, "1", self.raw)
+        leftovers = sorted(
+            entry.name
+            for entry in result.path.parent.iterdir()
+            if entry.name != result.path.name
+        )
+        self.assertEqual(leftovers, [])
+
+    def test_write_failure_is_archive_error(self):
+        with mock.patch.object(
+            gmail_cleanup.gzip, "GzipFile", side_effect=OSError("disque plein")
+        ):
+            with self.assertRaises(ArchiveError):
+                archive_message(self.cfg, "1", self.raw)
+        self.assertFalse(archive_path(self.cfg, "1").exists())
+
+    def test_fetch_raw_message_uses_body_peek(self):
+        client = self.selected_client([make_message(7, msgid="77", raw=self.raw)])
+        self.assertEqual(fetch_raw_message(client, 7), self.raw)
+        fetches = [
+            args
+            for _, command, args in client.calls
+            if command == "FETCH" and "BODY.PEEK[]" in args[1]
+        ]
+        self.assertEqual(len(fetches), 1)
+        self.assertEqual(client.store_calls(), [])
+
+    def test_archive_for_purge_archives_readonly_message(self):
+        client = self.selected_client([make_message(7, msgid="77", raw=self.raw)])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            path = archive_for_purge(self.cfg, client, "77", 7)
+        self.assertEqual(path, archive_path(self.cfg, "77"))
+        self.assertEqual(read_archive(path), self.raw)
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(client.store_calls(), [])
+
+    def test_archive_for_purge_refuses_missing_message(self):
+        client = self.selected_client([])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertIsNone(archive_for_purge(self.cfg, client, "77", 7))
+        self.assertIn("refusé", err.getvalue())
+        self.assertFalse(archive_path(self.cfg, "77").exists())
+
+    def test_archive_for_purge_refuses_incomplete_archive(self):
+        path = archive_path(self.cfg, "77")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"archive tronquee")
+        client = self.selected_client([make_message(7, msgid="77", raw=self.raw)])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertIsNone(archive_for_purge(self.cfg, client, "77", 7))
+        self.assertIn("refusé", err.getvalue())
+        self.assertEqual(path.read_bytes(), b"archive tronquee")
 
 
 class RunTest(unittest.TestCase):
