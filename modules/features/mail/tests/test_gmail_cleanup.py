@@ -6,6 +6,7 @@ ou via le check Nix `gmail-cleanup`.
 
 import contextlib
 import email
+import imaplib
 import io
 import json
 import os
@@ -21,11 +22,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import gmail_cleanup
 from gmail_cleanup import (
     DEFAULT_WHITELIST,
+    SCAN_QUERY,
     SCHEMA_VERSION,
     Config,
     ConfigError,
     FileLock,
+    GmailCleanupError,
     LockError,
+    ScanRecord,
     StateError,
     StopRequested,
     analyze_message,
@@ -34,14 +38,26 @@ from gmail_cleanup import (
     detect_host,
     extract_body,
     get_meta,
+    header_addresses,
+    header_sender,
     load_config,
+    load_protected_senders,
+    load_sent_threads,
     load_whitelist,
     migrate,
     open_db,
     parse_args,
+    parse_fetch_item,
+    parse_fetch_response,
+    parse_internaldate,
+    parse_special_use,
+    protection_layer,
+    read_secret,
     request_stop,
     reset_signal_handlers,
+    resolve_special_use,
     run,
+    run_scan,
     select_text_part,
     set_meta,
     strip_html,
@@ -102,6 +118,244 @@ def make_config(**overrides) -> Config:
     }
     values.update(overrides)
     return Config(**values)
+
+
+# ---------------------------------------------------------------------------
+# Double IMAP : reproduit les réponses d'imaplib (littéraux compris)
+# ---------------------------------------------------------------------------
+
+ALL_TOKEN = '"[Gmail]/Tous les messages"'
+SENT_TOKEN = '"[Gmail]/Messages envoyes"'
+TRASH_TOKEN = '"[Gmail]/Corbeille"'
+IMPORTANT_TOKEN = '"[Gmail]/Importants"'
+STARRED_TOKEN = '"[Gmail]/Suivis"'
+
+LIST_LINES = [
+    b'(\\HasNoChildren \\All) "/" "[Gmail]/Tous les messages"',
+    b'(\\HasNoChildren \\Sent) "/" "[Gmail]/Messages envoyes"',
+    b'(\\HasNoChildren \\Trash) "/" "[Gmail]/Corbeille"',
+    b'(\\HasNoChildren \\Important) "/" "[Gmail]/Importants"',
+    b'(\\HasNoChildren \\Starred) "/" "[Gmail]/Suivis"',
+    b'(\\HasNoChildren) "/" "INBOX"',
+]
+
+
+def make_message(
+    uid,
+    *,
+    msgid=None,
+    threadid=None,
+    from_addr="promo@example.com",
+    from_name="",
+    subject="Sujet",
+    to=(),
+    cc=(),
+    labels=(),
+    flags=(),
+    internaldate="02-Oct-2020 12:00:00 +0000",
+    size=1000,
+    has_pdf=False,
+    structure=None,
+):
+    return {
+        "uid": uid,
+        "msgid": str(msgid) if msgid is not None else str(1000 + uid),
+        "threadid": str(threadid) if threadid is not None else str(500 + uid),
+        "from_addr": from_addr,
+        "from_name": from_name,
+        "subject": subject,
+        "to": list(to),
+        "cc": list(cc),
+        "labels": tuple(labels),
+        "flags": tuple(flags),
+        "internaldate": internaldate,
+        "size": size,
+        "has_pdf": has_pdf,
+        "structure": structure,
+    }
+
+
+class FakeMailbox:
+    def __init__(self, name, messages=(), uidvalidity=42):
+        self.name = name
+        self.uidvalidity = uidvalidity
+        self.messages = [dict(message) for message in messages]
+
+    @property
+    def uids(self):
+        return [message["uid"] for message in self.messages]
+
+
+class FakeImap:
+    """Client minimal au contrat imaplib, programmable et inspectable."""
+
+    def __init__(
+        self,
+        mailboxes,
+        *,
+        capabilities=("IMAP4REV1", "X-GM-EXT-1"),
+        list_lines=None,
+        login_error=None,
+    ):
+        self.mailboxes = dict(mailboxes)
+        self.capabilities = tuple(capabilities)
+        self.list_lines = list(LIST_LINES if list_lines is None else list_lines)
+        self.login_error = login_error
+        self.selected = None
+        self.readonly = None
+        self.calls = []
+        self.login_args = None
+        self.logged_out = False
+        self.overquota_remaining = 0
+
+    def login(self, user, password):
+        if self.login_error:
+            raise imaplib.IMAP4.error(self.login_error)
+        self.login_args = (user, password)
+        return "OK", [b"connexion acceptee"]
+
+    def capability(self):
+        return "OK", [b" ".join(capability.encode() for capability in self.capabilities)]
+
+    def list(self):
+        return "OK", [
+            line.encode("utf-8") if isinstance(line, str) else line for line in self.list_lines
+        ]
+
+    def select(self, mailbox, readonly=False):
+        self.calls.append(("SELECT", mailbox, readonly))
+        if mailbox not in self.mailboxes:
+            return "NO", [b"no such mailbox"]
+        self.selected = mailbox
+        self.readonly = readonly
+        return "OK", [str(len(self.mailboxes[mailbox].uids)).encode()]
+
+    def response(self, code):
+        if code == "UIDVALIDITY" and self.selected is not None:
+            return "UIDVALIDITY", [str(self.mailboxes[self.selected].uidvalidity).encode()]
+        return None, [None]
+
+    def logout(self):
+        self.logged_out = True
+        return "BYE", [b"au revoir"]
+
+    def uid(self, command, *args):
+        args = tuple(arg for arg in args if arg is not None)
+        self.calls.append(("UID", command, args))
+        if command == "SEARCH":
+            return self._search(args)
+        if command == "FETCH":
+            return self._fetch(args)
+        raise AssertionError(f"commande UID inattendue: {command} {args}")
+
+    def search_calls(self, key=None):
+        return [
+            args
+            for _, command, args in self.calls
+            if command == "SEARCH" and (key is None or (args and args[0] == key))
+        ]
+
+    def _selected(self):
+        if self.selected is None:
+            raise AssertionError("aucune boîte sélectionnée")
+        return self.mailboxes[self.selected]
+
+    def _search(self, args):
+        mailbox = self._selected()
+        if args and args[0] == "X-GM-RAW":
+            return "OK", [b" ".join(str(uid).encode() for uid in mailbox.uids)]
+        if args == ("ALL",):
+            return "OK", [b" ".join(str(uid).encode() for uid in mailbox.uids)]
+        raise AssertionError(f"critères SEARCH inattendus: {args}")
+
+    def _fetch(self, args):
+        idset, items = args
+        if self.overquota_remaining and "X-GM-MSGID" in items:
+            self.overquota_remaining -= 1
+            raise imaplib.IMAP4.error("[OVERQUOTA] Too many messages")
+        mailbox = self._selected()
+        by_uid = {message["uid"]: message for message in mailbox.messages}
+        requested = [by_uid[int(token)] for token in idset.split(",") if int(token) in by_uid]
+        if "BODYSTRUCTURE" in items:
+            return "OK", [self._structure(message) for message in requested]
+        if "HEADER.FIELDS (TO CC)" in items:
+            return "OK", self._literal_items(requested, "BODY[HEADER.FIELDS (TO CC)]", ("To", "Cc"))
+        if "HEADER.FIELDS (FROM)" in items:
+            return "OK", self._literal_items(requested, "BODY[HEADER.FIELDS (FROM)]", ("From",))
+        if "X-GM-MSGID" in items:
+            return "OK", self._literal_items(
+                requested, "BODY[HEADER.FIELDS (FROM SUBJECT DATE)]", ("From", "Subject", "Date")
+            )
+        raise AssertionError(f"items FETCH inattendus: {items}")
+
+    def _literal_items(self, messages, body_key, fields):
+        data = []
+        for message in messages:
+            header = self._header(message, fields)
+            data.append((self._prefix(message, body_key, len(header)), header))
+            data.append(b")")
+        return data
+
+    def _prefix(self, message, body_key, literal_length):
+        labels = " ".join(
+            label if label.startswith("\\") else f'"{label}"' for label in message["labels"]
+        )
+        fields = [
+            f"UID {message['uid']}",
+            f"RFC822.SIZE {message['size']}",
+            f'INTERNALDATE "{message["internaldate"]}"',
+            f"FLAGS ({' '.join(message['flags'])})",
+            f"X-GM-MSGID {message['msgid']}",
+            f"X-GM-THRID {message['threadid']}",
+            f"X-GM-LABELS ({labels})",
+            f"{body_key} {{{literal_length}}}",
+        ]
+        return f"1 ({' '.join(fields)}".encode()
+
+    def _structure(self, message):
+        structure = message.get("structure")
+        if structure is None:
+            structure = (
+                '("APPLICATION" "PDF" ("NAME" "facture.pdf"))'
+                if message.get("has_pdf")
+                else '("TEXT" "PLAIN" ("CHARSET" "UTF-8"))'
+            )
+        return f"1 (UID {message['uid']} BODYSTRUCTURE {structure})".encode()
+
+    def _header(self, message, fields):
+        lines = []
+        if "From" in fields:
+            if message.get("from_name"):
+                lines.append(f'From: "{message["from_name"]}" <{message["from_addr"]}>')
+            else:
+                lines.append(f'From: {message["from_addr"]}')
+        if "Subject" in fields:
+            lines.append(f'Subject: {message["subject"]}')
+        if "Date" in fields:
+            lines.append("Date: Thu, 02 Oct 2020 12:00:00 +0000")
+        if "To" in fields and message.get("to"):
+            lines.append("To: " + ", ".join(message["to"]))
+        if "Cc" in fields and message.get("cc"):
+            lines.append("Cc: " + ", ".join(message["cc"]))
+        return ("\r\n".join(lines) + "\r\n\r\n").encode()
+
+
+def make_client(
+    *,
+    all_messages=(),
+    sent_messages=(),
+    important_messages=(),
+    starred_messages=(),
+    **kwargs,
+):
+    mailboxes = {
+        ALL_TOKEN: FakeMailbox(ALL_TOKEN, all_messages),
+        SENT_TOKEN: FakeMailbox(SENT_TOKEN, sent_messages),
+        TRASH_TOKEN: FakeMailbox(TRASH_TOKEN),
+        IMPORTANT_TOKEN: FakeMailbox(IMPORTANT_TOKEN, important_messages),
+        STARRED_TOKEN: FakeMailbox(STARRED_TOKEN, starred_messages),
+    }
+    return FakeImap(mailboxes, **kwargs)
 
 
 class ParserTest(unittest.TestCase):
@@ -249,6 +503,26 @@ class ConfigTest(unittest.TestCase):
             load_config(
                 parse_args(["--host", "hyper", "status"]),
                 env={"GMAIL_CLEANUP_PROTECT_PDF": "peut-être"},
+            )
+
+    def test_scan_budget_env_and_cli(self):
+        default = load_config(
+            parse_args(["--host", "hyper", "scan"]), env={"GMAIL_CLEANUP_HOST": "hyper"}
+        )
+        self.assertEqual(default.scan_budget_bytes, gmail_cleanup.DEFAULT_SCAN_BUDGET_BYTES)
+        env = load_config(
+            parse_args(["--host", "hyper", "scan"]),
+            env={"GMAIL_CLEANUP_SCAN_BUDGET_BYTES": "4096"},
+        )
+        self.assertEqual(env.scan_budget_bytes, 4096)
+        cli = load_config(
+            parse_args(["--host", "hyper", "scan", "--max-bytes", "12"]), env={}
+        )
+        self.assertEqual(cli.scan_budget_bytes, 12)
+        with self.assertRaises(ConfigError):
+            load_config(
+                parse_args(["--host", "hyper", "scan"]),
+                env={"GMAIL_CLEANUP_SCAN_BUDGET_BYTES": "-1"},
             )
 
 
@@ -461,6 +735,13 @@ class StateTest(unittest.TestCase):
         columns = {row[1] for row in conn.execute("PRAGMA table_info(messages)")}
         self.assertLessEqual(EXPECTED_MESSAGE_COLUMNS, columns)
 
+    def test_protected_senders_table(self):
+        conn = connect(self.db)
+        self.addCleanup(conn.close)
+        migrate(conn)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(protected_senders)")}
+        self.assertLessEqual({"addr", "protected_by", "refreshed_at"}, columns)
+
     def test_future_version_refused(self):
         conn = connect(self.db)
         self.addCleanup(conn.close)
@@ -530,15 +811,332 @@ class SignalTest(unittest.TestCase):
         self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
 
 
+class SpecialUseTest(unittest.TestCase):
+    def test_parse_list_response(self):
+        found = parse_special_use(LIST_LINES)
+        self.assertEqual(found["\\All"], ALL_TOKEN)
+        self.assertEqual(found["\\Trash"], TRASH_TOKEN)
+        self.assertEqual(found["\\Sent"], SENT_TOKEN)
+        self.assertEqual(found["\\Important"], IMPORTANT_TOKEN)
+        self.assertEqual(found["\\Starred"], STARRED_TOKEN)
+
+    def test_flagged_alias_and_ignored_lines(self):
+        lines = [line.replace(b"\\Starred", b"\\Flagged") for line in LIST_LINES]
+        lines.append(b"ligne invalide")
+        found = parse_special_use(lines)
+        self.assertEqual(found["\\Starred"], STARRED_TOKEN)
+
+    def test_resolve_requires_all_folders(self):
+        client = FakeImap(
+            {ALL_TOKEN: FakeMailbox(ALL_TOKEN)},
+            list_lines=[line for line in LIST_LINES if b"\\Trash" not in line],
+        )
+        with self.assertRaises(GmailCleanupError) as ctx:
+            resolve_special_use(client)
+        self.assertIn("\\Trash", str(ctx.exception))
+
+
+class ImapConnectionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = make_config(state_dir=Path(self.tmp.name))
+
+    def test_requires_x_gm_ext(self):
+        client = make_client(capabilities=("IMAP4REV1",))
+        with self.assertRaises(GmailCleanupError) as ctx:
+            gmail_cleanup.open_imap(self.cfg, "pw", factory=lambda *a, **k: client)
+        self.assertIn("X-GM-EXT-1", str(ctx.exception))
+        self.assertTrue(client.logged_out)
+
+    def test_rejects_bad_login(self):
+        client = make_client(login_error="AUTHENTICATIONFAILED")
+        with self.assertRaises(GmailCleanupError) as ctx:
+            gmail_cleanup.open_imap(self.cfg, "pw", factory=lambda *a, **k: client)
+        self.assertIn("refusée", str(ctx.exception))
+        self.assertTrue(client.logged_out)
+
+    def test_logs_in_and_returns_client(self):
+        client = make_client()
+        opened = gmail_cleanup.open_imap(self.cfg, "pw", factory=lambda *a, **k: client)
+        self.assertIs(opened, client)
+        self.assertEqual(client.login_args, (self.cfg.account, "pw"))
+
+    def test_read_secret_strips_whitespace(self):
+        path = Path(self.tmp.name) / "secret"
+        path.write_text("abcd efgh\nijkl mnop\n", encoding="utf-8")
+        self.assertEqual(read_secret(path), "abcdefghijklmnop")
+
+    def test_read_secret_missing(self):
+        with self.assertRaises(GmailCleanupError):
+            read_secret(Path(self.tmp.name) / "absent")
+
+
+class FetchParsingTest(unittest.TestCase):
+    def test_labels_with_spaces_and_parentheses(self):
+        meta = (
+            b'1 (UID 42 RFC822.SIZE 128 INTERNALDATE "02-Oct-2020 12:00:00 +0000" '
+            b"FLAGS (\\Seen \\Important) X-GM-MSGID 999 X-GM-THRID 888 "
+            b'X-GM-LABELS (\\Inbox "AI-cleanup/Quarantine" "Factures (2024)") '
+            b"BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {30}"
+        )
+        item = parse_fetch_item(meta, b"x" * 30)
+        self.assertEqual(item.uid, 42)
+        self.assertEqual(item.msgid, "999")
+        self.assertEqual(item.threadid, "888")
+        self.assertEqual(item.size, 128)
+        self.assertEqual(item.labels, ("\\Inbox", "AI-cleanup/Quarantine", "Factures (2024)"))
+        self.assertEqual(item.flags, ("\\Seen", "\\Important"))
+        self.assertEqual(item.bytes_read, len(meta) + 30)
+
+    def test_response_skips_closing_paren_and_garbage(self):
+        data = [
+            (b"1 (UID 7 X-GM-MSGID 8 X-GM-THRID 9 BODY[...] {0}", b""),
+            b")",
+            b"",
+        ]
+        items = parse_fetch_response(data)
+        self.assertEqual([item.uid for item in items], [7])
+
+    def test_internaldate_epoch(self):
+        self.assertEqual(
+            parse_internaldate(b'1 (UID 1 INTERNALDATE "02-Oct-2020 12:00:00 +0000")'),
+            1601640000,
+        )
+        self.assertIsNone(parse_internaldate(b"1 (UID 1)"))
+
+    def test_header_helpers(self):
+        header = (
+            b'From: "Prenom Nom" <A@Example.FR>\r\n'
+            b"To: un@example.fr, deux@example.fr\r\n"
+            b"Cc: trois@example.fr\r\n\r\n"
+        )
+        self.assertEqual(
+            header_addresses(header, ("To", "Cc")),
+            ["un@example.fr", "deux@example.fr", "trois@example.fr"],
+        )
+        self.assertEqual(header_sender(header), ("a@example.fr", "Prenom Nom"))
+
+
+class ScanPhaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.conn = connect(self.root / "state.db")
+        self.addCleanup(self.conn.close)
+        migrate(self.conn)
+        self.cfg = make_config(
+            state_dir=self.root,
+            whitelist_dir=self.root / "whitelist.d",
+            nix_whitelist_path=self.root / "whitelist.json",
+        )
+        self.scan_args = parse_args(["--host", "hyper", "scan"])
+        self.dry_args = parse_args(["--host", "hyper", "scan", "--dry-run"])
+
+    def run_phase(self, client, *, args=None, cfg=None, **kwargs):
+        return run_scan(cfg or self.cfg, args or self.scan_args, self.conn, client, **kwargs)
+
+    def rows(self):
+        return {row["msgid"]: row for row in self.conn.execute("SELECT * FROM messages")}
+
+    def limited_cfg(self, scan_limit, **overrides):
+        return make_config(
+            state_dir=self.root,
+            whitelist_dir=self.root / "whitelist.d",
+            nix_whitelist_path=self.root / "whitelist.json",
+            limits={"scan": scan_limit, "classify": 10, "apply": 0, "purge": 10},
+            **overrides,
+        )
+
+    def test_scan_targets_all_mail_with_gmail_query(self):
+        client = make_client(all_messages=[make_message(1)])
+        self.run_phase(client)
+        raw_searches = client.search_calls("X-GM-RAW")
+        self.assertEqual(len(raw_searches), 1)
+        self.assertEqual(raw_searches[0], ("X-GM-RAW", f'"{SCAN_QUERY}"'))
+        self.assertNotIn("in:anywhere", SCAN_QUERY)
+        selected = [call[1] for call in client.calls if call[0] == "SELECT"]
+        self.assertEqual(selected, [SENT_TOKEN, IMPORTANT_TOKEN, STARRED_TOKEN, ALL_TOKEN])
+        self.assertTrue(all(call[2] for call in client.calls if call[0] == "SELECT"))
+
+    def test_scan_classifies_and_stores_pending(self):
+        client = make_client(
+            all_messages=[
+                make_message(1, from_addr="promo@example.com"),
+                make_message(2, from_addr="service@impots.gouv.fr"),
+                make_message(3, from_addr="ami@example.net", threadid="500"),
+                make_message(4, from_addr="known@corp.fr"),
+                make_message(5, from_addr="vic@example.com", labels=("\\Important",)),
+                make_message(6, from_addr="fact@boutique.com", has_pdf=True),
+            ],
+            sent_messages=[make_message(90, threadid="500", to=["destinataire@example.org"])],
+            important_messages=[make_message(91, from_addr="known@corp.fr")],
+        )
+        stats = self.run_phase(client)
+        rows = self.rows()
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(stats.processed, 6)
+        self.assertEqual(stats.protected, 5)
+        self.assertEqual(stats.candidates, 1)
+        self.assertEqual(stats.layers["pdf"], 1)
+
+        candidate = rows["1001"]
+        self.assertEqual(candidate["protected"], 0)
+        self.assertIsNone(candidate["decision"])
+        self.assertEqual(rows["1002"]["protected_by"], "defaults")
+        self.assertEqual(rows["1003"]["protected_by"], "sent")
+        self.assertEqual(rows["1004"]["protected_by"], "senders")
+        self.assertEqual(rows["1005"]["protected_by"], "important")
+        self.assertEqual(rows["1006"]["protected_by"], "pdf")
+        self.assertEqual(rows["1006"]["has_pdf"], 1)
+        self.assertEqual(candidate["subject"], "Sujet")
+        self.assertEqual(candidate["uidvalidity"], 42)
+
+    def test_scan_persists_sent_threads_and_registry(self):
+        client = make_client(
+            all_messages=[make_message(1, from_addr="ami@example.net", threadid="777")],
+            sent_messages=[
+                make_message(
+                    90,
+                    threadid="777",
+                    to=["destinataire@example.org"],
+                    cc=["copie@example.net"],
+                )
+            ],
+            starred_messages=[make_message(91, from_addr="star@example.com")],
+        )
+        self.run_phase(client)
+        self.assertIn("777", load_sent_threads(self.conn))
+        registry = load_protected_senders(self.conn)
+        self.assertEqual(registry["destinataire@example.org"], "sent")
+        self.assertEqual(registry["copie@example.net"], "sent")
+        self.assertEqual(registry["star@example.com"], "starred")
+        row = self.conn.execute(
+            "SELECT protected_by FROM messages WHERE msgid = ?", ("1001",)
+        ).fetchone()
+        self.assertEqual(row["protected_by"], "sent")
+
+    def test_scan_resumes_after_limit(self):
+        client = make_client(all_messages=[make_message(uid) for uid in range(1, 5)])
+        cfg = self.limited_cfg(2)
+        first = self.run_phase(client, cfg=cfg)
+        self.assertEqual(first.processed, 2)
+        cursor = json.loads(get_meta(self.conn, "scan_cursor"))
+        self.assertEqual(cursor["last_uid"], 2)
+        second = self.run_phase(client, cfg=cfg)
+        self.assertEqual(second.processed, 2)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 4)
+        cursor = json.loads(get_meta(self.conn, "scan_cursor"))
+        self.assertEqual(cursor["last_uid"], 0)
+
+    def test_scan_restarts_when_uidvalidity_changes(self):
+        client = make_client(all_messages=[make_message(uid) for uid in range(1, 5)])
+        cfg = self.limited_cfg(2)
+        self.run_phase(client, cfg=cfg)
+        set_meta(self.conn, "scan_cursor", json.dumps({"uidvalidity": 1, "last_uid": 4}))
+        stats = self.run_phase(client, cfg=cfg)
+        self.assertEqual(stats.total, 4)
+        self.assertEqual(stats.processed, 2)
+
+    def test_scan_stops_on_byte_budget(self):
+        client = make_client(all_messages=[make_message(uid) for uid in range(1, 5)])
+        with mock.patch.object(gmail_cleanup, "IMAP_BATCH", 2):
+            stats = self.run_phase(client, cfg=self.limited_cfg(0, scan_budget_bytes=1))
+        self.assertEqual(stats.stopped, "budget")
+        self.assertEqual(stats.processed, 2)
+        cursor = json.loads(get_meta(self.conn, "scan_cursor"))
+        self.assertEqual(cursor["last_uid"], 2)
+
+    def test_scan_backs_off_on_overquota(self):
+        client = make_client(all_messages=[make_message(1)])
+        client.overquota_remaining = 2
+        sleeps = []
+        stats = self.run_phase(client, sleep=sleeps.append)
+        self.assertEqual(sleeps, [5.0, 10.0])
+        self.assertEqual(stats.processed, 1)
+
+    def test_scan_dry_run_writes_nothing(self):
+        client = make_client(
+            all_messages=[make_message(1)],
+            sent_messages=[make_message(90, to=["destinataire@example.org"])],
+        )
+        stats = self.run_phase(client, args=self.dry_args)
+        self.assertEqual(stats.processed, 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sent_threads").fetchone()[0], 0)
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM protected_senders").fetchone()[0], 0
+        )
+        self.assertIsNone(get_meta(self.conn, "scan_cursor"))
+        self.assertIsNone(get_meta(self.conn, "last_scan"))
+
+    def test_scan_reports_volume_estimate(self):
+        client = make_client(
+            all_messages=[
+                make_message(1),
+                make_message(2, from_addr="service@impots.gouv.fr"),
+            ]
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.run_phase(client, args=self.dry_args)
+        text = out.getvalue()
+        self.assertIn("message(s) ciblé(s)", text)
+        self.assertIn("protégés 1", text)
+        self.assertIn("candidats 1", text)
+        self.assertIn("estimation totale", text)
+        self.assertIn("dry-run", text)
+
+    def test_protection_layer_priority(self):
+        whitelist = load_whitelist(self.cfg)
+        base = {
+            "uid": 1,
+            "msgid": "1",
+            "threadid": "10",
+            "size": 100,
+            "internaldate": None,
+            "flags": (),
+            "labels": (),
+            "from_addr": "promo@example.com",
+            "from_name": "",
+            "subject": "Sujet",
+        }
+        record = ScanRecord(**base)
+        self.assertIsNone(protection_layer(record, whitelist, set(), {}))
+        self.assertEqual(protection_layer(record, whitelist, {"10"}, {}), "sent")
+        self.assertEqual(
+            protection_layer(record, whitelist, set(), {"promo@example.com": "sent"}),
+            "senders",
+        )
+        self.assertEqual(
+            protection_layer(
+                ScanRecord(**{**base, "labels": ("\\Important",)}), whitelist, {"10"}, {}
+            ),
+            "important",
+        )
+        self.assertEqual(
+            protection_layer(
+                ScanRecord(**{**base, "flags": ("\\Flagged",)}), whitelist, {"10"}, {}
+            ),
+            "starred",
+        )
+        admin = ScanRecord(**{**base, "from_addr": "x@impots.gouv.fr"})
+        self.assertEqual(protection_layer(admin, whitelist, set(), {}), "defaults")
+
+
 class RunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        self.secret = Path(self.tmp.name) / "app-password"
+        self.secret.write_text("dummy-password", encoding="utf-8")
         self.env = mock.patch.dict(
             os.environ,
             {
                 "GMAIL_CLEANUP_STATE_DIR": self.tmp.name,
                 "GMAIL_CLEANUP_HOST": "hyper",
+                "GMAIL_CLEANUP_SECRET": str(self.secret),
                 "GMAIL_CLEANUP_WHITELIST_DIR": str(Path(self.tmp.name) / "whitelist.d"),
                 "GMAIL_CLEANUP_NIX_WHITELIST": str(Path(self.tmp.name) / "whitelist.json"),
             },
@@ -555,6 +1153,11 @@ class RunTest(unittest.TestCase):
         for signum, handler in self.saved.items():
             signal.signal(signum, handler)
 
+    def _patch_imap(self, client):
+        patcher = mock.patch.object(gmail_cleanup, "open_imap", return_value=client)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _run(self, argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -567,24 +1170,37 @@ class RunTest(unittest.TestCase):
         self.assertIn("absente", out)
 
     def test_phase_stubs_return_zero(self):
-        for command in ("scan", "classify", "apply", "purge"):
+        for command in ("classify", "apply", "purge"):
             with self.subTest(command=command):
                 code, out, _ = self._run([command, "--dry-run"])
                 self.assertEqual(code, 0)
                 self.assertIn(f"phase {command}", out)
 
     def test_scan_creates_state_and_releases_lock(self):
-        code, _, _ = self._run(["scan", "--dry-run"])
+        client = make_client(all_messages=[make_message(1)])
+        self._patch_imap(client)
+        code, out, _ = self._run(["scan", "--dry-run"])
         self.assertEqual(code, 0)
+        self.assertIn("dry-run", out)
         self.assertTrue((Path(self.tmp.name) / "state.db").exists())
         with FileLock(Path(self.tmp.name) / "state.lock"):
             pass
 
+    def test_scan_closes_imap_connection(self):
+        client = make_client(all_messages=[make_message(1)])
+        self._patch_imap(client)
+        code, _, _ = self._run(["scan", "--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertTrue(client.logged_out)
+
     def test_status_after_scan_reads_state(self):
-        self._run(["scan", "--dry-run"])
+        client = make_client(all_messages=[make_message(1)])
+        self._patch_imap(client)
+        self._run(["scan"])
         code, out, _ = self._run(["status"])
         self.assertEqual(code, 0)
         self.assertIn("messages", out)
+        self.assertIn("1 (protégés 0, à classer 1)", out)
 
     def test_apply_refused_on_readonly_host(self):
         os.environ["GMAIL_CLEANUP_HOST"] = "m4"

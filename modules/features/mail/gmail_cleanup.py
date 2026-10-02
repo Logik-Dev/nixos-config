@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """gmail-cleanup — nettoyage reprenable de la boîte Gmail logikdevfr@gmail.com.
 
-Squelette du CLI : surface argparse complète, état SQLite (schéma + migrations),
-configuration par hôte, verrou `flock` et arrêt propre sur SIGINT/SIGTERM. Les
-phases (`scan`, `classify`, `apply`, `purge`, `sample`, `eval`, `rescue`) sont
-des stubs ; elles seront remplies par les étapes suivantes sans changer cette
-entrée (`run`) ni la config.
+Surface argparse complète, état SQLite (schéma + migrations), configuration par
+hôte, verrou `flock` et arrêt propre sur SIGINT/SIGTERM. La phase `scan` est
+implémentée : connexion IMAP en lecture seule, passe Sent et registre
+d'expéditeurs, protections déterministes (labels, fils envoyés, whitelist),
+reprise par curseur, budget d'octets et estimation de volume. Les autres phases
+(`classify`, `apply`, `purge`, `sample`, `eval`, `rescue`) restent des stubs ;
+elles seront remplies par les étapes suivantes sans changer cette entrée
+(`run`) ni la config.
 
 Usage :
     gmail-cleanup status
@@ -25,12 +28,15 @@ import fcntl
 import fnmatch
 import functools
 import html
+import imaplib
 import json
 import os
 import re
 import signal
 import sqlite3
+import ssl
 import sys
+import time
 from pathlib import Path
 
 PROG = "gmail-cleanup"
@@ -41,6 +47,9 @@ DEFAULT_LABEL = "AI-cleanup/Quarantine"
 DEFAULT_CONFIDENCE = 90
 DEFAULT_MIN_AGE_DAYS = 365
 DEFAULT_PURGE_DELAY_DAYS = 7
+# Budget d'octets lus par run de `scan` (0 = illimité). Les en-têtes et
+# BODYSTRUCTURE pèsent peu : 512 Mio couvrent de très grosses boîtes.
+DEFAULT_SCAN_BUDGET_BYTES = 512 * 1024 * 1024
 
 # Couche 1 de la whitelist : défauts embarqués (premier match protège).
 # Les domaines à joker (`*.gouv.fr`, `*.ac-*.fr`) matchent aussi la base sans
@@ -66,7 +75,7 @@ DEFAULT_WHITELIST = {
 }
 
 # Incrémenter à chaque nouvelle entrée de MIGRATIONS.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 MIGRATIONS = [
     """
@@ -113,6 +122,14 @@ CREATE TABLE meta (
   key   TEXT PRIMARY KEY,
   value TEXT
 );
+""",
+    """
+CREATE TABLE protected_senders (
+  addr         TEXT PRIMARY KEY,
+  protected_by TEXT NOT NULL,
+  refreshed_at INTEGER
+);
+CREATE INDEX idx_protected_senders_layer ON protected_senders(protected_by);
 """,
 ]
 
@@ -186,6 +203,7 @@ class Config:
     protect_pdf: bool
     limits: dict[str, int]
     can_mutate: bool
+    scan_budget_bytes: int = DEFAULT_SCAN_BUDGET_BYTES
 
     @property
     def db_path(self) -> Path:
@@ -282,6 +300,15 @@ def load_config(args: argparse.Namespace, env: dict | None = None, platform: str
         env, "GMAIL_CLEANUP_STATE_DIR", str, profile["state_dir"]
     )
 
+    scan_budget = _env_override(
+        env, "GMAIL_CLEANUP_SCAN_BUDGET_BYTES", int, DEFAULT_SCAN_BUDGET_BYTES
+    )
+    max_bytes = getattr(args, "max_bytes", None)
+    if max_bytes is not None:
+        scan_budget = max_bytes
+    if scan_budget < 0:
+        raise ConfigError("le budget d'octets de scan doit être ≥ 0")
+
     return Config(
         host=host,
         account=_env_override(env, "GMAIL_CLEANUP_ACCOUNT", str, DEFAULT_ACCOUNT),
@@ -305,6 +332,7 @@ def load_config(args: argparse.Namespace, env: dict | None = None, platform: str
         protect_pdf=_env_override(env, "GMAIL_CLEANUP_PROTECT_PDF", _parse_bool, True),
         limits=limits,
         can_mutate=bool(profile["can_mutate"]),
+        scan_budget_bytes=scan_budget,
     )
 
 
@@ -733,7 +761,832 @@ def analyze_message(raw: bytes) -> MessageFacts:
 
 
 # ---------------------------------------------------------------------------
-# Phases (stubs de cette étape)
+# IMAP Gmail (lecture seule)
+# ---------------------------------------------------------------------------
+
+IMAP_HOST = "imap.gmail.com"
+IMAP_PORT = 993
+IMAP_TIMEOUT = 120
+IMAP_BATCH = 200
+
+# Cibles du scan : `\All` est le dossier sélectionné, d'où l'absence
+# d'`in:anywhere` ; important/étoilé sont exclus de la recherche mais restent
+# protégés par les labels (défense en profondeur) et via le registre.
+SCAN_QUERY = (
+    "older_than:1y -in:chats -in:drafts -in:sent -in:spam -in:trash "
+    "-is:starred -is:important"
+)
+SCAN_FETCH_ITEMS = (
+    "(UID RFC822.SIZE INTERNALDATE FLAGS X-GM-MSGID X-GM-THRID X-GM-LABELS "
+    "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
+)
+STRUCTURE_FETCH_ITEMS = "(UID BODYSTRUCTURE)"
+SENT_FETCH_ITEMS = "(UID X-GM-THRID BODY.PEEK[HEADER.FIELDS (TO CC)])"
+SENDER_FETCH_ITEMS = "(UID BODY.PEEK[HEADER.FIELDS (FROM)])"
+
+SPECIAL_USE = ("\\All", "\\Trash", "\\Sent", "\\Important", "\\Starred")
+# Gmail annonce `\Starred` ; on tolère l'alias RFC 6154 `\Flagged`.
+SPECIAL_USE_ALIASES = {"\\Flagged": "\\Starred"}
+
+PROTECTION_LAYERS = (
+    "important",
+    "starred",
+    "sent",
+    "senders",
+    "defaults",
+    "nix",
+    "overlay",
+    "pdf",
+)
+IMPORTANT_LABELS = {"\\important", "important"}
+STARRED_LABELS = {"\\starred", "\\flagged", "starred"}
+
+TRANSIENT_IMAP_MARKERS = ("overquota", "unavailable")
+BACKOFF_ATTEMPTS = 5
+BACKOFF_BASE_SECONDS = 5.0
+
+_LIST_RE = re.compile(
+    r"^\((?P<attrs>[^)]*)\)\s+(?P<delimiter>NIL|\"[^\"]*\")\s+(?P<mailbox>.+)$"
+)
+_UID_RE = re.compile(rb"(?<=[( ])UID\s+(\d+)")
+_MSGID_RE = re.compile(rb"X-GM-MSGID\s+(\d+)")
+_THREADID_RE = re.compile(rb"X-GM-THRID\s+(\d+)")
+_SIZE_RE = re.compile(rb"RFC822\.SIZE\s+(\d+)")
+_INTERNALDATE_RE = re.compile(rb'INTERNALDATE\s+"([^"]+)"')
+_FLAGS_RE = re.compile(rb"FLAGS\s+\(([^)]*)\)")
+_BODYSTRUCTURE_PDF_RE = re.compile(rb'"APPLICATION"\s+"PDF"', re.IGNORECASE)
+MESSAGE_UPSERT = """
+INSERT INTO messages (
+  msgid, threadid, uid, uidvalidity, internaldate, from_addr, from_name,
+  subject, size, labels, has_pdf, protected, protected_by, first_seen, last_checked
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(msgid) DO UPDATE SET
+  threadid = excluded.threadid,
+  uid = excluded.uid,
+  uidvalidity = excluded.uidvalidity,
+  internaldate = excluded.internaldate,
+  from_addr = excluded.from_addr,
+  from_name = excluded.from_name,
+  subject = excluded.subject,
+  size = excluded.size,
+  labels = excluded.labels,
+  has_pdf = excluded.has_pdf,
+  protected = excluded.protected,
+  protected_by = excluded.protected_by,
+  last_checked = excluded.last_checked
+"""
+
+
+@dataclasses.dataclass(frozen=True)
+class MailboxInfo:
+    mailbox: str
+    exists: int
+    uidvalidity: int | None
+
+
+@dataclasses.dataclass(frozen=True)
+class FetchItem:
+    uid: int
+    msgid: str | None
+    threadid: str | None
+    size: int | None
+    internaldate: int | None
+    flags: tuple[str, ...]
+    labels: tuple[str, ...]
+    header: bytes
+    bytes_read: int
+
+
+@dataclasses.dataclass(frozen=True)
+class ScanRecord:
+    uid: int
+    msgid: str
+    threadid: str
+    size: int
+    internaldate: int | None
+    flags: tuple[str, ...]
+    labels: tuple[str, ...]
+    from_addr: str
+    from_name: str
+    subject: str
+
+
+@dataclasses.dataclass
+class RegistryStats:
+    messages: int = 0
+    bytes_read: int = 0
+    threads: set[str] = dataclasses.field(default_factory=set)
+    recipients: set[str] = dataclasses.field(default_factory=set)
+    senders: dict[str, str] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class ScanStats:
+    total: int = 0
+    processed: int = 0
+    protected: int = 0
+    candidates: int = 0
+    bytes_metadata: int = 0
+    bytes_structure: int = 0
+    layers: dict[str, int] = dataclasses.field(default_factory=dict)
+    stopped: str | None = None
+
+    def account_layer(self, layer: str) -> None:
+        self.layers[layer] = self.layers.get(layer, 0) + 1
+
+    @property
+    def bytes_total(self) -> int:
+        return self.bytes_metadata + self.bytes_structure
+
+
+def format_bytes(value: float) -> str:
+    size = float(value)
+    if size < 1024:
+        return f"{int(size)} o"
+    for unit in ("Kio", "Mio", "Gio", "Tio"):
+        size /= 1024
+        if size < 1024:
+            return f"{size:.1f} {unit}"
+    return f"{size:.1f} Pio"
+
+
+def _batches(items: list, size: int):
+    for start in range(0, len(items), size):
+        yield items[start : start + size]
+
+
+def _first_int(pattern: re.Pattern, data: bytes) -> int | None:
+    match = pattern.search(data)
+    if match is None:
+        return None
+    try:
+        return int(match.group(1))
+    except ValueError:
+        return None
+
+
+def parse_internaldate(meta: bytes) -> int | None:
+    match = _INTERNALDATE_RE.search(meta)
+    if match is None:
+        return None
+    parsed = email.utils.parsedate_tz(match.group(1).decode("ascii", "replace"))
+    if parsed is None:
+        return None
+    return int(email.utils.mktime_tz(parsed))
+
+
+def _scan_parenthesized(data: bytes, start: int) -> tuple[list[str], int]:
+    """Liste IMAP entre parenthèses : atomes ou chaînes entre guillemets."""
+    items: list[str] = []
+    index = start + 1
+    while index < len(data):
+        char = data[index : index + 1]
+        if char == b")":
+            return items, index + 1
+        if char in (b" ", b"\r", b"\n", b"\t"):
+            index += 1
+            continue
+        if char == b'"':
+            index += 1
+            buffer = bytearray()
+            while index < len(data):
+                current = data[index : index + 1]
+                if current == b"\\" and index + 1 < len(data):
+                    buffer += data[index + 1 : index + 2]
+                    index += 2
+                    continue
+                if current == b'"':
+                    index += 1
+                    break
+                buffer += current
+                index += 1
+            items.append(buffer.decode("utf-8", "replace"))
+            continue
+        end = index
+        while end < len(data) and data[end : end + 1] not in (b" ", b")"):
+            end += 1
+        items.append(data[index:end].decode("utf-8", "replace"))
+        index = end
+    return items, index
+
+
+def parse_labels(meta: bytes) -> tuple[str, ...]:
+    marker = meta.find(b"X-GM-LABELS")
+    if marker < 0:
+        return ()
+    start = meta.find(b"(", marker)
+    if start < 0:
+        return ()
+    labels, _ = _scan_parenthesized(meta, start)
+    return tuple(labels)
+
+
+def parse_flags(meta: bytes) -> tuple[str, ...]:
+    match = _FLAGS_RE.search(meta)
+    if match is None:
+        return ()
+    return tuple(token.decode("ascii", "replace") for token in match.group(1).split())
+
+
+def parse_fetch_item(meta: bytes, literal: bytes = b"") -> FetchItem | None:
+    uid = _first_int(_UID_RE, meta)
+    if uid is None:
+        return None
+    msgid = _first_int(_MSGID_RE, meta)
+    threadid = _first_int(_THREADID_RE, meta)
+    return FetchItem(
+        uid=uid,
+        msgid=str(msgid) if msgid is not None else None,
+        threadid=str(threadid) if threadid is not None else None,
+        size=_first_int(_SIZE_RE, meta),
+        internaldate=parse_internaldate(meta),
+        flags=parse_flags(meta),
+        labels=parse_labels(meta),
+        header=literal,
+        bytes_read=len(meta) + len(literal),
+    )
+
+
+def parse_fetch_response(data) -> list[FetchItem]:
+    items: list[FetchItem] = []
+    for raw in data or ():
+        if isinstance(raw, tuple):
+            meta = raw[0] if raw else b""
+            literal = raw[1] if len(raw) > 1 and isinstance(raw[1], bytes) else b""
+        elif isinstance(raw, bytes):
+            meta, literal = raw, b""
+        else:
+            continue
+        if not meta or meta.strip() == b")":
+            continue
+        item = parse_fetch_item(meta, literal)
+        if item is not None:
+            items.append(item)
+    return items
+
+
+def header_addresses(header: bytes, fields: tuple[str, ...]) -> list[str]:
+    if not header:
+        return []
+    message = email.message_from_bytes(header)
+    addresses: list[str] = []
+    for field in fields:
+        for _, address in email.utils.getaddresses(message.get_all(field, [])):
+            address = address.strip().lower()
+            if address and "@" in address:
+                addresses.append(address)
+    return addresses
+
+
+def header_sender(header: bytes) -> tuple[str, str]:
+    if not header:
+        return "", ""
+    message = email.message_from_bytes(header)
+    name, address = email.utils.parseaddr(str(message.get("From") or ""))
+    return address.strip().lower(), decode_header_value(name)
+
+
+def build_scan_records(items: list[FetchItem]) -> list[ScanRecord]:
+    records: list[ScanRecord] = []
+    for item in items:
+        if item.msgid is None or item.threadid is None:
+            raise GmailCleanupError(
+                f"réponse FETCH incomplète pour l'UID {item.uid} "
+                "(X-GM-MSGID/X-GM-THRID manquant)"
+            )
+        from_addr = from_name = subject = ""
+        if item.header:
+            message = email.message_from_bytes(item.header)
+            raw_name, raw_addr = email.utils.parseaddr(str(message.get("From") or ""))
+            from_name = decode_header_value(raw_name)
+            from_addr = raw_addr.strip().lower()
+            subject = decode_header_value(message.get("Subject"))
+        records.append(
+            ScanRecord(
+                uid=item.uid,
+                msgid=item.msgid,
+                threadid=item.threadid,
+                size=item.size or 0,
+                internaldate=item.internaldate,
+                flags=item.flags,
+                labels=item.labels,
+                from_addr=from_addr,
+                from_name=from_name,
+                subject=subject,
+            )
+        )
+    return records
+
+
+def protection_layer(
+    record: ScanRecord,
+    whitelist: Whitelist,
+    sent_threads: set[str],
+    protected_senders: dict[str, str],
+) -> str | None:
+    labels = {label.lower() for label in (*record.labels, *record.flags)}
+    if labels & IMPORTANT_LABELS:
+        return "important"
+    if labels & STARRED_LABELS:
+        return "starred"
+    if record.threadid in sent_threads:
+        return "sent"
+    if record.from_addr and record.from_addr in protected_senders:
+        return "senders"
+    match = whitelist.evaluate(
+        from_addr=record.from_addr, from_name=record.from_name, subject=record.subject
+    )
+    if match is not None:
+        return match.layer
+    return None
+
+
+def parse_special_use(data) -> dict[str, str]:
+    """Associe chaque flag SPECIAL-USE au jeton de boîte IMAP tel que renvoyé."""
+    found: dict[str, str] = {}
+    for raw in data or ():
+        if raw is None:
+            continue
+        text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+        match = _LIST_RE.match(text.strip())
+        if match is None:
+            continue
+        mailbox = match.group("mailbox").strip()
+        for attribute in match.group("attrs").split():
+            flag = SPECIAL_USE_ALIASES.get(attribute, attribute)
+            if flag in SPECIAL_USE and flag not in found:
+                found[flag] = mailbox
+    return found
+
+
+def resolve_special_use(client) -> dict[str, str]:
+    try:
+        typ, data = client.list()
+    except (imaplib.IMAP4.error, imaplib.IMAP4.abort) as exc:
+        raise GmailCleanupError(f"LIST refusé par le serveur IMAP: {exc}") from exc
+    if typ != "OK":
+        raise GmailCleanupError(f"LIST refusé par le serveur IMAP: {data!r}")
+    found = parse_special_use(data)
+    missing = [flag for flag in SPECIAL_USE if flag not in found]
+    if missing:
+        raise GmailCleanupError(
+            "dossiers système introuvables par SPECIAL-USE: " + ", ".join(missing)
+        )
+    return found
+
+
+def _is_transient_imap(message: str) -> bool:
+    lowered = message.lower()
+    return any(marker in lowered for marker in TRANSIENT_IMAP_MARKERS)
+
+
+def with_backoff(operation, *, sleep=time.sleep, attempts=BACKOFF_ATTEMPTS, base_delay=BACKOFF_BASE_SECONDS):
+    """Réessaie une opération IMAP sur OVERQUOTA/[UNAVAILABLE] avec backoff."""
+    delay = base_delay
+    for attempt in range(1, attempts + 1):
+        try:
+            return operation()
+        except (imaplib.IMAP4.error, imaplib.IMAP4.abort) as exc:
+            transient = _is_transient_imap(str(exc))
+            if transient and attempt < attempts:
+                log(f"scan: IMAP indisponible ({exc}) — nouvel essai dans {delay:.0f} s")
+                sleep(delay)
+                delay *= 2
+                continue
+            if transient:
+                raise GmailCleanupError(
+                    f"serveur IMAP saturé après {attempts} essais: {exc}"
+                ) from exc
+            raise GmailCleanupError(f"erreur IMAP: {exc}") from exc
+    raise GmailCleanupError("opération IMAP impossible")
+
+
+def select_mailbox(client, mailbox: str, *, readonly: bool = True, sleep=time.sleep) -> MailboxInfo:
+    typ, data = with_backoff(lambda: client.select(mailbox, readonly=readonly), sleep=sleep)
+    if typ != "OK":
+        raise GmailCleanupError(f"SELECT {mailbox} refusé: {data!r}")
+    exists = 0
+    if data and data[0] is not None:
+        try:
+            exists = int(data[0])
+        except (TypeError, ValueError):
+            exists = 0
+    uidvalidity = None
+    code, values = client.response("UIDVALIDITY")
+    if code == "UIDVALIDITY" and values and values[0] is not None:
+        try:
+            uidvalidity = int(values[0])
+        except (TypeError, ValueError):
+            uidvalidity = None
+    return MailboxInfo(mailbox=mailbox, exists=exists, uidvalidity=uidvalidity)
+
+
+def _imap_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _search(client, *criteria, sleep=time.sleep) -> list[int]:
+    typ, data = with_backoff(lambda: client.uid("SEARCH", None, *criteria), sleep=sleep)
+    if typ != "OK":
+        raise GmailCleanupError(f"SEARCH refusé: {data!r}")
+    uids: set[int] = set()
+    for item in data or ():
+        if item is None:
+            continue
+        text = item.decode("ascii", "replace") if isinstance(item, bytes) else str(item)
+        for token in text.split():
+            if token.isdigit():
+                uids.add(int(token))
+    return sorted(uids)
+
+
+def search_scan(client, *, sleep=time.sleep) -> list[int]:
+    return _search(client, "X-GM-RAW", _imap_quote(SCAN_QUERY), sleep=sleep)
+
+
+def search_all(client, *, sleep=time.sleep) -> list[int]:
+    return _search(client, "ALL", sleep=sleep)
+
+
+def fetch_items(client, uids: list[int], items: str, *, sleep=time.sleep) -> tuple[list[FetchItem], int]:
+    if not uids:
+        return [], 0
+    idset = ",".join(str(uid) for uid in uids)
+    typ, data = with_backoff(lambda: client.uid("FETCH", idset, items), sleep=sleep)
+    if typ != "OK":
+        raise GmailCleanupError(f"FETCH {idset} refusé: {data!r}")
+    parsed = parse_fetch_response(data)
+    if len(parsed) != len(uids):
+        raise GmailCleanupError(
+            f"FETCH incomplet: {len(parsed)} réponse(s) pour {len(uids)} UID demandés"
+        )
+    return parsed, sum(item.bytes_read for item in parsed)
+
+
+def fetch_structures(client, uids: list[int], *, sleep=time.sleep) -> tuple[dict[int, bool], int]:
+    found: dict[int, bool] = {}
+    total = 0
+    for batch in _batches(uids, IMAP_BATCH):
+        typ, data = with_backoff(
+            lambda: client.uid("FETCH", ",".join(str(uid) for uid in batch), STRUCTURE_FETCH_ITEMS),
+            sleep=sleep,
+        )
+        if typ != "OK":
+            raise GmailCleanupError(f"FETCH BODYSTRUCTURE refusé: {data!r}")
+        for raw in data or ():
+            if isinstance(raw, tuple):
+                meta = raw[0] if raw else b""
+                literal = raw[1] if len(raw) > 1 and isinstance(raw[1], bytes) else b""
+            elif isinstance(raw, bytes):
+                meta, literal = raw, b""
+            else:
+                continue
+            total += len(meta) + len(literal)
+            uid = _first_int(_UID_RE, meta)
+            if uid is None or uid in found:
+                continue
+            found[uid] = bool(_BODYSTRUCTURE_PDF_RE.search(meta + literal))
+    return found, total
+
+
+def collect_mailbox(client, mailbox: str, items: str, *, sleep=time.sleep) -> tuple[list[FetchItem], int]:
+    select_mailbox(client, mailbox, sleep=sleep)
+    uids = search_all(client, sleep=sleep)
+    fetched: list[FetchItem] = []
+    total = 0
+    for batch in _batches(uids, IMAP_BATCH):
+        batch_items, bytes_read = fetch_items(client, batch, items, sleep=sleep)
+        fetched.extend(batch_items)
+        total += bytes_read
+    return fetched, total
+
+
+def refresh_sent_registry(client, mailbox: str, *, sleep=time.sleep) -> RegistryStats:
+    stats = RegistryStats()
+    items, bytes_read = collect_mailbox(client, mailbox, SENT_FETCH_ITEMS, sleep=sleep)
+    stats.messages = len(items)
+    stats.bytes_read = bytes_read
+    for item in items:
+        if item.threadid is not None:
+            stats.threads.add(item.threadid)
+        for address in header_addresses(item.header, ("To", "Cc")):
+            stats.recipients.add(address)
+    return stats
+
+
+def refresh_labeled_senders(client, special_use: dict[str, str], *, sleep=time.sleep) -> RegistryStats:
+    stats = RegistryStats()
+    for flag, layer in (("\\Important", "important"), ("\\Starred", "starred")):
+        mailbox = special_use.get(flag)
+        if mailbox is None:
+            continue
+        items, bytes_read = collect_mailbox(client, mailbox, SENDER_FETCH_ITEMS, sleep=sleep)
+        stats.messages += len(items)
+        stats.bytes_read += bytes_read
+        for item in items:
+            address, _ = header_sender(item.header)
+            if address:
+                stats.senders.setdefault(address, layer)
+    return stats
+
+
+def load_sent_threads(conn: sqlite3.Connection) -> set[str]:
+    return {str(row["threadid"]) for row in conn.execute("SELECT threadid FROM sent_threads")}
+
+
+def load_protected_senders(conn: sqlite3.Connection) -> dict[str, str]:
+    return {
+        str(row["addr"]): str(row["protected_by"])
+        for row in conn.execute("SELECT addr, protected_by FROM protected_senders")
+    }
+
+
+def store_sent_threads(conn: sqlite3.Connection, threadids, refreshed_at: int) -> None:
+    rows = [(threadid, refreshed_at) for threadid in sorted(threadids)]
+    with conn:
+        conn.executemany(
+            "INSERT INTO sent_threads(threadid, refreshed_at) VALUES(?, ?) "
+            "ON CONFLICT(threadid) DO UPDATE SET refreshed_at = excluded.refreshed_at",
+            rows,
+        )
+
+
+def store_protected_senders(conn: sqlite3.Connection, senders: dict[str, str], refreshed_at: int) -> None:
+    rows = [(address, reason, refreshed_at) for address, reason in sorted(senders.items())]
+    with conn:
+        conn.executemany(
+            "INSERT INTO protected_senders(addr, protected_by, refreshed_at) VALUES(?, ?, ?) "
+            "ON CONFLICT(addr) DO UPDATE SET protected_by = excluded.protected_by, "
+            "refreshed_at = excluded.refreshed_at",
+            rows,
+        )
+
+
+def load_scan_cursor(conn: sqlite3.Connection) -> dict:
+    raw = get_meta(conn, "scan_cursor")
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_scan_cursor(conn: sqlite3.Connection, uidvalidity: int | None, last_uid: int, now: int) -> None:
+    set_meta(
+        conn,
+        "scan_cursor",
+        json.dumps(
+            {"uidvalidity": uidvalidity, "last_uid": int(last_uid), "updated_at": int(now)}
+        ),
+    )
+
+
+def store_scan_batch(
+    conn: sqlite3.Connection,
+    records: list[ScanRecord],
+    protections: dict[int, str | None],
+    has_pdf: dict[int, bool],
+    uidvalidity: int | None,
+    now: int,
+) -> None:
+    rows = []
+    for record in records:
+        layer = protections.get(record.uid)
+        rows.append(
+            (
+                record.msgid,
+                record.threadid,
+                record.uid,
+                uidvalidity,
+                record.internaldate,
+                record.from_addr,
+                record.from_name,
+                record.subject,
+                record.size,
+                json.dumps(list(record.labels), ensure_ascii=False),
+                1 if has_pdf.get(record.uid) else 0,
+                1 if layer else 0,
+                layer,
+                now,
+                now,
+            )
+        )
+    with conn:
+        conn.executemany(MESSAGE_UPSERT, rows)
+
+
+def read_secret(path: Path) -> str:
+    try:
+        value = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise GmailCleanupError(f"mot de passe d'application illisible ({path}): {exc}") from exc
+    value = "".join(value.split())
+    if not value:
+        raise GmailCleanupError(f"mot de passe d'application vide ({path})")
+    return value
+
+
+def imap_capabilities(client) -> frozenset[str]:
+    capabilities: set[str] = set()
+    try:
+        typ, data = client.capability()
+    except (imaplib.IMAP4.error, imaplib.IMAP4.abort):
+        typ, data = "NO", None
+    if typ == "OK" and data:
+        for item in data:
+            if item is None:
+                continue
+            text = item.decode("utf-8", "replace") if isinstance(item, bytes) else str(item)
+            capabilities.update(text.split())
+    for item in getattr(client, "capabilities", ()) or ():
+        text = item.decode("utf-8", "replace") if isinstance(item, bytes) else str(item)
+        capabilities.update(text.split())
+    return frozenset(capabilities)
+
+
+def close_imap(client) -> None:
+    try:
+        client.logout()
+    except (imaplib.IMAP4.error, imaplib.IMAP4.abort, OSError):
+        pass
+
+
+def open_imap(cfg: Config, password: str, *, factory=None, ssl_context=None):
+    """Connexion TLS + login ; abort si l'extension Gmail X-GM-EXT-1 manque."""
+    context = ssl.create_default_context() if ssl_context is None else ssl_context
+    factory = imaplib.IMAP4_SSL if factory is None else factory
+    try:
+        client = factory(IMAP_HOST, IMAP_PORT, ssl_context=context, timeout=IMAP_TIMEOUT)
+    except OSError as exc:
+        raise GmailCleanupError(f"connexion IMAP {IMAP_HOST}:{IMAP_PORT} impossible: {exc}") from exc
+    try:
+        client.login(cfg.account, password)
+    except (imaplib.IMAP4.error, imaplib.IMAP4.abort) as exc:
+        close_imap(client)
+        raise GmailCleanupError(
+            f"authentification IMAP refusée pour {cfg.account}: {exc}"
+        ) from exc
+    if "X-GM-EXT-1" not in imap_capabilities(client):
+        close_imap(client)
+        raise GmailCleanupError(
+            "le serveur IMAP n'annonce pas X-GM-EXT-1 (extensions Gmail requises) — arrêt"
+        )
+    return client
+
+
+def run_scan(
+    cfg: Config,
+    args: argparse.Namespace,
+    conn: sqlite3.Connection,
+    client,
+    *,
+    sleep=time.sleep,
+    now: int | None = None,
+) -> ScanStats:
+    """Passe `scan` complète sur un client IMAP compatible imaplib."""
+    timestamp = int(time.time()) if now is None else int(now)
+    dry_run = bool(args.dry_run)
+    stats = ScanStats()
+
+    special_use = resolve_special_use(client)
+    if not dry_run:
+        set_meta(conn, "special_use", json.dumps(special_use, ensure_ascii=False))
+    log(
+        "scan: dossiers — "
+        + ", ".join(f"{flag} {mailbox}" for flag, mailbox in sorted(special_use.items()))
+    )
+
+    sent = refresh_sent_registry(client, special_use["\\Sent"], sleep=sleep)
+    labeled = refresh_labeled_senders(client, special_use, sleep=sleep)
+    log(
+        f"scan: passe Sent — {sent.messages} message(s), {len(sent.threads)} fil(s), "
+        f"{len(sent.recipients)} destinataire(s) ; passe Important/Starred — "
+        f"{labeled.messages} message(s), {len(labeled.senders)} expéditeur(s)"
+    )
+    if not dry_run:
+        store_sent_threads(conn, sent.threads, timestamp)
+        new_senders = {address: "sent" for address in sent.recipients}
+        for address, layer in labeled.senders.items():
+            new_senders.setdefault(address, layer)
+        store_protected_senders(conn, new_senders, timestamp)
+
+    sent_threads = load_sent_threads(conn) | sent.threads
+    protected_senders = load_protected_senders(conn)
+    for address, layer in labeled.senders.items():
+        protected_senders.setdefault(address, layer)
+    log(
+        f"scan: registre — {len(sent_threads)} fil(s) protégé(s), "
+        f"{len(protected_senders)} expéditeur(s) protégé(s)"
+    )
+
+    info = select_mailbox(client, special_use["\\All"], sleep=sleep)
+    uids = search_scan(client, sleep=sleep)
+    stats.total = len(uids)
+
+    cursor = load_scan_cursor(conn) if not dry_run else {}
+    resume_uid = 0
+    if cursor.get("uidvalidity") == info.uidvalidity:
+        resume_uid = int(cursor.get("last_uid") or 0)
+    targets = [uid for uid in uids if uid > resume_uid]
+
+    limit = cfg.limit_for("scan")
+    budget = cfg.scan_budget_bytes
+    whitelist = load_whitelist(cfg)
+    processed_uids: list[int] = []
+    last_uid = resume_uid
+
+    for batch in _batches(targets, IMAP_BATCH):
+        if limit and len(processed_uids) >= limit:
+            stats.stopped = "limit"
+            break
+        if limit:
+            batch = batch[: limit - len(processed_uids)]
+        items, bytes_read = fetch_items(client, batch, SCAN_FETCH_ITEMS, sleep=sleep)
+        stats.bytes_metadata += bytes_read
+        records = build_scan_records(items)
+
+        protections: dict[int, str | None] = {
+            record.uid: protection_layer(record, whitelist, sent_threads, protected_senders)
+            for record in records
+        }
+        candidates = [record for record in records if protections[record.uid] is None]
+        has_pdf: dict[int, bool] = {}
+        if candidates and whitelist.protect_pdf:
+            has_pdf, structure_bytes = fetch_structures(
+                client, [record.uid for record in candidates], sleep=sleep
+            )
+            stats.bytes_structure += structure_bytes
+            for record in candidates:
+                if has_pdf.get(record.uid):
+                    protections[record.uid] = "pdf"
+
+        for record in records:
+            layer = protections[record.uid]
+            if layer is None:
+                stats.candidates += 1
+            else:
+                stats.protected += 1
+                stats.account_layer(layer)
+            stats.processed += 1
+            processed_uids.append(record.uid)
+            last_uid = max(last_uid, record.uid)
+
+        if not dry_run:
+            store_scan_batch(conn, records, protections, has_pdf, info.uidvalidity, timestamp)
+            save_scan_cursor(conn, info.uidvalidity, last_uid, timestamp)
+
+        if budget and stats.bytes_total >= budget:
+            stats.stopped = "budget"
+            break
+
+    finished = not targets or len(processed_uids) >= len(targets)
+    if not dry_run:
+        set_meta(conn, "last_scan", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(timestamp)))
+        if finished:
+            save_scan_cursor(conn, info.uidvalidity, 0, timestamp)
+            set_meta(conn, "scan_completed_at", str(timestamp))
+
+    layers = ", ".join(
+        f"{layer}={stats.layers.get(layer, 0)}"
+        for layer in PROTECTION_LAYERS
+        if stats.layers.get(layer)
+    )
+    log(f"scan: {stats.total} message(s) ciblé(s) — {len(targets)} à traiter")
+    log(f"scan: protégés {stats.protected} ({layers or 'aucun'}), candidats {stats.candidates}")
+    average = stats.bytes_metadata / stats.processed if stats.processed else 0.0
+    if average and stats.total:
+        log(
+            f"scan: octets lus {format_bytes(stats.bytes_total)} ({format_bytes(average)}/message) ; "
+            f"estimation totale ≈ {format_bytes(average * stats.total + stats.bytes_structure)}"
+        )
+    else:
+        log(f"scan: octets lus {format_bytes(stats.bytes_total)}")
+    if stats.stopped == "limit":
+        log(f"scan: arrêt sur --limit — reprise au prochain run depuis l'UID {last_uid}")
+    elif stats.stopped == "budget":
+        log(
+            f"scan: budget d'octets atteint ({format_bytes(stats.bytes_total)}) — "
+            f"reprise depuis l'UID {last_uid}"
+        )
+    if dry_run:
+        log("scan: dry-run — aucun état enregistré")
+    return stats
+
+
+def phase_scan(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
+    password = read_secret(cfg.secret_path)
+    client = open_imap(cfg, password)
+    try:
+        run_scan(cfg, args, conn, client)
+    finally:
+        close_imap(client)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Phases (stubs des étapes suivantes)
 # ---------------------------------------------------------------------------
 
 
@@ -741,10 +1594,6 @@ def _not_implemented(name: str, cfg: Config, args: argparse.Namespace) -> int:
     mode = " (dry-run)" if args.dry_run else ""
     log(f"phase {name}{mode}: squelette en place, implémentation à l'étape suivante")
     return 0
-
-
-def phase_scan(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
-    return _not_implemented("scan", cfg, args)
 
 
 def phase_classify(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
@@ -978,7 +1827,16 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_arguments(parser)
     sub = parser.add_subparsers(dest="command", metavar="COMMANDE", required=True)
 
-    sub.add_parser("scan", parents=[common], help="recense les messages > 1 an (lecture seule)")
+    scan = sub.add_parser(
+        "scan", parents=[common], help="recense les messages > 1 an (lecture seule)"
+    )
+    scan.add_argument(
+        "--max-bytes",
+        type=int,
+        default=None,
+        metavar="OCTETS",
+        help="budget d'octets lus par run (0 = illimité ; défaut selon l'hôte)",
+    )
     sub.add_parser("classify", parents=[common], help="classe les candidats via Ollama")
     sub.add_parser("apply", parents=[common], help="met en quarantaine les NOT_IMPORTANT confirmés")
     sub.add_parser("purge", parents=[common], help="envoie les quarantainés vers la corbeille")
