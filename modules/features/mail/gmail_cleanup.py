@@ -5,10 +5,16 @@ Surface argparse complète, état SQLite (schéma + migrations), configuration p
 hôte, verrou `flock` et arrêt propre sur SIGINT/SIGTERM. La phase `scan` est
 implémentée : connexion IMAP en lecture seule, passe Sent et registre
 d'expéditeurs, protections déterministes (labels, fils envoyés, whitelist),
-reprise par curseur, budget d'octets et estimation de volume. Les autres phases
-(`classify`, `apply`, `purge`, `sample`, `eval`, `rescue`) restent des stubs ;
-elles seront remplies par les étapes suivantes sans changer cette entrée
-(`run`) ni la config.
+reprise par curseur, budget d'octets et estimation de volume. Le classifieur
+`classify` interroge Ollama (`/api/chat`, JSON strict, température 0) en deux
+passes groupées par modèle et décide par expéditeur agrégé ; les digests des
+modèles sont épinglés dans `meta` et toute mutation est refusée tant qu'une
+nouvelle `eval` n'a pas validé le couple de modèles. `sample` produit un
+échantillon stratifié labellisable (`eval.csv`) et `eval` affiche matrice de
+confusion + balayage de seuil, avec le critère d'acceptation « 0 `important`
+classé NOT_IMPORTANT par les deux modèles au seuil retenu ». Les phases
+`apply`, `purge` et `rescue` restent des stubs ; elles seront remplies par les
+étapes suivantes sans changer cette entrée (`run`) ni la config.
 
 Usage :
     gmail-cleanup status
@@ -20,6 +26,7 @@ Usage :
 from __future__ import annotations
 
 import argparse
+import csv
 import dataclasses
 import email
 import email.header
@@ -31,12 +38,15 @@ import html
 import imaplib
 import json
 import os
+import random
 import re
 import signal
 import sqlite3
 import ssl
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 PROG = "gmail-cleanup"
@@ -50,6 +60,56 @@ DEFAULT_PURGE_DELAY_DAYS = 7
 # Budget d'octets lus par run de `scan` (0 = illimité). Les en-têtes et
 # BODYSTRUCTURE pèsent peu : 512 Mio couvrent de très grosses boîtes.
 DEFAULT_SCAN_BUDGET_BYTES = 512 * 1024 * 1024
+
+# Classifieur Ollama : un appel par expéditeur, bornes de prompt et de réponse.
+MODEL_TIMEOUT_SECONDS = 300
+MODEL_MAX_SUBJECTS = 12
+MODEL_SUBJECT_MAX_CHARS = 160
+MODEL_CATEGORY_MAX_CHARS = 60
+MODEL_REASON_MAX_CHARS = 400
+VERDICTS = ("IMPORTANT", "NOT_IMPORTANT", "UNSURE")
+CLASSIFY_DECISIONS = VERDICTS
+
+# Balayage de seuil de l'éval (pas de 5) ; le seuil retenu est celui qui
+# garantit 0 important manqué tout en quarantinant le plus de not_important.
+SWEEP_THRESHOLDS = tuple(range(50, 101, 5))
+
+# Échantillon stratifié : poids relatifs, priorités dans l'ordre de déclaration.
+SAMPLE_STRATA = ("admin", "pdf", "thread", "rare_sender", "frequent_sender", "other")
+SAMPLE_WEIGHTS = {
+    "admin": 10,
+    "pdf": 15,
+    "thread": 10,
+    "rare_sender": 30,
+    "frequent_sender": 10,
+    "other": 25,
+}
+RARE_SENDER_MAX_MESSAGES = 2
+FREQUENT_SENDER_MIN_MESSAGES = 8
+CSV_COLUMNS = (
+    "msgid",
+    "from_addr",
+    "from_name",
+    "subject",
+    "date",
+    "has_pdf",
+    "protected_by",
+    "stratum",
+    "label",
+)
+EVAL_LABEL_ALIASES = {
+    "important": "important",
+    "1": "important",
+    "oui": "important",
+    "not_important": "not_important",
+    "non_important": "not_important",
+    "pas_important": "not_important",
+    "0": "not_important",
+    "non": "not_important",
+    "unsure": "unsure",
+    "?": "unsure",
+    "doute": "unsure",
+}
 
 # Couche 1 de la whitelist : défauts embarqués (premier match protège).
 # Les domaines à joker (`*.gouv.fr`, `*.ac-*.fr`) matchent aussi la base sans
@@ -185,6 +245,22 @@ class StopRequested(Exception):
     """SIGINT/SIGTERM reçu : arrêt propre, reprise possible au prochain run."""
 
 
+class ModelError(GmailCleanupError):
+    """Appel Ollama impossible ou réponse inexploitable."""
+
+
+class ModelTransportError(ModelError):
+    """Erreur réseau/HTTP : le modèle n'a rien produit (message à retenter)."""
+
+
+class ModelResponseError(ModelError):
+    """Réponse produite mais inexploitable (JSON invalide, verdict absent)."""
+
+    def __init__(self, message: str, raw: str = ""):
+        super().__init__(message)
+        self.raw = raw
+
+
 @dataclasses.dataclass(frozen=True)
 class Config:
     host: str
@@ -215,6 +291,18 @@ class Config:
 
     def limit_for(self, command: str) -> int:
         return self.limits.get(command, 0)
+
+    def state_path(self, value) -> Path:
+        """Chemin relatif confiné au state dir (eval.csv ne va jamais au dépôt)."""
+        path = Path(value)
+        return path if path.is_absolute() else self.state_dir / path
+
+    def input_path(self, value) -> Path:
+        """Lecture : chemin tel quel s'il existe, sinon dans le state dir."""
+        path = Path(value)
+        if path.is_absolute() or path.exists():
+            return path
+        return self.state_dir / path
 
 
 def log(message: str) -> None:
@@ -1586,6 +1674,952 @@ def phase_scan(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) 
 
 
 # ---------------------------------------------------------------------------
+# Classifieur Ollama (deux modèles, appels groupés par expéditeur)
+# ---------------------------------------------------------------------------
+
+MODEL_SYSTEM_PROMPT = (
+    "Tu tries des mails pour décider lesquels peuvent être mis en quarantaine "
+    "sans risque. Tu réponds UNIQUEMENT par un objet JSON, sans texte autour. "
+    'Exemple : {"decision": "NOT_IMPORTANT", "confidence": 90, '
+    '"category": "newsletter", "reason": "publicité automatique"}. '
+    "`decision` vaut IMPORTANT, NOT_IMPORTANT ou UNSURE ; `confidence` est un "
+    "entier de 0 à 100. Règles : IMPORTANT si le mail a une valeur durable ou "
+    "personnelle (administratif, santé, argent, facture, impôts, école, "
+    "famille, travail, rendez-vous, contrat, sécurité de compte, réponse "
+    "personnelle). NOT_IMPORTANT pour les newsletters, publicités, "
+    "notifications automatiques, promos et réseaux sociaux. UNSURE si tu "
+    "hésites ou si le contexte manque. En cas de doute, réponds UNSURE : ne "
+    "devine jamais NOT_IMPORTANT. La confiance reflète ta certitude (0-100)."
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class Verdict:
+    decision: str
+    confidence: int
+    category: str
+    reason: str
+    raw: str = ""
+
+    @property
+    def important(self) -> bool:
+        return self.decision == "IMPORTANT"
+
+
+def _normalize_decision(value) -> str:
+    text = re.sub(r"[\s-]+", "_", str(value or "").strip().upper())
+    return text if text in VERDICTS else "UNSURE"
+
+
+def _clamp_confidence(value) -> int:
+    try:
+        confidence = int(float(value))
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(100, confidence))
+
+
+def _clean_text(value, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def parse_verdict(content: str) -> Verdict:
+    """Décode la réponse JSON d'un modèle ; verdict UNSURE si ambigu."""
+    text = (content or "").strip()
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ModelResponseError(f"réponse non JSON: {text[:200]!r}", raw=text) from exc
+    if not isinstance(data, dict):
+        raise ModelResponseError("réponse JSON inattendue (objet attendu)", raw=text)
+    return Verdict(
+        decision=_normalize_decision(data.get("decision")),
+        confidence=_clamp_confidence(data.get("confidence")),
+        category=_clean_text(data.get("category"), MODEL_CATEGORY_MAX_CHARS),
+        reason=_clean_text(data.get("reason"), MODEL_REASON_MAX_CHARS),
+        raw=text,
+    )
+
+
+def _request_json(url: str, payload, *, timeout: int, opener):
+    body = None
+    headers = {"Accept": "application/json"}
+    method = "GET"
+    if payload is not None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+        method = "POST"
+    request = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with opener(request, timeout=timeout) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = exc.read().decode("utf-8", "replace")[:200]
+        except Exception:
+            detail = ""
+        raise ModelTransportError(
+            f"HTTP {exc.code} sur {url}: {detail or exc.reason}"
+        ) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ModelTransportError(f"Ollama injoignable ({url}): {exc}") from exc
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ModelResponseError(
+            f"réponse JSON illisible de {url}",
+            raw=raw.decode("utf-8", "replace")[:400],
+        ) from exc
+
+
+def ollama_chat(
+    cfg: Config,
+    model: str,
+    messages: list[dict],
+    *,
+    timeout: int = MODEL_TIMEOUT_SECONDS,
+    opener=None,
+) -> Verdict:
+    """Appel `/api/chat` déterministe (JSON strict, sans streaming ni think)."""
+    opener = urllib.request.urlopen if opener is None else opener
+    payload = {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+        "think": False,
+        "format": "json",
+        "options": {"temperature": 0},
+    }
+    data = _request_json(
+        f"{cfg.ollama_url.rstrip('/')}/api/chat",
+        payload,
+        timeout=timeout,
+        opener=opener,
+    )
+    message = data.get("message") if isinstance(data, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        raise ModelResponseError(
+            "réponse /api/chat sans contenu",
+            raw=json.dumps(data, ensure_ascii=False)[:400],
+        )
+    return parse_verdict(content)
+
+
+def fetch_model_digests(
+    cfg: Config, *, timeout: int = 30, opener=None
+) -> dict[str, str]:
+    """Digests des modèles configurés, lus sur `/api/tags` (tags mobiles)."""
+    opener = urllib.request.urlopen if opener is None else opener
+    data = _request_json(
+        f"{cfg.ollama_url.rstrip('/')}/api/tags", None, timeout=timeout, opener=opener
+    )
+    entries = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        raise ModelResponseError(
+            "réponse /api/tags inattendue (liste 'models' absente)"
+        )
+    available: dict[str, str] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        digest = entry.get("digest")
+        if not isinstance(digest, str) or not digest:
+            continue
+        for key in ("name", "model"):
+            name = entry.get(key)
+            if isinstance(name, str) and name:
+                available.setdefault(name, digest)
+    missing = [model for model in cfg.models if model not in available]
+    if missing:
+        raise ModelError(
+            "modèle(s) absent(s) d'Ollama: "
+            + ", ".join(missing)
+            + " (lancer `ollama pull <modèle>`)"
+        )
+    return {model: available[model] for model in cfg.models}
+
+
+def _sender_label(rows: list[dict]) -> str:
+    first = rows[0]
+    address = str(first.get("from_addr") or "") or "(adresse inconnue)"
+    name = _clean_text(first.get("from_name"), 80)
+    return f"{name} <{address}>" if name else address
+
+
+def build_sender_prompt(rows: list[dict]) -> list[dict]:
+    """Un appel par expéditeur : N messages agrégés + échantillon de sujets."""
+    lines = []
+    for row in rows[:MODEL_MAX_SUBJECTS]:
+        subject = (
+            _clean_text(row.get("subject"), MODEL_SUBJECT_MAX_CHARS) or "(sans sujet)"
+        )
+        pdf = "avec PDF" if row.get("has_pdf") else "sans PDF"
+        lines.append(f"- {subject} ({pdf})")
+    omitted = len(rows) - MODEL_MAX_SUBJECTS
+    if omitted > 0:
+        lines.append(f"- (+{omitted} autre(s) message(s) du même expéditeur)")
+    user = (
+        f"Expéditeur : {_sender_label(rows)}\n"
+        f"Messages concernés : {len(rows)}\n"
+        "Échantillon de sujets :\n"
+        + "\n".join(lines)
+        + "\n\nLa décision vaut pour tous les messages de cet expéditeur."
+    )
+    return [
+        {"role": "system", "content": MODEL_SYSTEM_PROMPT},
+        {"role": "user", "content": user},
+    ]
+
+
+def combine_verdicts(
+    verdict_a: Verdict | None, verdict_b: Verdict | None, threshold: int
+) -> tuple[str, str, str]:
+    """Décision de quarantaine : NOT_IMPORTANT seulement si accord franc.
+
+    IMPORTANT dès qu'un modèle le dit ; sinon NOT_IMPORTANT uniquement si les
+    deux sont NOT_IMPORTANT avec une confiance ≥ seuil ; UNSURE dans tous les
+    autres cas (jamais de quarantaine sur un désaccord ou un doute).
+    """
+    if verdict_a is None or verdict_b is None:
+        fallback = verdict_a or verdict_b
+        if fallback is None:
+            return "UNSURE", "", ""
+        return "UNSURE", fallback.category, fallback.reason
+    for verdict in (verdict_a, verdict_b):
+        if verdict.decision == "IMPORTANT":
+            return "IMPORTANT", verdict.category, verdict.reason
+    if verdict_a.decision == "NOT_IMPORTANT" and verdict_b.decision == "NOT_IMPORTANT":
+        if verdict_a.confidence >= threshold and verdict_b.confidence >= threshold:
+            weakest = (
+                verdict_a if verdict_a.confidence <= verdict_b.confidence else verdict_b
+            )
+            return "NOT_IMPORTANT", weakest.category, weakest.reason
+    reference = verdict_a if verdict_a.decision != "UNSURE" else verdict_b
+    return "UNSURE", reference.category, reference.reason
+
+
+def group_rows_by_sender(rows: list[dict]) -> list[tuple[str, list[dict]]]:
+    """Regroupe des messages par `from_addr` (ordre de première apparition)."""
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        key = str(row.get("from_addr") or "") or "(adresse inconnue)"
+        grouped.setdefault(key, []).append(row)
+    return list(grouped.items())
+
+
+def classify_groups(
+    cfg: Config, groups: list[tuple[str, list[dict]]], *, chat
+) -> tuple[dict[str, dict[str, Verdict | None]], int]:
+    """Deux passes groupées par modèle (anti-thrash `OLLAMA_MAX_LOADED_MODELS=1`).
+
+    Tout le lot est envoyé au premier modèle, puis tout le lot au second ; les
+    verdicts du premier modèle sont conservés entre les deux passes. Renvoie
+    `{expéditeur: {modèle: Verdict|None}}` et le nombre d'erreurs.
+    """
+    verdicts: dict[str, dict[str, Verdict | None]] = {}
+    errors = 0
+    for model in cfg.models:
+        for key, rows in groups:
+            prompt = build_sender_prompt(rows)
+            try:
+                verdict = chat(cfg, model, prompt)
+            except ModelTransportError as exc:
+                log_error(f"classify: {model} sur {key}: {exc}")
+                verdict = None
+                errors += 1
+            except ModelResponseError as exc:
+                log_error(f"classify: {model} sur {key}: {exc}")
+                verdict = Verdict("UNSURE", 0, "", "réponse invalide", raw=exc.raw)
+                errors += 1
+            verdicts.setdefault(key, {})[model] = verdict
+    return verdicts, errors
+
+
+def load_eval_record(conn: sqlite3.Connection) -> dict:
+    raw = get_meta(conn, "eval_acceptance")
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_eval_digests(conn: sqlite3.Connection) -> dict[str, str]:
+    raw = get_meta(conn, "eval_digests")
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(key): str(value) for key, value in data.items()}
+
+
+def changed_digests(recorded: dict, live: dict, models) -> list[str]:
+    return [model for model in models if recorded.get(model) != live.get(model)]
+
+
+def check_digest_freshness(
+    conn: sqlite3.Connection, cfg: Config, live: dict | None = None
+) -> list[str]:
+    """Signale (sans bloquer) un modèle modifié depuis la dernière éval."""
+    recorded = load_eval_digests(conn)
+    if not recorded:
+        log(
+            "classify: aucune évaluation enregistrée — lancer `sample` puis "
+            "`eval` avant toute mutation"
+        )
+        return []
+    live = fetch_model_digests(cfg) if live is None else live
+    changed = changed_digests(recorded, live, cfg.models)
+    if changed:
+        log(
+            "classify: évaluation périmée — digest modifié pour "
+            + ", ".join(changed)
+            + " ; relancer `eval` (apply/purge restent bloqués d'ici là)"
+        )
+    return changed
+
+
+def check_mutation_allowed(
+    conn: sqlite3.Connection, cfg: Config, *, live_digests: dict | None = None
+) -> None:
+    """Refuse apply/purge sans éval acceptée ou si les modèles ont changé."""
+    if len(cfg.models) != 2:
+        raise ConfigError("deux modèles sont requis pour la décision combinée")
+    record = load_eval_record(conn)
+    recorded = load_eval_digests(conn)
+    if not record or not recorded:
+        raise GmailCleanupError(
+            "aucune évaluation enregistrée: lancer `sample` puis `eval` avant toute mutation"
+        )
+    if not record.get("accepted"):
+        raise GmailCleanupError(
+            "la dernière évaluation n'a pas tenu le critère "
+            "(0 important classé NOT_IMPORTANT) — mutation refusée"
+        )
+    live = fetch_model_digests(cfg) if live_digests is None else dict(live_digests)
+    changed = changed_digests(recorded, live, cfg.models)
+    if changed:
+        raise GmailCleanupError(
+            "digest modifié depuis l'évaluation pour "
+            + ", ".join(changed)
+            + " — relancer `gmail-cleanup eval` avant toute mutation"
+        )
+
+
+def load_classify_candidates(conn: sqlite3.Connection, limit: int = 0) -> list[dict]:
+    query = (
+        "SELECT msgid, threadid, from_addr, from_name, subject, has_pdf "
+        "FROM messages WHERE protected = 0 AND decision IS NULL "
+        "ORDER BY from_addr, msgid"
+    )
+    params: tuple = ()
+    if limit and limit > 0:
+        query += " LIMIT ?"
+        params = (int(limit),)
+    return [dict(row) for row in conn.execute(query, params)]
+
+
+def store_group_classification(
+    conn: sqlite3.Connection,
+    rows: list[dict],
+    *,
+    decision: str,
+    category: str,
+    reason: str,
+    verdict_a: Verdict | None,
+    verdict_b: Verdict | None,
+    models: tuple[str, ...],
+    now: int,
+) -> None:
+    values = [
+        (
+            decision,
+            verdict_a.confidence if verdict_a else None,
+            verdict_b.confidence if verdict_b else None,
+            models[0],
+            models[1],
+            verdict_a.raw if verdict_a else None,
+            verdict_b.raw if verdict_b else None,
+            category,
+            reason,
+            int(now),
+            row["msgid"],
+        )
+        for row in rows
+    ]
+    with conn:
+        conn.executemany(
+            "UPDATE messages SET decision = ?, conf_a = ?, conf_b = ?, model_a = ?, "
+            "model_b = ?, raw_a = ?, raw_b = ?, category = ?, reason = ?, "
+            "last_checked = ? WHERE msgid = ?",
+            values,
+        )
+
+
+def recompute_decisions(conn: sqlite3.Connection, threshold: int) -> int:
+    """Recalcule `decision` depuis `raw_a`/`raw_b` (changement de seuil sans rappel)."""
+    updated = 0
+    rows = list(
+        conn.execute(
+            "SELECT msgid, decision, raw_a, raw_b FROM messages "
+            "WHERE action IS NULL AND raw_a IS NOT NULL AND raw_b IS NOT NULL"
+        )
+    )
+    for row in rows:
+        try:
+            verdict_a = parse_verdict(row["raw_a"])
+            verdict_b = parse_verdict(row["raw_b"])
+        except ModelResponseError:
+            continue
+        decision, category, reason = combine_verdicts(verdict_a, verdict_b, threshold)
+        if decision == row["decision"]:
+            continue
+        with conn:
+            conn.execute(
+                "UPDATE messages SET decision = ?, category = ?, reason = ? WHERE msgid = ?",
+                (decision, category, reason, row["msgid"]),
+            )
+        updated += 1
+    return updated
+
+
+def retained_threshold(conn: sqlite3.Connection, default: int) -> int:
+    raw = get_meta(conn, "eval_threshold")
+    if not raw:
+        return default
+    try:
+        return max(0, min(100, int(raw)))
+    except ValueError:
+        return default
+
+
+# ---------------------------------------------------------------------------
+# Phase classify
+# ---------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class ClassifyStats:
+    rows: int = 0
+    groups: int = 0
+    calls: int = 0
+    errors: int = 0
+    recomputed: int = 0
+    threshold: int = DEFAULT_CONFIDENCE
+    decisions: dict[str, int] = dataclasses.field(default_factory=dict)
+    digests: dict[str, str] = dataclasses.field(default_factory=dict)
+
+    def account(self, decision: str, count: int = 1) -> None:
+        self.decisions[decision] = self.decisions.get(decision, 0) + count
+
+
+def run_classify(
+    cfg: Config,
+    args: argparse.Namespace,
+    conn: sqlite3.Connection,
+    *,
+    chat=None,
+    digests: dict | None = None,
+    now: int | None = None,
+) -> ClassifyStats:
+    if len(cfg.models) != 2:
+        raise ConfigError("deux modèles sont requis pour la décision combinée")
+    timestamp = int(time.time()) if now is None else int(now)
+    dry_run = bool(args.dry_run)
+    chat = ollama_chat if chat is None else chat
+    threshold = retained_threshold(conn, cfg.confidence)
+    stats = ClassifyStats(threshold=threshold)
+    if threshold != cfg.confidence:
+        log(
+            f"classify: seuil {threshold} retenu par la dernière éval (config {cfg.confidence})"
+        )
+
+    stats.digests = fetch_model_digests(cfg) if digests is None else dict(digests)
+    check_digest_freshness(conn, cfg, stats.digests)
+
+    if not dry_run:
+        stats.recomputed = recompute_decisions(conn, threshold)
+        set_meta(
+            conn, "classify_digests", json.dumps(stats.digests, ensure_ascii=False)
+        )
+        set_meta(conn, "classify_at", timestamp)
+        if stats.recomputed:
+            log(
+                f"classify: {stats.recomputed} décision(s) recalculée(s) au seuil {threshold}"
+            )
+
+    rows = load_classify_candidates(conn, cfg.limit_for("classify"))
+    stats.rows = len(rows)
+    groups = group_rows_by_sender(rows)
+    stats.groups = len(groups)
+    verdicts, errors = classify_groups(cfg, groups, chat=chat)
+    stats.calls = len(groups) * len(cfg.models)
+    stats.errors = errors
+
+    stored_rows = 0
+    for key, group in groups:
+        verdict_a = verdicts.get(key, {}).get(cfg.models[0])
+        verdict_b = verdicts.get(key, {}).get(cfg.models[1])
+        if verdict_a is None or verdict_b is None:
+            continue
+        decision, category, reason = combine_verdicts(verdict_a, verdict_b, threshold)
+        stats.account(decision, len(group))
+        stored_rows += len(group)
+        if not dry_run:
+            store_group_classification(
+                conn,
+                group,
+                decision=decision,
+                category=category,
+                reason=reason,
+                verdict_a=verdict_a,
+                verdict_b=verdict_b,
+                models=cfg.models,
+                now=timestamp,
+            )
+    details = ", ".join(
+        f"{decision}={stats.decisions.get(decision, 0)}"
+        for decision in CLASSIFY_DECISIONS
+        if stats.decisions.get(decision)
+    )
+    log(
+        f"classify: {stats.rows} message(s) pour {stats.groups} expéditeur(s), "
+        f"seuil {threshold}, {stats.calls} appel(s) modèle"
+    )
+    log(
+        f"classify: décisions {details or 'aucune'} — {stored_rows} message(s) classé(s)"
+    )
+    if stats.errors:
+        log_error(
+            f"classify: {stats.errors} appel(s) en erreur (messages laissés à classer)"
+        )
+    if dry_run:
+        log("classify: dry-run — aucun état enregistré")
+    return stats
+
+
+# ---------------------------------------------------------------------------
+# Phase sample (échantillon stratifié)
+# ---------------------------------------------------------------------------
+
+
+def sample_stratum(row: dict, sender_counts: dict, thread_counts: dict) -> str:
+    """Strate d'un message : administratif, PDF, fil, rare/fréquent, autre."""
+    if row["protected"] and row["protected_by"] in ("defaults", "nix", "overlay"):
+        return "admin"
+    if row["has_pdf"]:
+        return "pdf"
+    threadid = row["threadid"] or ""
+    if threadid and thread_counts.get(threadid, 0) >= 2:
+        return "thread"
+    count = sender_counts.get(row["from_addr"] or "", 0)
+    if count <= RARE_SENDER_MAX_MESSAGES:
+        return "rare_sender"
+    if count >= FREQUENT_SENDER_MIN_MESSAGES:
+        return "frequent_sender"
+    return "other"
+
+
+def collect_sample_pools(conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    rows = [
+        dict(row)
+        for row in conn.execute(
+            "SELECT msgid, threadid, from_addr, from_name, subject, internaldate, "
+            "has_pdf, protected, protected_by FROM messages"
+        )
+    ]
+    sender_counts = dict(
+        conn.execute(
+            "SELECT COALESCE(from_addr, ''), COUNT(*) FROM messages GROUP BY 1"
+        )
+    )
+    thread_counts = dict(
+        conn.execute("SELECT COALESCE(threadid, ''), COUNT(*) FROM messages GROUP BY 1")
+    )
+    pools: dict[str, list[dict]] = {stratum: [] for stratum in SAMPLE_STRATA}
+    for row in rows:
+        pools[sample_stratum(row, sender_counts, thread_counts)].append(row)
+    return pools
+
+
+def allocate_quotas(
+    n: int, pools: dict[str, list[dict]], weights: dict[str, int]
+) -> dict[str, int]:
+    """Quotas proportionnels aux poids, plafonnés par les pools et redistribués."""
+    total_weight = sum(weights.values())
+    quotas = {
+        stratum: min(len(pools[stratum]), n * weights[stratum] // total_weight)
+        for stratum in SAMPLE_STRATA
+    }
+    remaining = n - sum(quotas.values())
+    order = sorted(SAMPLE_STRATA, key=lambda stratum: (-weights[stratum], stratum))
+    while remaining > 0:
+        progressed = False
+        for stratum in order:
+            if remaining == 0:
+                break
+            if quotas[stratum] < len(pools[stratum]):
+                quotas[stratum] += 1
+                remaining -= 1
+                progressed = True
+        if not progressed:
+            break
+    return quotas
+
+
+def build_sample(conn: sqlite3.Connection, n: int, *, seed=None) -> list[dict]:
+    """Échantillon stratifié déterministe (graine) ; distribué quand incomplet."""
+    pools = collect_sample_pools(conn)
+    quotas = allocate_quotas(n, pools, SAMPLE_WEIGHTS)
+    rng = random.Random(seed)
+    selected: list[dict] = []
+    for stratum in SAMPLE_STRATA:
+        pool = list(pools[stratum])
+        rng.shuffle(pool)
+        for row in pool[: quotas[stratum]]:
+            row = dict(row)
+            row["stratum"] = stratum
+            selected.append(row)
+    return selected
+
+
+def format_sample_date(internaldate) -> str:
+    if not internaldate:
+        return ""
+    try:
+        return time.strftime("%Y-%m-%d", time.localtime(int(internaldate)))
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+def sample_row_to_csv(row: dict) -> dict[str, str]:
+    return {
+        "msgid": str(row.get("msgid") or ""),
+        "from_addr": str(row.get("from_addr") or ""),
+        "from_name": str(row.get("from_name") or ""),
+        "subject": str(row.get("subject") or ""),
+        "date": format_sample_date(row.get("internaldate")),
+        "has_pdf": "1" if row.get("has_pdf") else "0",
+        "protected_by": str(row.get("protected_by") or ""),
+        "stratum": str(row.get("stratum") or ""),
+        "label": "",
+    }
+
+
+def write_sample_csv(rows: list[dict], out, *, dry_run: bool = False) -> None:
+    handle = sys.stdout if dry_run else open(out, "w", newline="", encoding="utf-8")
+    close = handle is not sys.stdout
+    try:
+        writer = csv.DictWriter(handle, fieldnames=CSV_COLUMNS)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(sample_row_to_csv(row))
+    finally:
+        if close:
+            handle.close()
+
+
+def run_sample(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
+    n = int(args.n or 0)
+    if n <= 0:
+        raise ConfigError("--n doit être ≥ 1")
+    rows = build_sample(conn, n, seed=getattr(args, "seed", None))
+    counts: dict[str, int] = {stratum: 0 for stratum in SAMPLE_STRATA}
+    for row in rows:
+        counts[row["stratum"]] = counts.get(row["stratum"], 0) + 1
+    details = ", ".join(f"{s}={counts[s]}" for s in SAMPLE_STRATA if counts[s])
+    out = cfg.state_path(args.out)
+    write_sample_csv(rows, out, dry_run=bool(args.dry_run))
+    if args.dry_run:
+        log(
+            f"sample: {len(rows)} message(s) stratifiés ({details}) — dry-run, rien écrit"
+        )
+    else:
+        log(f"sample: {len(rows)} message(s) stratifiés ({details}) → {out}")
+        log(
+            "sample: remplir la colonne `label` (important|not_important) puis `eval --csv`"
+        )
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Phase eval (matrice de confusion, balayage de seuil)
+# ---------------------------------------------------------------------------
+
+
+def read_eval_csv(path) -> list[dict]:
+    try:
+        with open(path, newline="", encoding="utf-8") as handle:
+            reader = csv.DictReader(handle)
+            fieldnames = reader.fieldnames or []
+            missing = [
+                column
+                for column in ("msgid", "from_addr", "subject", "label")
+                if column not in fieldnames
+            ]
+            if missing:
+                raise GmailCleanupError(
+                    f"{path}: colonne(s) manquante(s): {', '.join(missing)}"
+                )
+            return [dict(row) for row in reader]
+    except OSError as exc:
+        raise GmailCleanupError(f"lecture impossible de {path}: {exc}") from exc
+
+
+def parse_eval_label(value) -> str | None:
+    text = " ".join(str(value or "").split()).lower()
+    if not text or text == "-":
+        return None
+    normalized = text.replace("-", "_").replace(" ", "_")
+    label = EVAL_LABEL_ALIASES.get(normalized)
+    if label is None:
+        allowed = ", ".join(sorted(set(EVAL_LABEL_ALIASES.values())))
+        raise GmailCleanupError(
+            f"label inconnu {value!r} (valeurs: {allowed} ; laisser vide pour ignorer)"
+        )
+    return label
+
+
+@dataclasses.dataclass
+class ThresholdStats:
+    threshold: int
+    tp: int = 0
+    fn: int = 0
+    fp: int = 0
+    tn: int = 0
+
+    @property
+    def accuracy(self) -> float:
+        total = self.tp + self.fn + self.fp + self.tn
+        return (self.tp + self.tn) / total if total else 0.0
+
+
+def evaluate_thresholds(samples, thresholds) -> dict[int, ThresholdStats]:
+    """Matrice centrée sécurité : classe positive = `important` préservé."""
+    results = {threshold: ThresholdStats(threshold) for threshold in thresholds}
+    for label, verdict_a, verdict_b in samples:
+        if label not in ("important", "not_important"):
+            continue
+        for threshold in thresholds:
+            stats = results[threshold]
+            decision, _, _ = combine_verdicts(verdict_a, verdict_b, threshold)
+            destructive = decision == "NOT_IMPORTANT"
+            if label == "important":
+                stats.fn += 1 if destructive else 0
+                stats.tp += 0 if destructive else 1
+            else:
+                stats.tn += 1 if destructive else 0
+                stats.fp += 0 if destructive else 1
+    return results
+
+
+def retain_threshold(
+    matrix: dict[int, ThresholdStats], default: int, thresholds
+) -> int:
+    """Seuil à 0 important manqué qui quarantine le plus de not_important."""
+    safe = [threshold for threshold in thresholds if matrix[threshold].fn == 0]
+    if not safe:
+        return default
+    return max(safe, key=lambda threshold: (matrix[threshold].tn, threshold))
+
+
+@dataclasses.dataclass
+class EvalStats:
+    rows: int = 0
+    labeled: int = 0
+    important: int = 0
+    not_important: int = 0
+    unsure_labels: int = 0
+    protected: int = 0
+    groups: int = 0
+    calls: int = 0
+    errors: int = 0
+    retained: int = DEFAULT_CONFIDENCE
+    accepted: bool = False
+    recomputed: int = 0
+    matrix: dict[int, ThresholdStats] = dataclasses.field(default_factory=dict)
+    missing_important: list = dataclasses.field(default_factory=list)
+    digests: dict[str, str] = dataclasses.field(default_factory=dict)
+
+
+def run_eval(
+    cfg: Config,
+    args: argparse.Namespace,
+    conn: sqlite3.Connection,
+    *,
+    chat=None,
+    digests: dict | None = None,
+    now: int | None = None,
+) -> EvalStats:
+    if len(cfg.models) != 2:
+        raise ConfigError("deux modèles sont requis pour la décision combinée")
+    timestamp = int(time.time()) if now is None else int(now)
+    chat = ollama_chat if chat is None else chat
+    csv_path = cfg.input_path(args.csv)
+
+    raw_rows = read_eval_csv(csv_path)
+    labeled = [(row, parse_eval_label(row.get("label"))) for row in raw_rows]
+    labeled = [(row, label) for row, label in labeled if label]
+    stats = EvalStats(rows=len(raw_rows), labeled=len(labeled))
+    if not labeled:
+        raise GmailCleanupError(
+            f"{csv_path}: aucune ligne labellisée (colonne `label`)"
+        )
+    stats.important = sum(1 for _, label in labeled if label == "important")
+    stats.not_important = sum(1 for _, label in labeled if label == "not_important")
+    stats.unsure_labels = sum(1 for _, label in labeled if label == "unsure")
+
+    # Les messages déjà protégés par les couches déterministes ne sont jamais
+    # soumis aux modèles en production : ils sont hors du critère de l'éval.
+    classified = [
+        (row, label)
+        for row, label in labeled
+        if not str(row.get("protected_by") or "").strip()
+    ]
+    protected = [(row, label) for row, label in labeled if (row, label) not in classified]
+    stats.protected = len(protected)
+    protected_important = sum(1 for _, label in protected if label == "important")
+
+    groups = group_rows_by_sender([row for row, _ in classified])
+    stats.groups = len(groups)
+    verdicts, errors = classify_groups(cfg, groups, chat=chat)
+    stats.calls = len(groups) * len(cfg.models)
+    stats.errors = errors
+
+    samples = []
+    for row, label in classified:
+        key = str(row.get("from_addr") or "") or "(adresse inconnue)"
+        samples.append(
+            (
+                label,
+                verdicts.get(key, {}).get(cfg.models[0]),
+                verdicts.get(key, {}).get(cfg.models[1]),
+            )
+        )
+
+    stats.digests = fetch_model_digests(cfg) if digests is None else dict(digests)
+    stats.matrix = evaluate_thresholds(samples, SWEEP_THRESHOLDS)
+    stats.retained = retain_threshold(stats.matrix, cfg.confidence, SWEEP_THRESHOLDS)
+    if stats.retained not in stats.matrix:
+        stats.matrix[stats.retained] = evaluate_thresholds(samples, (stats.retained,))[
+            stats.retained
+        ]
+    retained_stats = stats.matrix[stats.retained]
+    stats.accepted = retained_stats.fn == 0
+    stats.missing_important = [
+        row
+        for (row, _), (label, verdict_a, verdict_b) in zip(classified, samples)
+        if label == "important"
+        and combine_verdicts(verdict_a, verdict_b, stats.retained)[0] == "NOT_IMPORTANT"
+    ]
+
+    log(
+        f"eval: {stats.rows} ligne(s), {stats.labeled} labellisée(s) "
+        f"(important {stats.important}, not_important {stats.not_important}, "
+        f"unsure {stats.unsure_labels})"
+    )
+    log(
+        f"eval: {stats.protected} protégé(s) par les couches déterministes "
+        f"(dont {protected_important} important, hors critère modèle)"
+    )
+    log(
+        f"eval: {len(classified)} message(s) classifiés — {stats.groups} "
+        f"expéditeur(s), {stats.calls} appel(s) modèle (2 passes groupées), "
+        f"{stats.errors} erreur(s)"
+    )
+    log("eval: balayage de seuil (NOT_IMPORTANT = les deux modèles ≥ seuil)")
+    for threshold in SWEEP_THRESHOLDS:
+        threshold_stats = stats.matrix[threshold]
+        marker = " ← retenu" if threshold == stats.retained else ""
+        log(
+            f"eval:   seuil {threshold:3d} — manqués {threshold_stats.fn}, "
+            f"quarantaine {threshold_stats.tn}, gardés {threshold_stats.fp}, "
+            f"exactitude {threshold_stats.accuracy:.0%}{marker}"
+        )
+    log("eval: matrice de confusion au seuil retenu (classe positive = important)")
+    log(
+        f"eval:   important     — préservé {retained_stats.tp}, "
+        f"manqué {retained_stats.fn}"
+    )
+    log(
+        f"eval:   not_important — quarantaine {retained_stats.tn}, "
+        f"gardé {retained_stats.fp}"
+    )
+    if stats.accepted:
+        log(
+            f"eval: critère tenu — 0 important classé NOT_IMPORTANT par les deux "
+            f"modèles au seuil {stats.retained} (sur {len(classified)} ligne(s) "
+            "non protégée(s))"
+        )
+    else:
+        log_error(
+            f"eval: critère NON tenu — {len(stats.missing_important)} important(s) "
+            f"classé(s) NOT_IMPORTANT par les deux modèles au seuil {stats.retained}"
+        )
+        for row in stats.missing_important[:20]:
+            log_error(
+                f"eval:   {row.get('msgid', '?')} — "
+                f"{str(row.get('subject') or '')[:80]}"
+            )
+
+    if args.dry_run:
+        log("eval: dry-run — aucune évaluation enregistrée")
+        return stats
+
+    set_meta(conn, "eval_at", timestamp)
+    set_meta(conn, "eval_threshold", stats.retained)
+    set_meta(conn, "eval_models", json.dumps(list(cfg.models), ensure_ascii=False))
+    set_meta(conn, "eval_digests", json.dumps(stats.digests, ensure_ascii=False))
+    set_meta(
+        conn,
+        "eval_acceptance",
+        json.dumps(
+            {
+                "csv": str(csv_path),
+                "rows": stats.rows,
+                "labeled": stats.labeled,
+                "important": stats.important,
+                "not_important": stats.not_important,
+                "unsure": stats.unsure_labels,
+                "protected": stats.protected,
+                "threshold": stats.retained,
+                "fn": retained_stats.fn,
+                "tn": retained_stats.tn,
+                "fp": retained_stats.fp,
+                "accepted": stats.accepted,
+            },
+            ensure_ascii=False,
+        ),
+    )
+    if stats.accepted:
+        stats.recomputed = recompute_decisions(conn, stats.retained)
+        if stats.recomputed:
+            log(f"eval: {stats.recomputed} décision(s) recalculée(s) au seuil retenu")
+    return stats
+
+
+def phase_classify(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
+    run_classify(cfg, args, conn)
+    return 0
+
+
+def phase_sample(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
+    return run_sample(cfg, args, conn)
+
+
+def phase_eval(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
+    run_eval(cfg, args, conn)
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Phases (stubs des étapes suivantes)
 # ---------------------------------------------------------------------------
 
@@ -1596,24 +2630,12 @@ def _not_implemented(name: str, cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
-def phase_classify(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
-    return _not_implemented("classify", cfg, args)
-
-
 def phase_apply(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
     return _not_implemented("apply", cfg, args)
 
 
 def phase_purge(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
     return _not_implemented("purge", cfg, args)
-
-
-def phase_sample(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
-    return _not_implemented("sample", cfg, args)
-
-
-def phase_eval(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
-    return _not_implemented("eval", cfg, args)
 
 
 def phase_rescue(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
@@ -1657,6 +2679,14 @@ def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
             last_scan = get_meta(conn, "last_scan")
             if last_scan:
                 print(f"dernier scan : {last_scan}")
+            acceptance = load_eval_record(conn)
+            if acceptance:
+                critere = "tenu" if acceptance.get("accepted") else "NON tenu"
+                print(
+                    f"éval         : seuil {acceptance.get('threshold', '?')}, "
+                    f"critère {critere} ({acceptance.get('fn', 0)} important manqué(s)), "
+                    f"{acceptance.get('labeled', 0)} ligne(s) labellisée(s)"
+                )
         finally:
             conn.close()
     except sqlite3.Error as exc:
@@ -1759,9 +2789,15 @@ def dispatch(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection | N
 
 
 def _run_phase(cfg: Config, args: argparse.Namespace) -> int:
-    """Ouvre la base migrée (sous verrou si la phase écrit) puis dispatch."""
+    """Ouvre la base migrée (sous verrou si la phase écrit) puis dispatch.
+
+    Toute mutation réelle (`apply`/`purge`) est refusée si l'évaluation des
+    modèles est absente, non tenue, ou si un digest a changé depuis.
+    """
     conn = open_db(cfg)
     try:
+        if args.command in MUTATING_COMMANDS and not args.dry_run:
+            check_mutation_allowed(conn, cfg)
         return dispatch(cfg, args, conn)
     finally:
         conn.close()
@@ -1844,10 +2880,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     sample = sub.add_parser("sample", parents=[common], help="échantillonne des messages pour l'éval")
     sample.add_argument("--n", type=int, default=150, help="taille de l'échantillon (défaut : 150)")
-    sample.add_argument("--out", default="eval.csv", metavar="CSV", help="fichier de sortie")
+    sample.add_argument(
+        "--out",
+        default="eval.csv",
+        metavar="CSV",
+        help="fichier de sortie (relatif : dans le state dir)",
+    )
+    sample.add_argument(
+        "--seed", type=int, default=None, help="graine du tirage (reproductibilité)"
+    )
 
     evaluate = sub.add_parser("eval", parents=[common], help="évalue les verdicts contre un CSV labellisé")
-    evaluate.add_argument("--csv", default="eval.csv", metavar="CSV", help="CSV labellisé")
+    evaluate.add_argument(
+        "--csv",
+        default="eval.csv",
+        metavar="CSV",
+        help="CSV labellisé (relatif : cherché dans le state dir)",
+    )
 
     rescue = sub.add_parser("rescue", parents=[common], help="ressort des messages par recherche Gmail")
     rescue.add_argument("--query", required=True, metavar="QUERY", help="recherche Gmail à rescuer")

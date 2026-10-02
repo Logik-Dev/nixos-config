@@ -5,15 +5,18 @@ ou via le check Nix `gmail-cleanup`.
 """
 
 import contextlib
+import csv
 import email
 import imaplib
 import io
 import json
 import os
+import re
 import signal
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -21,42 +24,62 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import gmail_cleanup
 from gmail_cleanup import (
+    CSV_COLUMNS,
     DEFAULT_WHITELIST,
+    MESSAGE_UPSERT,
+    SAMPLE_STRATA,
     SCAN_QUERY,
     SCHEMA_VERSION,
+    SWEEP_THRESHOLDS,
     Config,
     ConfigError,
     FileLock,
     GmailCleanupError,
     LockError,
+    ModelError,
+    ModelResponseError,
+    ModelTransportError,
     ScanRecord,
     StateError,
     StopRequested,
     analyze_message,
     bodystructure,
+    build_sample,
+    check_mutation_allowed,
+    combine_verdicts,
     connect,
     detect_host,
     extract_body,
+    fetch_model_digests,
     get_meta,
     header_addresses,
     header_sender,
     load_config,
+    load_eval_digests,
+    load_eval_record,
     load_protected_senders,
     load_sent_threads,
     load_whitelist,
     migrate,
+    ollama_chat,
     open_db,
     parse_args,
     parse_fetch_item,
     parse_fetch_response,
     parse_internaldate,
     parse_special_use,
+    parse_verdict,
     protection_layer,
     read_secret,
+    recompute_decisions,
     request_stop,
     reset_signal_handlers,
     resolve_special_use,
+    retained_threshold,
     run,
+    run_classify,
+    run_eval,
+    run_sample,
     run_scan,
     select_text_part,
     set_meta,
@@ -118,6 +141,118 @@ def make_config(**overrides) -> Config:
     }
     values.update(overrides)
     return Config(**values)
+
+
+MESSAGE_COLUMNS = (
+    "msgid",
+    "threadid",
+    "uid",
+    "uidvalidity",
+    "internaldate",
+    "from_addr",
+    "from_name",
+    "subject",
+    "size",
+    "labels",
+    "has_pdf",
+    "protected",
+    "protected_by",
+    "first_seen",
+    "last_checked",
+)
+
+
+def staged_uid(msgid):
+    text = str(msgid)
+    if text.isdigit():
+        return int(text)
+    return int.from_bytes(text.encode("utf-8")[:4].ljust(4, b"0"), "big")
+
+
+def insert_message(conn, msgid, **overrides):
+    values = {
+        "msgid": str(msgid),
+        "threadid": f"th-{msgid}",
+        "uid": staged_uid(msgid),
+        "uidvalidity": 42,
+        "internaldate": 1601640000,
+        "from_addr": "promo@example.com",
+        "from_name": "",
+        "subject": "Sujet",
+        "size": 1000,
+        "labels": "[]",
+        "has_pdf": 0,
+        "protected": 0,
+        "protected_by": None,
+        "first_seen": 1,
+        "last_checked": 1,
+    }
+    values.update(overrides)
+    conn.execute(MESSAGE_UPSERT, tuple(values[column] for column in MESSAGE_COLUMNS))
+    extra = {
+        key: value for key, value in overrides.items() if key not in MESSAGE_COLUMNS
+    }
+    if extra:
+        assignments = ", ".join(f"{column} = ?" for column in extra)
+        conn.execute(
+            f"UPDATE messages SET {assignments} WHERE msgid = ?",
+            (*extra.values(), values["msgid"]),
+        )
+    conn.commit()
+
+
+def reply(decision, confidence, category="cat", reason="raison"):
+    raw = json.dumps(
+        {
+            "decision": decision,
+            "confidence": confidence,
+            "category": category,
+            "reason": reason,
+        }
+    )
+    return parse_verdict(raw)
+
+
+def sender_from_prompt(messages):
+    match = re.search(
+        r"^Expéditeur : (?:.*?<([^>]+)>|(.+))$", messages[-1]["content"], re.M
+    )
+    if match is None:
+        return "?"
+    return (match.group(1) or match.group(2)).strip()
+
+
+class FakeChat:
+    """Double de `ollama_chat` : réponses programmées par (modèle, expéditeur)."""
+
+    def __init__(self, answers, default=None):
+        self.answers = dict(answers)
+        self.default = default
+        self.calls = []
+
+    def __call__(self, cfg, model, messages):
+        sender = sender_from_prompt(messages)
+        self.calls.append((model, sender))
+        if (model, sender) not in self.answers:
+            if self.default is None:
+                raise AssertionError(f"réponse non prévue pour {model}/{sender}")
+            outcome = self.default
+        else:
+            outcome = self.answers[(model, sender)]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def write_eval_csv(path, rows):
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(CSV_COLUMNS))
+        writer.writeheader()
+        for row in rows:
+            values = {column: "" for column in CSV_COLUMNS}
+            values.update(row)
+            writer.writerow(values)
+    return path
 
 
 # ---------------------------------------------------------------------------
@@ -938,7 +1073,9 @@ class ScanPhaseTest(unittest.TestCase):
         return run_scan(cfg or self.cfg, args or self.scan_args, self.conn, client, **kwargs)
 
     def rows(self):
-        return {row["msgid"]: row for row in self.conn.execute("SELECT * FROM messages")}
+        return {
+            row["msgid"]: row for row in self.conn.execute("SELECT * FROM messages")
+        }
 
     def limited_cfg(self, scan_limit, **overrides):
         return make_config(
@@ -1125,6 +1262,707 @@ class ScanPhaseTest(unittest.TestCase):
         self.assertEqual(protection_layer(admin, whitelist, set(), {}), "defaults")
 
 
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload.encode("utf-8") if isinstance(payload, str) else payload
+
+    def read(self):
+        return self.payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+
+class OllamaClientTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = make_config(
+            state_dir=Path(self.tmp.name), ollama_url="http://127.0.0.1:11434/"
+        )
+
+    def test_chat_payload_is_deterministic_json(self):
+        captured = {}
+
+        def opener(request, timeout=None):
+            captured["url"] = request.full_url
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            answer = json.dumps(
+                {
+                    "decision": "not important",
+                    "confidence": 120,
+                    "category": "promo",
+                    "reason": "publicité",
+                }
+            )
+            return FakeResponse(json.dumps({"message": {"content": answer}}))
+
+        verdict = ollama_chat(
+            self.cfg, "qwen3:8b", [{"role": "user", "content": "x"}], opener=opener
+        )
+        self.assertEqual(captured["url"], "http://127.0.0.1:11434/api/chat")
+        body = captured["body"]
+        self.assertEqual(body["model"], "qwen3:8b")
+        self.assertFalse(body["stream"])
+        self.assertFalse(body["think"])
+        self.assertEqual(body["format"], "json")
+        self.assertEqual(body["options"], {"temperature": 0})
+        self.assertEqual(verdict.decision, "NOT_IMPORTANT")
+        self.assertEqual(verdict.confidence, 100)
+        self.assertEqual(verdict.category, "promo")
+
+    def test_chat_http_error_is_transport_error(self):
+        def opener(request, timeout=None):
+            raise urllib.error.HTTPError(
+                request.full_url, 500, "boom", {}, io.BytesIO(b"nope")
+            )
+
+        with self.assertRaises(ModelTransportError):
+            ollama_chat(self.cfg, "modele-a", [], opener=opener)
+
+    def test_parse_verdict_defaults_to_unsure(self):
+        self.assertEqual(
+            parse_verdict('{"decision": "PEUT-ETRE", "confidence": 80}').decision,
+            "UNSURE",
+        )
+        self.assertEqual(parse_verdict('{"decision": "IMPORTANT"}').confidence, 0)
+        with self.assertRaises(ModelResponseError):
+            parse_verdict("pas du json")
+
+    def test_fetch_model_digests(self):
+        def opener(request, timeout=None):
+            self.assertEqual(request.full_url, "http://127.0.0.1:11434/api/tags")
+            return FakeResponse(
+                json.dumps(
+                    {
+                        "models": [
+                            {"name": "modele-a", "digest": "sha256:aaa"},
+                            {"model": "modele-b", "digest": "sha256:bbb"},
+                        ]
+                    }
+                )
+            )
+
+        self.assertEqual(
+            fetch_model_digests(self.cfg, opener=opener),
+            {"modele-a": "sha256:aaa", "modele-b": "sha256:bbb"},
+        )
+
+    def test_fetch_model_digests_missing_model(self):
+        def opener(request, timeout=None):
+            return FakeResponse(
+                json.dumps({"models": [{"name": "modele-a", "digest": "x"}]})
+            )
+
+        with self.assertRaises(ModelError) as ctx:
+            fetch_model_digests(self.cfg, opener=opener)
+        self.assertIn("modele-b", str(ctx.exception))
+
+
+class DigestGateTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.conn = connect(Path(self.tmp.name) / "state.db")
+        self.addCleanup(self.conn.close)
+        migrate(self.conn)
+        self.cfg = make_config(state_dir=Path(self.tmp.name))
+        self.digests = {"modele-a": "sha256:aaa", "modele-b": "sha256:bbb"}
+
+    def accept(self, digests=None, accepted=True):
+        set_meta(self.conn, "eval_digests", json.dumps(digests or self.digests))
+        set_meta(self.conn, "eval_acceptance", json.dumps({"accepted": accepted}))
+
+    def test_refuses_without_eval(self):
+        with self.assertRaises(GmailCleanupError) as ctx:
+            check_mutation_allowed(self.conn, self.cfg, live_digests=self.digests)
+        self.assertIn("aucune évaluation", str(ctx.exception))
+
+    def test_refuses_when_criterion_not_met(self):
+        self.accept(accepted=False)
+        with self.assertRaises(GmailCleanupError) as ctx:
+            check_mutation_allowed(self.conn, self.cfg, live_digests=self.digests)
+        self.assertIn("critère", str(ctx.exception))
+
+    def test_refuses_on_changed_digest(self):
+        self.accept()
+        changed = {**self.digests, "modele-b": "sha256:bbb2"}
+        with self.assertRaises(GmailCleanupError) as ctx:
+            check_mutation_allowed(self.conn, self.cfg, live_digests=changed)
+        self.assertIn("modele-b", str(ctx.exception))
+
+    def test_allows_fresh_accepted_eval(self):
+        self.accept()
+        check_mutation_allowed(self.conn, self.cfg, live_digests=self.digests)
+
+
+class ClassifyPhaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.conn = connect(self.root / "state.db")
+        self.addCleanup(self.conn.close)
+        migrate(self.conn)
+        self.cfg = make_config(
+            state_dir=self.root,
+            whitelist_dir=self.root / "whitelist.d",
+            nix_whitelist_path=self.root / "whitelist.json",
+        )
+        self.args = parse_args(["--host", "hyper", "classify"])
+        self.dry = parse_args(["--host", "hyper", "classify", "--dry-run"])
+        self.digests = {"modele-a": "sha256:aaa", "modele-b": "sha256:bbb"}
+
+    def run_phase(self, chat, *, args=None, cfg=None):
+        return run_classify(
+            cfg or self.cfg,
+            args or self.args,
+            self.conn,
+            chat=chat,
+            digests=self.digests,
+            now=1000,
+        )
+
+    def rows(self):
+        return {
+            row["msgid"]: row for row in self.conn.execute("SELECT * FROM messages")
+        }
+
+    def test_two_grouped_passes_and_storage(self):
+        insert_message(self.conn, 1, from_addr="a@example.fr")
+        insert_message(self.conn, 2, from_addr="a@example.fr")
+        insert_message(self.conn, 3, from_addr="b@example.fr")
+        chat = FakeChat(
+            {
+                ("modele-a", "a@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-a", "b@example.fr"): reply("NOT_IMPORTANT", 98),
+                ("modele-b", "a@example.fr"): reply("NOT_IMPORTANT", 97),
+                ("modele-b", "b@example.fr"): reply("NOT_IMPORTANT", 96),
+            }
+        )
+        stats = self.run_phase(chat)
+        self.assertEqual(
+            [model for model, _ in chat.calls],
+            ["modele-a", "modele-a", "modele-b", "modele-b"],
+        )
+        self.assertEqual(stats.decisions, {"NOT_IMPORTANT": 3})
+        row = self.rows()["1"]
+        self.assertEqual(row["decision"], "NOT_IMPORTANT")
+        self.assertEqual((row["conf_a"], row["conf_b"]), (99, 97))
+        self.assertEqual((row["model_a"], row["model_b"]), ("modele-a", "modele-b"))
+        self.assertEqual(json.loads(row["raw_a"])["decision"], "NOT_IMPORTANT")
+        self.assertEqual(json.loads(row["raw_b"])["confidence"], 97)
+        self.assertEqual(self.rows()["3"]["decision"], "NOT_IMPORTANT")
+
+    def test_combined_decision_rules(self):
+        insert_message(self.conn, 1, from_addr="accord@example.fr")
+        insert_message(self.conn, 2, from_addr="desaccord@example.fr")
+        insert_message(self.conn, 3, from_addr="doute@example.fr")
+        self.assertEqual(
+            combine_verdicts(
+                reply("NOT_IMPORTANT", 95), reply("NOT_IMPORTANT", 95), 90
+            )[0],
+            "NOT_IMPORTANT",
+        )
+        self.assertEqual(
+            combine_verdicts(reply("IMPORTANT", 60), reply("NOT_IMPORTANT", 99), 90)[0],
+            "IMPORTANT",
+        )
+        self.assertEqual(
+            combine_verdicts(
+                reply("NOT_IMPORTANT", 60), reply("NOT_IMPORTANT", 99), 90
+            )[0],
+            "UNSURE",
+        )
+        chat = FakeChat(
+            {
+                ("modele-a", "accord@example.fr"): reply("NOT_IMPORTANT", 95),
+                ("modele-b", "accord@example.fr"): reply("NOT_IMPORTANT", 95),
+                ("modele-a", "desaccord@example.fr"): reply("IMPORTANT", 60),
+                ("modele-b", "desaccord@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-a", "doute@example.fr"): reply("NOT_IMPORTANT", 60),
+                ("modele-b", "doute@example.fr"): reply("NOT_IMPORTANT", 99),
+            }
+        )
+        self.run_phase(chat)
+        rows = self.rows()
+        self.assertEqual(rows["1"]["decision"], "NOT_IMPORTANT")
+        self.assertEqual(rows["2"]["decision"], "IMPORTANT")
+        self.assertEqual(rows["3"]["decision"], "UNSURE")
+
+    def test_transport_error_leaves_pending_then_retries(self):
+        insert_message(self.conn, 1, from_addr="ko@example.fr")
+        insert_message(self.conn, 2, from_addr="ok@example.fr")
+        chat = FakeChat(
+            {
+                ("modele-a", "ko@example.fr"): ModelTransportError("injoignable"),
+                ("modele-b", "ko@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-a", "ok@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-b", "ok@example.fr"): reply("NOT_IMPORTANT", 99),
+            }
+        )
+        stats = self.run_phase(chat)
+        self.assertEqual(stats.errors, 1)
+        self.assertIsNone(self.rows()["1"]["decision"])
+        self.assertEqual(self.rows()["2"]["decision"], "NOT_IMPORTANT")
+
+        retry = FakeChat(
+            {
+                ("modele-a", "ko@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-b", "ko@example.fr"): reply("NOT_IMPORTANT", 99),
+            }
+        )
+        stats = self.run_phase(retry)
+        self.assertEqual(stats.rows, 1)
+        self.assertEqual(self.rows()["1"]["decision"], "NOT_IMPORTANT")
+
+    def test_malformed_response_is_unsure_with_raw(self):
+        insert_message(self.conn, 1, from_addr="brut@example.fr")
+        chat = FakeChat(
+            {
+                ("modele-a", "brut@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-b", "brut@example.fr"): ModelResponseError(
+                    "pas json", raw="{oops"
+                ),
+            }
+        )
+        stats = self.run_phase(chat)
+        row = self.rows()["1"]
+        self.assertEqual(row["decision"], "UNSURE")
+        self.assertEqual(row["conf_b"], 0)
+        self.assertEqual(row["raw_b"], "{oops")
+        self.assertEqual(stats.errors, 1)
+
+    def test_dry_run_writes_nothing(self):
+        insert_message(self.conn, 1, from_addr="a@example.fr")
+        chat = FakeChat(
+            {
+                ("modele-a", "a@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-b", "a@example.fr"): reply("NOT_IMPORTANT", 99),
+            }
+        )
+        stats = self.run_phase(chat, args=self.dry)
+        self.assertEqual(stats.rows, 1)
+        self.assertIsNone(self.rows()["1"]["decision"])
+        self.assertIsNone(get_meta(self.conn, "classify_digests"))
+
+    def test_limit_caps_messages_per_run(self):
+        for msgid in range(1, 6):
+            insert_message(
+                self.conn, msgid, from_addr="a@example.fr", threadid=str(msgid)
+            )
+        cfg = make_config(
+            state_dir=self.root,
+            limits={"scan": 0, "classify": 2, "apply": 0, "purge": 10},
+        )
+        chat = FakeChat(
+            {
+                ("modele-a", "a@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-b", "a@example.fr"): reply("NOT_IMPORTANT", 99),
+            }
+        )
+        stats = self.run_phase(chat, cfg=cfg)
+        self.assertEqual(stats.rows, 2)
+        self.assertEqual(sum(1 for row in self.rows().values() if row["decision"]), 2)
+
+    def test_resume_skips_already_decided(self):
+        insert_message(self.conn, 1, from_addr="a@example.fr")
+        first = FakeChat(
+            {
+                ("modele-a", "a@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-b", "a@example.fr"): reply("NOT_IMPORTANT", 99),
+            }
+        )
+        self.run_phase(first)
+        second = FakeChat({})
+        stats = self.run_phase(second)
+        self.assertEqual(second.calls, [])
+        self.assertEqual(stats.rows, 0)
+
+    def test_uses_retained_threshold_and_pins_digests(self):
+        insert_message(self.conn, 1, from_addr="a@example.fr")
+        set_meta(self.conn, "eval_threshold", 75)
+        chat = FakeChat(
+            {
+                ("modele-a", "a@example.fr"): reply("NOT_IMPORTANT", 80),
+                ("modele-b", "a@example.fr"): reply("NOT_IMPORTANT", 80),
+            }
+        )
+        stats = self.run_phase(chat)
+        self.assertEqual(stats.threshold, 75)
+        self.assertEqual(self.rows()["1"]["decision"], "NOT_IMPORTANT")
+        self.assertEqual(
+            json.loads(get_meta(self.conn, "classify_digests")), self.digests
+        )
+
+    def test_recompute_decisions_from_raw(self):
+        raw_a = json.dumps({"decision": "NOT_IMPORTANT", "confidence": 80})
+        raw_b = json.dumps({"decision": "NOT_IMPORTANT", "confidence": 82})
+        insert_message(
+            self.conn,
+            1,
+            from_addr="a@example.fr",
+            decision="UNSURE",
+            raw_a=raw_a,
+            raw_b=raw_b,
+        )
+        insert_message(
+            self.conn,
+            2,
+            from_addr="a@example.fr",
+            decision="NOT_IMPORTANT",
+            action="quarantine",
+            raw_a=raw_a,
+            raw_b=raw_b,
+        )
+        self.assertEqual(recompute_decisions(self.conn, 85), 0)
+        row = self.conn.execute(
+            "SELECT decision FROM messages WHERE msgid = '1'"
+        ).fetchone()
+        self.assertEqual(row[0], "UNSURE")
+        self.assertEqual(recompute_decisions(self.conn, 75), 1)
+        row = self.conn.execute(
+            "SELECT decision FROM messages WHERE msgid = '1'"
+        ).fetchone()
+        self.assertEqual(row[0], "NOT_IMPORTANT")
+        row = self.conn.execute(
+            "SELECT decision FROM messages WHERE msgid = '2'"
+        ).fetchone()
+        self.assertEqual(row[0], "NOT_IMPORTANT")
+
+
+class SamplePhaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.conn = connect(self.root / "state.db")
+        self.addCleanup(self.conn.close)
+        migrate(self.conn)
+        self.cfg = make_config(state_dir=self.root)
+
+    def seed_db(self):
+        insert_message(
+            self.conn,
+            "admin1",
+            from_addr="service@impots.gouv.fr",
+            protected=1,
+            protected_by="defaults",
+        )
+        insert_message(self.conn, "pdf1", from_addr="facture@boutique.fr", has_pdf=1)
+        insert_message(self.conn, "thread1", from_addr="ami@example.net", threadid="77")
+        insert_message(
+            self.conn, "thread2", from_addr="autre@example.net", threadid="77"
+        )
+        insert_message(self.conn, "rare1", from_addr="rare@example.fr")
+        for index in range(8):
+            insert_message(self.conn, f"freq{index}", from_addr="news@example.com")
+        for index in range(3):
+            insert_message(self.conn, f"other{index}", from_addr="moyen@example.org")
+
+    def test_sample_is_stratified_and_deterministic(self):
+        self.seed_db()
+        first = build_sample(self.conn, 12, seed=7)
+        second = build_sample(self.conn, 12, seed=7)
+        self.assertEqual(
+            [row["msgid"] for row in first], [row["msgid"] for row in second]
+        )
+        self.assertEqual(len(first), 12)
+        self.assertEqual({row["stratum"] for row in first}, set(SAMPLE_STRATA))
+
+    def test_sample_redistributes_when_pool_small(self):
+        insert_message(self.conn, 1, from_addr="a@example.fr")
+        insert_message(self.conn, 2, from_addr="b@example.fr")
+        self.assertEqual(len(build_sample(self.conn, 10, seed=1)), 2)
+
+    def test_run_sample_writes_labelable_csv(self):
+        self.seed_db()
+        out = self.root / "eval.csv"
+        argv = parse_args(["sample", "--n", "12", "--out", str(out), "--seed", "3"])
+        self.assertEqual(run_sample(self.cfg, argv, self.conn), 0)
+        with open(out, newline="", encoding="utf-8") as handle:
+            reader = csv.DictReader(handle)
+            self.assertEqual(reader.fieldnames, list(CSV_COLUMNS))
+            rows = list(reader)
+        self.assertEqual(len(rows), 12)
+        self.assertTrue(all(row["label"] == "" for row in rows))
+        self.assertTrue(all(row["stratum"] in SAMPLE_STRATA for row in rows))
+
+    def test_sample_dry_run_writes_no_file(self):
+        self.seed_db()
+        out = self.root / "eval.csv"
+        argv = parse_args(
+            ["sample", "--n", "5", "--out", str(out), "--seed", "3", "--dry-run"]
+        )
+        run_sample(self.cfg, argv, self.conn)
+        self.assertFalse(out.exists())
+
+    def test_sample_relative_out_goes_to_state_dir(self):
+        self.seed_db()
+        argv = parse_args(["sample", "--n", "5", "--out", "eval.csv", "--seed", "3"])
+        run_sample(self.cfg, argv, self.conn)
+        self.assertTrue((self.root / "eval.csv").exists())
+
+
+class EvalPhaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.conn = connect(self.root / "state.db")
+        self.addCleanup(self.conn.close)
+        migrate(self.conn)
+        self.cfg = make_config(state_dir=self.root)
+        self.csv = self.root / "eval.csv"
+        self.digests = {"modele-a": "sha256:aaa", "modele-b": "sha256:bbb"}
+
+    def run_phase(self, chat, *, argv=None):
+        return run_eval(
+            self.cfg,
+            argv or parse_args(["eval", "--csv", str(self.csv)]),
+            self.conn,
+            chat=chat,
+            digests=self.digests,
+            now=1,
+        )
+
+    def test_criterion_fails_when_both_models_miss_important(self):
+        write_eval_csv(
+            self.csv,
+            [
+                {
+                    "msgid": "1",
+                    "from_addr": "ami@example.fr",
+                    "subject": "Perso",
+                    "label": "important",
+                },
+                {
+                    "msgid": "2",
+                    "from_addr": "promo@example.fr",
+                    "subject": "Soldes",
+                    "label": "not_important",
+                },
+            ],
+        )
+        chat = FakeChat(
+            {
+                ("modele-a", "ami@example.fr"): reply("NOT_IMPORTANT", 100),
+                ("modele-b", "ami@example.fr"): reply("NOT_IMPORTANT", 100),
+                ("modele-a", "promo@example.fr"): reply("NOT_IMPORTANT", 100),
+                ("modele-b", "promo@example.fr"): reply("NOT_IMPORTANT", 100),
+            }
+        )
+        stats = self.run_phase(chat)
+        self.assertFalse(stats.accepted)
+        self.assertEqual(len(stats.missing_important), 1)
+        self.assertEqual(stats.retained, self.cfg.confidence)
+        record = load_eval_record(self.conn)
+        self.assertFalse(record["accepted"])
+        self.assertEqual(record["threshold"], self.cfg.confidence)
+        self.assertEqual(load_eval_digests(self.conn), self.digests)
+
+    def test_retained_threshold_maximizes_quarantine_without_miss(self):
+        write_eval_csv(
+            self.csv,
+            [
+                {
+                    "msgid": "1",
+                    "from_addr": "ami@example.fr",
+                    "subject": "Perso",
+                    "label": "important",
+                },
+                {
+                    "msgid": "2",
+                    "from_addr": "promo@example.fr",
+                    "subject": "Soldes",
+                    "label": "not_important",
+                },
+            ],
+        )
+        chat = FakeChat(
+            {
+                ("modele-a", "ami@example.fr"): reply("NOT_IMPORTANT", 60),
+                ("modele-b", "ami@example.fr"): reply("NOT_IMPORTANT", 65),
+                ("modele-a", "promo@example.fr"): reply("NOT_IMPORTANT", 95),
+                ("modele-b", "promo@example.fr"): reply("NOT_IMPORTANT", 95),
+            }
+        )
+        stats = self.run_phase(chat)
+        self.assertTrue(stats.accepted)
+        self.assertEqual(stats.retained, 95)
+        self.assertEqual(set(stats.matrix), set(SWEEP_THRESHOLDS))
+        self.assertEqual(stats.matrix[95].tn, 1)
+        self.assertEqual(stats.matrix[95].fn, 0)
+        self.assertEqual(stats.matrix[90].fn, 0)
+        record = load_eval_record(self.conn)
+        self.assertTrue(record["accepted"])
+        self.assertEqual(load_eval_digests(self.conn), self.digests)
+        self.assertEqual(retained_threshold(self.conn, 90), 95)
+
+    def test_unlabeled_rows_are_ignored(self):
+        write_eval_csv(
+            self.csv,
+            [
+                {
+                    "msgid": "1",
+                    "from_addr": "promo@example.fr",
+                    "subject": "Soldes",
+                    "label": "not_important",
+                },
+                {
+                    "msgid": "2",
+                    "from_addr": "vide@example.fr",
+                    "subject": "Rien",
+                    "label": "",
+                },
+            ],
+        )
+        chat = FakeChat(
+            {
+                ("modele-a", "promo@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-b", "promo@example.fr"): reply("NOT_IMPORTANT", 99),
+            }
+        )
+        stats = self.run_phase(chat)
+        self.assertEqual(stats.labeled, 1)
+        self.assertEqual([sender for _, sender in chat.calls], ["promo@example.fr"] * 2)
+
+    def test_protected_rows_are_not_sent_to_models(self):
+        write_eval_csv(
+            self.csv,
+            [
+                {
+                    "msgid": "1",
+                    "from_addr": "impots.gouv.fr",
+                    "subject": "Avis d'imposition",
+                    "protected_by": "defaults",
+                    "label": "important",
+                },
+                {
+                    "msgid": "2",
+                    "from_addr": "promo@example.fr",
+                    "subject": "Soldes",
+                    "label": "not_important",
+                },
+            ],
+        )
+        chat = FakeChat(
+            {
+                ("modele-a", "promo@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-b", "promo@example.fr"): reply("NOT_IMPORTANT", 99),
+            }
+        )
+        stats = self.run_phase(chat)
+        self.assertEqual(stats.protected, 1)
+        self.assertEqual({sender for _, sender in chat.calls}, {"promo@example.fr"})
+        self.assertTrue(stats.accepted)
+        self.assertEqual(stats.missing_important, [])
+        record = load_eval_record(self.conn)
+        self.assertEqual(record["protected"], 1)
+
+    def test_unknown_label_rejected(self):
+        write_eval_csv(
+            self.csv,
+            [
+                {
+                    "msgid": "1",
+                    "from_addr": "a@example.fr",
+                    "subject": "x",
+                    "label": "peut-etre",
+                }
+            ],
+        )
+        with self.assertRaises(GmailCleanupError):
+            self.run_phase(FakeChat({}))
+
+    def test_no_labeled_row_rejected(self):
+        write_eval_csv(
+            self.csv,
+            [{"msgid": "1", "from_addr": "a@example.fr", "subject": "x", "label": ""}],
+        )
+        with self.assertRaises(GmailCleanupError):
+            self.run_phase(FakeChat({}))
+
+    def test_relative_csv_resolved_in_state_dir(self):
+        write_eval_csv(
+            self.root / "eval.csv",
+            [
+                {
+                    "msgid": "1",
+                    "from_addr": "promo@example.fr",
+                    "subject": "Soldes",
+                    "label": "not_important",
+                }
+            ],
+        )
+        chat = FakeChat(
+            {
+                ("modele-a", "promo@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-b", "promo@example.fr"): reply("NOT_IMPORTANT", 99),
+            }
+        )
+        argv = parse_args(["eval", "--csv", "eval.csv"])
+        stats = self.run_phase(chat, argv=argv)
+        self.assertEqual(stats.labeled, 1)
+        self.assertTrue(stats.accepted)
+
+    def test_dry_run_records_nothing(self):
+        write_eval_csv(
+            self.csv,
+            [
+                {
+                    "msgid": "1",
+                    "from_addr": "promo@example.fr",
+                    "subject": "Soldes",
+                    "label": "not_important",
+                }
+            ],
+        )
+        chat = FakeChat(
+            {
+                ("modele-a", "promo@example.fr"): reply("NOT_IMPORTANT", 99),
+                ("modele-b", "promo@example.fr"): reply("NOT_IMPORTANT", 99),
+            }
+        )
+        argv = parse_args(["eval", "--csv", str(self.csv), "--dry-run"])
+        stats = self.run_phase(chat, argv=argv)
+        self.assertTrue(stats.accepted)
+        self.assertIsNone(get_meta(self.conn, "eval_at"))
+        self.assertIsNone(get_meta(self.conn, "eval_digests"))
+
+    def test_accepted_eval_recomputes_stored_decisions(self):
+        raw_a = json.dumps({"decision": "NOT_IMPORTANT", "confidence": 95})
+        raw_b = json.dumps({"decision": "NOT_IMPORTANT", "confidence": 95})
+        insert_message(self.conn, "zz", decision="UNSURE", raw_a=raw_a, raw_b=raw_b)
+        write_eval_csv(
+            self.csv,
+            [
+                {
+                    "msgid": "1",
+                    "from_addr": "promo@example.fr",
+                    "subject": "Soldes",
+                    "label": "not_important",
+                }
+            ],
+        )
+        chat = FakeChat(
+            {
+                ("modele-a", "promo@example.fr"): reply("NOT_IMPORTANT", 95),
+                ("modele-b", "promo@example.fr"): reply("NOT_IMPORTANT", 95),
+            }
+        )
+        stats = self.run_phase(chat)
+        self.assertTrue(stats.accepted)
+        self.assertEqual(stats.recomputed, 1)
+        row = self.conn.execute(
+            "SELECT decision FROM messages WHERE msgid = 'zz'"
+        ).fetchone()
+        self.assertEqual(row[0], "NOT_IMPORTANT")
+
+
 class RunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1170,11 +2008,16 @@ class RunTest(unittest.TestCase):
         self.assertIn("absente", out)
 
     def test_phase_stubs_return_zero(self):
-        for command in ("classify", "apply", "purge"):
-            with self.subTest(command=command):
-                code, out, _ = self._run([command, "--dry-run"])
+        commands = (
+            ["apply", "--dry-run"],
+            ["purge", "--dry-run"],
+            ["rescue", "--query", "x", "--dry-run"],
+        )
+        for argv in commands:
+            with self.subTest(command=argv[0]):
+                code, out, _ = self._run(argv)
                 self.assertEqual(code, 0)
-                self.assertIn(f"phase {command}", out)
+                self.assertIn(f"phase {argv[0]}", out)
 
     def test_scan_creates_state_and_releases_lock(self):
         client = make_client(all_messages=[make_message(1)])
@@ -1212,6 +2055,11 @@ class RunTest(unittest.TestCase):
         os.environ["GMAIL_CLEANUP_HOST"] = "m4"
         code, _, _ = self._run(["apply", "--dry-run"])
         self.assertEqual(code, 0)
+
+    def test_apply_on_hyper_requires_accepted_eval(self):
+        code, _, err = self._run(["apply"])
+        self.assertEqual(code, 1)
+        self.assertIn("aucune évaluation", err)
 
     def test_stop_requested_returns_cleanly_and_unlocks(self):
         with mock.patch.object(gmail_cleanup, "phase_scan", side_effect=StopRequested("signal 2")):
