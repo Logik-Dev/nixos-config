@@ -18,8 +18,16 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import email
+import email.header
+import email.utils
 import fcntl
+import fnmatch
+import functools
+import html
+import json
 import os
+import re
 import signal
 import sqlite3
 import sys
@@ -33,6 +41,29 @@ DEFAULT_LABEL = "AI-cleanup/Quarantine"
 DEFAULT_CONFIDENCE = 90
 DEFAULT_MIN_AGE_DAYS = 365
 DEFAULT_PURGE_DELAY_DAYS = 7
+
+# Couche 1 de la whitelist : défauts embarqués (premier match protège).
+# Les domaines à joker (`*.gouv.fr`, `*.ac-*.fr`) matchent aussi la base sans
+# sous-domaine ; une entrée sans joker protège ses sous-domaines.
+DEFAULT_WHITELIST = {
+    "domains": (
+        "*.gouv.fr",
+        "impots.gouv.fr",
+        "ameli.fr",
+        "urssaf.fr",
+        "service-public.fr",
+        "*.ac-*.fr",
+        "mutuelle-generale.fr",
+        "cnp.fr",
+        "cnp-assurances.fr",
+        "cnp-assurances.com",
+    ),
+    "senders": (),
+    "patterns": (
+        r"mairie|ville|agglom|d[ée]partement|r[ée]gion|scolarit[ée]|[ée]cole"
+        r"|coll[èe]ge|lyc[ée]e|universit[ée]|mutuelle\s*g[ée]n[ée]rale|\bcnp\b",
+    ),
+}
 
 # Incrémenter à chaque nouvelle entrée de MIGRATIONS.
 SCHEMA_VERSION = 1
@@ -90,6 +121,7 @@ HOST_PROFILES = {
     "hyper": {
         "state_dir": "/var/lib/gmail-cleanup",
         "whitelist_dir": "/var/lib/gmail-cleanup/whitelist.d",
+        "nix_whitelist": "/etc/gmail-cleanup/whitelist.json",
         "archive_dir": "/mnt/storage/gmail-archive",
         "ollama_url": "http://127.0.0.1:11434",
         "models": ("qwen3:8b", "gemma3:4b"),
@@ -99,6 +131,7 @@ HOST_PROFILES = {
     "m4": {
         "state_dir": "~/.local/state/gmail-cleanup",
         "whitelist_dir": "~/.config/gmail-cleanup/whitelist.d",
+        "nix_whitelist": "~/.config/gmail-cleanup/whitelist.json",
         "archive_dir": "~/.local/state/gmail-cleanup/archive",
         "ollama_url": "http://100.76.159.66:11434",
         "models": ("qwen3:14b", "gemma3:4b"),
@@ -142,6 +175,7 @@ class Config:
     state_dir: Path
     secret_path: Path
     whitelist_dir: Path
+    nix_whitelist_path: Path
     archive_dir: Path
     ollama_url: str
     models: tuple[str, ...]
@@ -149,6 +183,7 @@ class Config:
     confidence: int
     min_age_days: int
     purge_delay_days: int
+    protect_pdf: bool
     limits: dict[str, int]
     can_mutate: bool
 
@@ -201,6 +236,15 @@ def _env_override(env: dict, name: str, caster, current):
         raise ConfigError(f"{name}={raw!r} invalide: {exc}") from exc
 
 
+def _parse_bool(value: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in ("1", "true", "oui", "yes", "on"):
+        return True
+    if normalized in ("0", "false", "non", "no", "off"):
+        return False
+    raise ValueError(f"booléen attendu (oui/non), reçu {value!r}")
+
+
 def load_config(args: argparse.Namespace, env: dict | None = None, platform: str | None = None) -> Config:
     """Fusionne profil d'hôte, variables d'environnement et options CLI."""
     env = os.environ if env is None else env
@@ -246,6 +290,9 @@ def load_config(args: argparse.Namespace, env: dict | None = None, platform: str
         whitelist_dir=_expand_path(
             _env_override(env, "GMAIL_CLEANUP_WHITELIST_DIR", str, profile["whitelist_dir"])
         ),
+        nix_whitelist_path=_expand_path(
+            _env_override(env, "GMAIL_CLEANUP_NIX_WHITELIST", str, profile["nix_whitelist"])
+        ),
         archive_dir=_expand_path(
             _env_override(env, "GMAIL_CLEANUP_ARCHIVE_DIR", str, profile["archive_dir"])
         ),
@@ -255,6 +302,7 @@ def load_config(args: argparse.Namespace, env: dict | None = None, platform: str
         confidence=_env_override(env, "GMAIL_CLEANUP_CONFIDENCE", int, DEFAULT_CONFIDENCE),
         min_age_days=_env_override(env, "GMAIL_CLEANUP_MIN_AGE_DAYS", int, DEFAULT_MIN_AGE_DAYS),
         purge_delay_days=purge_delay,
+        protect_pdf=_env_override(env, "GMAIL_CLEANUP_PROTECT_PDF", _parse_bool, True),
         limits=limits,
         can_mutate=bool(profile["can_mutate"]),
     )
@@ -370,6 +418,321 @@ def reset_signal_handlers() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Whitelist 4 couches (premier match protège)
+# ---------------------------------------------------------------------------
+
+# Clés JSON de la couche Nix -> préfixes de ligne de l'overlay runtime.
+WHITELIST_KINDS = {
+    "domains": "domain",
+    "senders": "sender",
+    "patterns": "regex",
+}
+
+WHITELIST_LAYER_LABELS = {
+    "defaults": "défauts embarqués",
+    "nix": "nix",
+    "overlay": "overlay runtime",
+    "pdf": "pièce PDF",
+}
+
+_WILDCARD = re.compile(r"[*?]")
+
+
+@dataclasses.dataclass(frozen=True)
+class WhitelistEntry:
+    kind: str
+    value: str
+    layer: str
+    source: str
+
+
+@dataclasses.dataclass(frozen=True)
+class WhitelistMatch:
+    layer: str
+    kind: str
+    value: str
+
+
+@functools.lru_cache(maxsize=512)
+def _compile_pattern(value: str) -> re.Pattern:
+    return re.compile(value, re.IGNORECASE)
+
+
+def _domain_matches(domain: str, pattern: str) -> bool:
+    pattern = pattern.strip().lower()
+    if not pattern:
+        return False
+    if _WILDCARD.search(pattern):
+        if fnmatch.fnmatchcase(domain, pattern):
+            return True
+        # `*.gouv.fr` protège aussi `gouv.fr` ; `*.ac-*.fr` protège `ac-paris.fr`.
+        return pattern.startswith("*.") and fnmatch.fnmatchcase(domain, pattern[2:])
+    return domain == pattern or domain.endswith("." + pattern)
+
+
+@dataclasses.dataclass(frozen=True)
+class Whitelist:
+    """Entrées ordonnées (défauts, nix, overlay) + couche PDF en dernier."""
+
+    entries: tuple[WhitelistEntry, ...]
+    protect_pdf: bool = True
+
+    def __post_init__(self):
+        for entry in self.entries:
+            if entry.kind == "regex":
+                try:
+                    _compile_pattern(entry.value)
+                except re.error as exc:
+                    raise ConfigError(
+                        f"motif invalide {entry.value!r} ({entry.source}): {exc}"
+                    ) from exc
+
+    def evaluate(
+        self,
+        *,
+        from_addr: str = "",
+        from_name: str = "",
+        subject: str = "",
+        has_pdf: bool = False,
+    ) -> WhitelistMatch | None:
+        address = (from_addr or "").strip().lower()
+        domain = address.rsplit("@", 1)[1] if "@" in address else ""
+        haystack = "\n".join((from_name or "", from_addr or "", subject or ""))
+        for entry in self.entries:
+            if entry.kind == "domain" and domain and _domain_matches(domain, entry.value):
+                return WhitelistMatch(entry.layer, entry.kind, entry.value)
+            if entry.kind == "sender" and address == entry.value.strip().lower():
+                return WhitelistMatch(entry.layer, entry.kind, entry.value)
+            if entry.kind == "regex" and _compile_pattern(entry.value).search(haystack):
+                return WhitelistMatch(entry.layer, entry.kind, entry.value)
+        if has_pdf and self.protect_pdf:
+            return WhitelistMatch("pdf", "pdf", PDF_TYPE)
+        return None
+
+    def by_layer(self) -> list[tuple[str, tuple[WhitelistEntry, ...]]]:
+        return [
+            (layer, tuple(e for e in self.entries if e.layer == layer))
+            for layer in ("defaults", "nix", "overlay")
+        ]
+
+
+def _make_entry(kind: str, value: str, layer: str, source: str) -> WhitelistEntry | None:
+    value = value.strip()
+    if not value:
+        return None
+    if kind == "regex":
+        try:
+            _compile_pattern(value)
+        except re.error as exc:
+            raise ConfigError(f"motif invalide {value!r} ({source}): {exc}") from exc
+    return WhitelistEntry(kind=kind, value=value, layer=layer, source=source)
+
+
+def _load_nix_whitelist(path: Path) -> list[WhitelistEntry]:
+    """Couche 2 : `whitelist.json` généré par les options Nix (absent = vide)."""
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise ConfigError(f"whitelist Nix illisible ({path}): {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"whitelist Nix invalide ({path}): objet JSON attendu")
+    entries = []
+    for key, kind in WHITELIST_KINDS.items():
+        values = data.get(key, [])
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            raise ConfigError(
+                f"whitelist Nix invalide ({path}): {key} doit être une liste de chaînes"
+            )
+        for value in values:
+            entry = _make_entry(kind, value, "nix", str(path))
+            if entry is not None:
+                entries.append(entry)
+    return entries
+
+
+def _load_overlay_whitelist(directory: Path) -> list[WhitelistEntry]:
+    """Couche 3 : `whitelist.d/*.txt`, lignes `domain:` / `sender:` / `regex:`."""
+    if not directory.is_dir():
+        return []
+    entries = []
+    for path in sorted(directory.glob("*.txt")):
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as exc:
+            raise ConfigError(f"whitelist overlay illisible ({path}): {exc}") from exc
+        for number, raw in enumerate(lines, start=1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            prefix, sep, value = line.partition(":")
+            kind = prefix.strip().lower()
+            if not sep or kind not in WHITELIST_KINDS.values():
+                log(f"{path}:{number}: ligne ignorée (préfixe domain:|sender:|regex: attendu)")
+                continue
+            entry = _make_entry(kind, value, "overlay", f"{path}:{number}")
+            if entry is not None:
+                entries.append(entry)
+    return entries
+
+
+def load_whitelist(cfg: Config) -> Whitelist:
+    entries = [
+        WhitelistEntry(kind=kind, value=value, layer="defaults", source="(embarqué)")
+        for key, kind in WHITELIST_KINDS.items()
+        for value in DEFAULT_WHITELIST[key]
+    ]
+    entries.extend(_load_nix_whitelist(cfg.nix_whitelist_path))
+    entries.extend(_load_overlay_whitelist(cfg.whitelist_dir))
+    return Whitelist(tuple(entries), protect_pdf=cfg.protect_pdf)
+
+
+# ---------------------------------------------------------------------------
+# MIME (structure d'abord, puis sélection et décodage)
+# ---------------------------------------------------------------------------
+
+TEXT_PLAIN = "text/plain"
+TEXT_HTML = "text/html"
+PDF_TYPE = "application/pdf"
+
+
+@dataclasses.dataclass(frozen=True)
+class BodyPart:
+    path: tuple[int, ...]
+    content_type: str
+    charset: str
+    encoding: str
+    attachment: bool
+
+
+@dataclasses.dataclass(frozen=True)
+class MessageFacts:
+    from_addr: str
+    from_name: str
+    subject: str
+    body: str
+    has_pdf: bool
+
+
+def decode_header_value(raw) -> str:
+    if raw is None:
+        return ""
+    text = str(raw).strip()
+    if not text:
+        return ""
+    try:
+        return str(email.header.make_header(email.header.decode_header(text))).strip()
+    except (email.errors.HeaderParseError, ValueError):
+        return text
+
+
+def _is_attachment(part) -> bool:
+    return (part.get_content_disposition() or "").lower() == "attachment"
+
+
+def _iter_leaf_parts(msg, path: tuple[int, ...] = ()):
+    """Parcourt la structure MIME ; descend dans les `message/rfc822` imbriqués."""
+    content_type = msg.get_content_type().lower()
+    if content_type == "message/rfc822":
+        # La numérotation IMAP des parties internes reprend le chemin de la
+        # partie encapsulante (`2` -> `2.1`, `2.2`), sans niveau intermédiaire.
+        payload = msg.get_payload()
+        if isinstance(payload, list):
+            for child in payload:
+                if isinstance(child, email.message.Message):
+                    yield from _iter_leaf_parts(child, path)
+        return
+    if msg.is_multipart():
+        for index, child in enumerate(msg.get_payload(), start=1):
+            if isinstance(child, email.message.Message):
+                yield from _iter_leaf_parts(child, path + (index,))
+        return
+    yield msg, BodyPart(
+        path=path or (1,),
+        content_type=content_type,
+        charset=(msg.get_content_charset() or "").lower(),
+        encoding=(msg.get("Content-Transfer-Encoding") or "").strip().lower(),
+        attachment=_is_attachment(msg),
+    )
+
+
+def bodystructure(msg) -> tuple[BodyPart, ...]:
+    """Équivalent local d'un BODYSTRUCTURE : feuilles dans l'ordre MIME."""
+    return tuple(part for _, part in _iter_leaf_parts(msg))
+
+
+def select_text_part(parts: tuple[BodyPart, ...]) -> BodyPart | None:
+    """`text/plain` d'abord, fallback `text/html` ; pièces jointes exclues."""
+    for wanted in (TEXT_PLAIN, TEXT_HTML):
+        for part in parts:
+            if part.content_type == wanted and not part.attachment:
+                return part
+    return None
+
+
+def decode_part(part) -> str:
+    payload = part.get_payload(decode=True)
+    if isinstance(payload, str):
+        return payload
+    if payload is None:
+        return ""
+    charset = (part.get_content_charset() or "utf-8").lower()
+    for candidate in (charset, "utf-8", "latin-1"):
+        try:
+            return payload.decode(candidate)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return payload.decode("utf-8", errors="replace")
+
+
+_TAG_RE = re.compile(r"<[^>]+>")
+_BLOCK_RE = re.compile(r"(?is)<(script|style)\b.*?</\1\s*>")
+_COMMENT_RE = re.compile(r"(?s)<!--.*?-->")
+_BREAK_RE = re.compile(r"(?i)<(br|/p|/div|/tr|/li)\s*/?>")
+
+
+def strip_html(markup: str) -> str:
+    text = _BLOCK_RE.sub(" ", markup)
+    text = _COMMENT_RE.sub(" ", text)
+    text = _BREAK_RE.sub("\n", text)
+    text = _TAG_RE.sub(" ", text)
+    text = html.unescape(text)
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n\n", text)
+    return text.strip()
+
+
+def extract_body(msg) -> str:
+    """Sélectionne la partie texte d'après la structure, puis la décode."""
+    selected = select_text_part(bodystructure(msg))
+    if selected is None:
+        return ""
+    for part, descriptor in _iter_leaf_parts(msg):
+        if descriptor.path != selected.path:
+            continue
+        text = decode_part(part)
+        return strip_html(text) if descriptor.content_type == TEXT_HTML else text
+    return ""
+
+
+def has_pdf_part(msg) -> bool:
+    return any(part.content_type == PDF_TYPE for part in bodystructure(msg))
+
+
+def analyze_message(raw: bytes) -> MessageFacts:
+    msg = email.message_from_bytes(raw)
+    from_name_raw, from_addr = email.utils.parseaddr(str(msg.get("From") or ""))
+    return MessageFacts(
+        from_addr=from_addr.strip().lower(),
+        from_name=decode_header_value(from_name_raw),
+        subject=decode_header_value(msg.get("Subject")),
+        body=extract_body(msg),
+        has_pdf=has_pdf_part(msg),
+    )
+
+
+# ---------------------------------------------------------------------------
 # Phases (stubs de cette étape)
 # ---------------------------------------------------------------------------
 
@@ -453,8 +816,86 @@ def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_whitelist_list(cfg: Config) -> int:
+    whitelist = load_whitelist(cfg)
+    state = "activée" if whitelist.protect_pdf else "désactivée"
+    print(f"whitelist : {len(whitelist.entries)} entrée(s), couche pdf {state}")
+    for index, (layer, entries) in enumerate(whitelist.by_layer(), start=1):
+        source = ""
+        if layer == "nix":
+            source = f" — {cfg.nix_whitelist_path}"
+        elif layer == "overlay":
+            source = f" — {cfg.whitelist_dir}"
+        print(
+            f"couche {index} ({WHITELIST_LAYER_LABELS[layer]}{source}) : "
+            f"{len(entries)} entrée(s)"
+        )
+        for entry in entries:
+            print(f"  {entry.kind}:{entry.value}")
+    print(f"couche 4 (pdf, {state}) : toute pièce {PDF_TYPE} protège le message")
+    return 0
+
+
+def cmd_whitelist_add(cfg: Config, args: argparse.Namespace) -> int:
+    if args.domain is not None:
+        kind, value = "domain", args.domain
+    elif args.sender is not None:
+        kind, value = "sender", args.sender
+    else:
+        kind, value = "regex", args.regex
+    entry = _make_entry(kind, value, "overlay", "nouvelle entrée")
+    if entry is None:
+        raise ConfigError("entrée whitelist vide")
+    for known in load_whitelist(cfg).entries:
+        if known.layer == "overlay" and known.kind == kind and known.value == entry.value:
+            log(f"déjà présent ({known.source}) : {kind}:{entry.value}")
+            return 0
+    target = cfg.whitelist_dir / "local.txt"
+    try:
+        cfg.whitelist_dir.mkdir(parents=True, exist_ok=True)
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(f"{kind}:{entry.value}\n")
+    except OSError as exc:
+        raise GmailCleanupError(f"écriture impossible dans {target}: {exc}") from exc
+    log(f"ajouté à {target} : {kind}:{entry.value}")
+    return 0
+
+
+def cmd_whitelist_test(cfg: Config, args: argparse.Namespace) -> int:
+    path = Path(args.file)
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise GmailCleanupError(f"lecture impossible de {path}: {exc}") from exc
+    facts = analyze_message(raw)
+    match = load_whitelist(cfg).evaluate(
+        from_addr=facts.from_addr,
+        from_name=facts.from_name,
+        subject=facts.subject,
+        has_pdf=facts.has_pdf,
+    )
+    sender = f"{facts.from_name} <{facts.from_addr}>" if facts.from_name else facts.from_addr
+    print(f"fichier : {path}")
+    print(f"de      : {sender}")
+    print(f"sujet   : {facts.subject}")
+    pdf = "oui" if facts.has_pdf else "non"
+    print(f"corps   : {len(facts.body)} caractère(s), pièce pdf : {pdf}")
+    if match is None:
+        print("verdict : non protégé (candidat)")
+    else:
+        layer = WHITELIST_LAYER_LABELS.get(match.layer, match.layer)
+        print(f"verdict : protégé par la couche {layer} ({match.kind}:{match.value})")
+    return 0
+
+
 def cmd_whitelist(cfg: Config, args: argparse.Namespace) -> int:
-    return _not_implemented(f"whitelist {args.whitelist_command}", cfg, args)
+    if args.whitelist_command == "list":
+        return cmd_whitelist_list(cfg)
+    if args.whitelist_command == "add":
+        return cmd_whitelist_add(cfg, args)
+    if args.whitelist_command == "test":
+        return cmd_whitelist_test(cfg, args)
+    raise ConfigError(f"action whitelist inconnue: {args.whitelist_command}")
 
 
 def dispatch(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection | None = None) -> int:

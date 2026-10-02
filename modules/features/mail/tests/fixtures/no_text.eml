@@ -1,0 +1,14 @@
+From: Scanner <scan@example.com>
+To: logikdevfr@gmail.com
+Subject: Document joint uniquement
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="SEUL"
+
+--SEUL
+Content-Type: application/pdf; name="doc.pdf"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="doc.pdf"
+
+JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyA+PgplbmRvYmoKdHJhaWxlcgo8PCAv
+Um9vdCAxIDAgUiA+PgolJUVPRgo=
+--SEUL--

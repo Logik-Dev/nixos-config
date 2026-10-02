@@ -1,0 +1,15 @@
+From: Alertes <alertes@example.com>
+To: logikdevfr@gmail.com
+Subject: Deux formats
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="ALT"
+
+--ALT
+Content-Type: text/plain; charset=utf-8
+
+Version texte brut.
+--ALT
+Content-Type: text/html; charset=utf-8
+
+<p>Version <b>HTML</b>.</p>
+--ALT--

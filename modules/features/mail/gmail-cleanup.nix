@@ -3,6 +3,54 @@ _: {
   # partagé par hyper (services/timers, seul mutateur) et m4 (CLI lecture
   # seule). Les phases vivent dans gmail_cleanup.py ; ce module ne fait que
   # l'emballer et lancer les tests unitaires.
+  #
+  # Couche 2 de la whitelist (permanente, versionnée) : les options ci-dessous
+  # sont sérialisées dans `/etc/gmail-cleanup/whitelist.json`, lu en runtime par
+  # le CLI. Les couches 1 (défauts embarqués) et 3 (`whitelist.d/*.txt`) vivent
+  # dans gmail_cleanup.py.
+  flake.modules.nixos.gmail-cleanup =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    {
+      options.gmail-cleanup.whitelist = {
+        domains = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          description = ''
+            Domaines protégés. Une entrée protège aussi ses sous-domaines ; les
+            jokers `*` sont acceptés (`*.gouv.fr`, `*.ac-*.fr`).
+          '';
+        };
+        senders = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          description = "Adresses expéditrices protégées (correspondance exacte).";
+        };
+        patterns = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          description = ''
+            Motifs (expressions régulières, insensibles à la casse) cherchés
+            dans le nom, l'adresse et le sujet.
+          '';
+        };
+      };
+
+      config.environment.etc."gmail-cleanup/whitelist.json".source =
+        pkgs.writeText "gmail-cleanup-whitelist.json"
+          (
+            builtins.toJSON {
+              domains = config.gmail-cleanup.whitelist.domains;
+              senders = config.gmail-cleanup.whitelist.senders;
+              patterns = config.gmail-cleanup.whitelist.patterns;
+            }
+          );
+    };
+
   perSystem =
     { pkgs, ... }:
     {

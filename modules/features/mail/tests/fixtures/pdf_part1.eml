@@ -1,0 +1,19 @@
+From: Service Facturation <factures@example.org>
+To: logikdevfr@gmail.com
+Subject: Votre document
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="BOUND1"
+
+--BOUND1
+Content-Type: application/pdf; name="facture.pdf"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="facture.pdf"
+
+JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyA+PgplbmRvYmoKdHJhaWxlcgo8PCAv
+Um9vdCAxIDAgUiA+PgolJUVPRgo=
+--BOUND1
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Texte de la partie deux =C3=A0 conserver.
+--BOUND1--
