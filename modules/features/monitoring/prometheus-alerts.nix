@@ -605,6 +605,41 @@ _: {
                       description = "qbt_monitor_timestamp_seconds is missing or older than 30 minutes — qbittorrent-monitor.timer may have stopped, which would leave the upload-ceiling alert reading frozen values.";
                     };
                   }
+                  {
+                    # Le seul signal terrain de faux positif du classifieur :
+                    # un message quarantiné dont le label a été retiré avant la
+                    # purge (rescue manuel ou désaccord) est marqué `rescued`
+                    # en base et ne sera plus jamais purgé. Le compteur est
+                    # cumulatif, d'où la fenêtre de 26 h — un run quotidien
+                    # (05:00 + RandomizedDelaySec) et non « > 0 » brut, qui
+                    # resterait allumé après le premier rescapé.
+                    alert = "GmailCleanupRescued";
+                    expr = "increase(gmail_cleanup_rescued[26h]) > 0";
+                    for = "5m";
+                    labels.severity = "warning";
+                    annotations = {
+                      summary = "gmail-cleanup : un message a été rescapé";
+                      description = "Un message quarantiné a perdu son label AI-cleanup/Quarantine avant purge et ne sera plus purgé (rescue, faux positif). Vérifier `gmail-cleanup status` et le journal de gmail-cleanup-purge, et renforcer la whitelist si le classifieur s'est trompé.";
+                    };
+                  }
+                  {
+                    # Taux de purge anormal : la purge quotidienne est
+                    # cumulative en base, donc `increase[26h]` mesure le dernier
+                    # run. Seuil = moitié du plafond par run (200,
+                    # GMAIL_CLEANUP_PURGE_LIMIT du profil hyper) : à l'équilibre
+                    # la purge est un filet, un demi-plafond signifie un
+                    # arriéré à surveiller ou une régression (délai de
+                    # quarantaine ignoré, whitelist cassée). Les archives .eml
+                    # et le label \Trash restent la garantie de réversibilité.
+                    alert = "GmailCleanupPurgeAnomaly";
+                    expr = "increase(gmail_cleanup_purged[26h]) > 100";
+                    for = "5m";
+                    labels.severity = "warning";
+                    annotations = {
+                      summary = "gmail-cleanup : taux de purge anormal";
+                      description = "Plus de 100 messages purgés vers \\Trash en 24 h ({{ $value }}), soit la moitié du plafond par run : vérifier qu'il s'agit bien d'un arriéré et échantillonner `gmail-cleanup status` / `journalctl -u gmail-cleanup-purge` avant de laisser tourner.";
+                    };
+                  }
                 ];
               }
             ];

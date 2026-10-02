@@ -14,6 +14,7 @@ let
       ddns
       fail2ban
       freeleech-farmer
+      gmail-cleanup
       hetznerStoragebox
       mealie
       immich

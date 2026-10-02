@@ -1,8 +1,17 @@
-_: {
+{ inputs, ... }:
+let
+  # Chemins de l'hôte hyper, alignés sur le profil `hyper` de
+  # gmail_cleanup.py (HOST_PROFILES) : les changer ici sans changer le profil
+  # (ou l'inverse) ferait diverger services et CLI.
+  stateDir = "/var/lib/gmail-cleanup";
+  archiveDir = "/mnt/storage/gmail-archive";
+  textfileDir = "/var/lib/node-exporter-textfile";
+in
+{
   # CLI gmail-cleanup : Python 3 stdlib uniquement, état SQLite. Le paquet est
   # partagé par hyper (services/timers, seul mutateur) et m4 (CLI lecture
-  # seule). Les phases vivent dans gmail_cleanup.py ; ce module ne fait que
-  # l'emballer et lancer les tests unitaires.
+  # seule). Les phases vivent dans gmail_cleanup.py ; ce module l'emballe, le
+  # lance en systemd sur hyper et émet les métriques textfile.
   #
   # Couche 2 de la whitelist (permanente, versionnée) : les options ci-dessous
   # sont sérialisées dans `/etc/gmail-cleanup/whitelist.json`, lu en runtime par
@@ -15,40 +24,342 @@ _: {
       pkgs,
       ...
     }:
+    let
+      cfg = config.gmail-cleanup;
+      cli = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.gmail-cleanup;
+      pushNtfy = import ../monitoring/lib/_ntfy.nix { inherit pkgs; };
+
+      # Enchaîne des phases (`scan classify apply` ou `purge`), capture la
+      # sortie de chacune pour le journal, et compte les erreurs : un échec de
+      # phase, plus les `[gmail-cleanup] erreur:` que le CLI journalise sans
+      # sortir en erreur (vérifications post-action par message). Le compte est
+      # écrit dans `$STATE_DIRECTORY/last-errors` pour l'émetteur de métriques
+      # (ExecStopPost, root), et le statut de l'unité reflète `errors > 0` pour
+      # que `notify.services` câble l'échec.
+      runPhases = pkgs.writeShellScript "gmail-cleanup-phases" ''
+        export GMAIL_CLEANUP_SECRET="$CREDENTIALS_DIRECTORY/gmail-app-password"
+
+        errors=0
+        for phase in "$@"; do
+          log="$(mktemp)"
+          if "${cli}/bin/gmail-cleanup" "$phase" >"$log" 2>&1; then
+            :
+          else
+            errors=$((errors + 1))
+          fi
+          cat "$log"
+          n="$(grep -c '\[gmail-cleanup\] erreur:' "$log" 2>/dev/null || true)"
+          case "$n" in "" | *[!0-9]*) n=0 ;; esac
+          errors=$((errors + n))
+          rm -f "$log"
+        done
+
+        printf '%s\n' "$errors" > "$STATE_DIRECTORY/last-errors"
+        [ "$errors" -eq 0 ]
+      '';
+
+      # Métriques textfile (collecteur node_exporter) + notification de fin.
+      #
+      # Exécuté en ExecStopPost préfixé par `+` (pleins privilèges) : le service
+      # tourne sous `gmail-cleanup` et ne peut pas écrire dans le répertoire
+      # root du collecteur — même idiome que restore-drill/lib.nix. Les
+      # compteurs sont relus en base (source de vérité, cumulative) ; le nombre
+      # d'erreurs vient de `last-errors`.
+      #
+      # `notify.services` ne câble que `onFailure` : la fin d'un run réussi est
+      # annoncée explicitement ici sur le topic `mail`.
+      collect = pkgs.writeShellScript "gmail-cleanup-metrics" ''
+        set -o pipefail
+        # NixOS préfixe les scripts d'unité par `set -e` ; un collecteur doit
+        # aller au bout même si une requête échoue, sinon le .prom garde des
+        # valeurs figées (cf. AGENTS.md).
+        set +e
+        source ${pushNtfy}
+
+        state="''${STATE_DIRECTORY:-${stateDir}}"
+        db="$state/state.db"
+        file="${textfileDir}/gmail-cleanup.prom"
+        tmp="$file.tmp"
+        now="$(date +%s)"
+
+        # Erreurs du dernier run ; une unité morte sans fichier (timeout,
+        # signal) vaut une erreur.
+        errors=0
+        if [ -r "$state/last-errors" ]; then
+          read -r errors < "$state/last-errors"
+        fi
+        case "$errors" in "" | *[!0-9]*) errors=0 ;; esac
+        if [ "''${SERVICE_RESULT:-success}" != success ] && [ "$errors" -eq 0 ]; then
+          errors=1
+        fi
+
+        count() {
+          ${pkgs.sqlite}/bin/sqlite3 -readonly "$db" "$1" 2>/dev/null || echo 0
+        }
+
+        scanned=0
+        quarantined=0
+        purged=0
+        rescued=0
+        if [ -r "$db" ]; then
+          scanned="$(count 'SELECT COUNT(*) FROM messages;')"
+          quarantined="$(count "SELECT COUNT(*) FROM messages WHERE action = 'quarantine' AND rescued = 0;")"
+          purged="$(count 'SELECT COUNT(*) FROM messages WHERE purged_at IS NOT NULL;')"
+          rescued="$(count 'SELECT COUNT(*) FROM messages WHERE rescued = 1;')"
+        fi
+
+        mkdir -p "${textfileDir}"
+        umask 022
+        {
+          echo "# HELP gmail_cleanup_scanned Messages recensés dans l'état local."
+          echo "# TYPE gmail_cleanup_scanned gauge"
+          echo "gmail_cleanup_scanned $scanned"
+
+          echo "# HELP gmail_cleanup_protected_by_layer Messages protégés, par couche (labels Gmail, fil envoyé, registre d'expéditeurs, whitelist, PDF)."
+          echo "# TYPE gmail_cleanup_protected_by_layer gauge"
+          if [ -r "$db" ]; then
+            ${pkgs.sqlite}/bin/sqlite3 -readonly "$db" \
+              "SELECT COALESCE(protected_by, 'inconnu') || ' ' || COUNT(*) FROM messages WHERE protected = 1 GROUP BY protected_by;" 2>/dev/null \
+              | while read -r layer value; do
+                  printf 'gmail_cleanup_protected_by_layer{layer="%s"} %s\n' "$layer" "$value"
+                done
+          fi
+
+          echo "# HELP gmail_cleanup_quarantined Messages actuellement en quarantaine (label posé, pas encore purgés)."
+          echo "# TYPE gmail_cleanup_quarantined gauge"
+          echo "gmail_cleanup_quarantined $quarantined"
+
+          echo "# HELP gmail_cleanup_purged Messages purgés vers la corbeille Gmail (cumulatif)."
+          echo "# TYPE gmail_cleanup_purged gauge"
+          echo "gmail_cleanup_purged $purged"
+
+          echo "# HELP gmail_cleanup_rescued Messages rescapés (label de quarantaine retiré) — signal de faux positif (cumulatif)."
+          echo "# TYPE gmail_cleanup_rescued gauge"
+          echo "gmail_cleanup_rescued $rescued"
+
+          echo "# HELP gmail_cleanup_errors Erreurs du dernier run (échecs de phase + erreurs opérationnelles)."
+          echo "# TYPE gmail_cleanup_errors gauge"
+          echo "gmail_cleanup_errors $errors"
+
+          echo "# HELP gmail_cleanup_last_run_timestamp_seconds Horodatage du dernier relevé (interrupteur d'homme mort)."
+          echo "# TYPE gmail_cleanup_last_run_timestamp_seconds gauge"
+          echo "gmail_cleanup_last_run_timestamp_seconds $now"
+        } > "$tmp"
+        mv -f "$tmp" "$file"
+
+        if [ "''${SERVICE_RESULT:-success}" = success ]; then
+          body="$(printf 'messages suivis : %s\nen quarantaine : %s\npurgés (cumul) : %s\nrescapés (cumul) : %s' \
+            "$scanned" "$quarantined" "$purged" "$rescued")"
+          printf '%s' "$body" \
+            | push_ntfy mail "📬 ''${GMAIL_CLEANUP_RUN_NAME:-gmail-cleanup} — fin OK" envelope low || true
+        fi
+      '';
+
+      # Commun aux deux unités : mêmes droits, même sandbox.
+      hardening = {
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        # ExecStopPost (root) écrit le .prom ; StateDirectory est ajouté par
+        # systemd, mais /var est en lecture seule sous ProtectSystem=strict.
+        # Le spool ntfy doit rester inscriptible : sans cela la notification de
+        # fin serait perdue (et non mise en attente) si ntfy est momentanément
+        # down. `-` : toléré si notification.nix n'est pas importé.
+        ReadWritePaths = [
+          stateDir
+          textfileDir
+          "-/var/lib/ntfy-spool"
+        ];
+      };
+    in
     {
-      options.gmail-cleanup.whitelist = {
-        domains = lib.mkOption {
-          type = lib.types.listOf lib.types.str;
-          default = [ ];
-          description = ''
-            Domaines protégés. Une entrée protège aussi ses sous-domaines ; les
-            jokers `*` sont acceptés (`*.gouv.fr`, `*.ac-*.fr`).
-          '';
+      options.gmail-cleanup = {
+        whitelist = {
+          domains = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            description = ''
+              Domaines protégés. Une entrée protège aussi ses sous-domaines ; les
+              jokers `*` sont acceptés (`*.gouv.fr`, `*.ac-*.fr`).
+            '';
+          };
+          senders = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            description = "Adresses expéditrices protégées (correspondance exacte).";
+          };
+          patterns = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            description = ''
+              Motifs (expressions régulières, insensibles à la casse) cherchés
+              dans le nom, l'adresse et le sujet.
+            '';
+          };
         };
-        senders = lib.mkOption {
-          type = lib.types.listOf lib.types.str;
-          default = [ ];
-          description = "Adresses expéditrices protégées (correspondance exacte).";
-        };
-        patterns = lib.mkOption {
-          type = lib.types.listOf lib.types.str;
-          default = [ ];
+
+        timers.enable = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
           description = ''
-            Motifs (expressions régulières, insensibles à la casse) cherchés
-            dans le nom, l'adresse et le sujet.
+            Activer les timers systemd quotidiens (scan/classify/apply à 03:00,
+            purge à 05:00). Volontairement désactivés tant qu'une première éval
+            n'a pas validé les modèles et qu'aucune purge réelle n'a été
+            contrôlée.
           '';
         };
       };
 
-      config.environment.etc."gmail-cleanup/whitelist.json".source =
-        pkgs.writeText "gmail-cleanup-whitelist.json"
-          (
-            builtins.toJSON {
-              domains = config.gmail-cleanup.whitelist.domains;
-              senders = config.gmail-cleanup.whitelist.senders;
-              patterns = config.gmail-cleanup.whitelist.patterns;
-            }
-          );
+      config = lib.mkIf (config.age.secrets ? "gmail-app-password") {
+        environment.etc."gmail-cleanup/whitelist.json".source =
+          pkgs.writeText "gmail-cleanup-whitelist.json"
+            (
+              builtins.toJSON {
+                domains = cfg.whitelist.domains;
+                senders = cfg.whitelist.senders;
+                patterns = cfg.whitelist.patterns;
+              }
+            );
+
+        # Groupe porteur du StateDirectory (0750 gmail-cleanup:logikdev) :
+        # `logikdev` a pour groupe primaire `users`, il faut donc le déclarer
+        # et l'y ajouter pour que l'humain lise la DB/eval.csv et écrive
+        # whitelist.d sans sudo.
+        users.groups.logikdev = { };
+        users.groups.gmail-cleanup = { };
+        users.users.logikdev.extraGroups = [ "logikdev" ];
+        users.users.gmail-cleanup = {
+          isSystemUser = true;
+          group = "gmail-cleanup";
+          description = "gmail-cleanup service account";
+        };
+
+        systemd.tmpfiles.rules = [
+          # Overlay whitelist runtime, éditable par logikdev (setgid : les
+          # fichiers créés restent lisibles par le service).
+          "d ${stateDir}/whitelist.d 2770 gmail-cleanup logikdev - -"
+          # Filet hors Gmail : l'archive .eml.gz de chaque message purgé, dans
+          # une source restic (§ gmail-archive plus bas).
+          "d ${archiveDir} 0750 gmail-cleanup logikdev - -"
+        ];
+
+        systemd.services.gmail-cleanup = {
+          description = "Nettoyage Gmail : scan IMAP, classification Ollama et quarantaine";
+          after = [
+            "network-online.target"
+            "ollama.service"
+          ];
+          wants = [
+            "network-online.target"
+            "ollama.service"
+          ];
+          path = with pkgs; [
+            coreutils
+            gnugrep
+            sqlite
+          ];
+          environment.GMAIL_CLEANUP_RUN_NAME = "gmail-cleanup";
+          serviceConfig = hardening // {
+            Type = "oneshot";
+            User = "gmail-cleanup";
+            Group = "logikdev";
+            StateDirectory = "gmail-cleanup";
+            StateDirectoryMode = "0750";
+            # Le mot de passe d'application reste root:0400 dans /run/agenix :
+            # systemd l'expose au service via $CREDENTIALS_DIRECTORY.
+            LoadCredential = "gmail-app-password:${config.age.secrets."gmail-app-password".path}";
+            ExecStart = [
+              "${runPhases}"
+              "scan"
+              "classify"
+              "apply"
+            ];
+            ExecStopPost = [ "+${collect}" ];
+            # Scan de la boîte entière + classification Ollama (un appel par
+            # expéditeur, deux modèles) : le défaut de 90 s est très en dessous.
+            TimeoutStartSec = "6h";
+            Nice = 10;
+          };
+        };
+
+        systemd.timers.gmail-cleanup = {
+          # Désactivé par défaut : la première purge réelle doit être
+          # plafonnée, contrôlée et annoncée (gmail-cleanup.timers.enable).
+          wantedBy = lib.optionals cfg.timers.enable [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = "03:00";
+            RandomizedDelaySec = "30min";
+            Persistent = true;
+          };
+        };
+
+        systemd.services.gmail-cleanup-purge = {
+          description = "Purge Gmail : quarantaine → corbeille après le délai";
+          # La purge vérifie les digests des modèles avant de muter
+          # (check_mutation_allowed) : elle a besoin d'Ollama autant que du réseau.
+          after = [
+            "network-online.target"
+            "ollama.service"
+          ];
+          wants = [
+            "network-online.target"
+            "ollama.service"
+          ];
+          unitConfig.RequiresMountsFor = [ "/mnt/storage" ];
+          path = with pkgs; [
+            coreutils
+            gnugrep
+            sqlite
+          ];
+          environment.GMAIL_CLEANUP_RUN_NAME = "gmail-cleanup-purge";
+          serviceConfig = hardening // {
+            Type = "oneshot";
+            User = "gmail-cleanup";
+            Group = "logikdev";
+            StateDirectory = "gmail-cleanup";
+            StateDirectoryMode = "0750";
+            LoadCredential = "gmail-app-password:${config.age.secrets."gmail-app-password".path}";
+            ExecStart = [
+              "${runPhases}"
+              "purge"
+            ];
+            ExecStopPost = [ "+${collect}" ];
+            TimeoutStartSec = "2h";
+            Nice = 10;
+            # Écrit l'archive .eml.gz avant chaque envoi vers \Trash.
+            ReadWritePaths = [
+              stateDir
+              archiveDir
+              textfileDir
+              "-/var/lib/ntfy-spool"
+            ];
+          };
+        };
+
+        systemd.timers.gmail-cleanup-purge = {
+          wantedBy = lib.optionals cfg.timers.enable [ "timers.target" ];
+          timerConfig = {
+            OnCalendar = "05:00";
+            RandomizedDelaySec = "30min";
+            Persistent = true;
+          };
+        };
+
+        notify.services = [
+          "gmail-cleanup"
+          "gmail-cleanup-purge"
+        ];
+
+        # Filet hors Gmail : les .eml.gz sont sauvegardés par restic (usb +
+        # hetzner). `manageService = false` : rien à arrêter, et l'archive est
+        # écrite de façon atomique (tmp + rename), donc un passage restic
+        # concurrent ne lit jamais un fichier partiel.
+        backups.sources.gmail-archive = {
+          paths = [ archiveDir ];
+          manageService = false;
+        };
+      };
     };
 
   perSystem =
