@@ -77,6 +77,7 @@ from gmail_cleanup import (
     resolve_special_use,
     retained_threshold,
     run,
+    run_apply,
     run_classify,
     run_eval,
     run_sample,
@@ -310,6 +311,26 @@ def make_message(
     }
 
 
+def parse_label_list(value: str) -> str:
+    """Décode un argument STORE `("label")` en label brut."""
+    text = value.strip()
+    if text.startswith("(") and text.endswith(")"):
+        text = text[1:-1].strip()
+    if text.startswith('"') and text.endswith('"'):
+        text = text[1:-1]
+    out = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and index + 1 < len(text):
+            out.append(text[index + 1])
+            index += 2
+        else:
+            out.append(char)
+            index += 1
+    return "".join(out)
+
+
 class FakeMailbox:
     def __init__(self, name, messages=(), uidvalidity=42):
         self.name = name
@@ -342,6 +363,8 @@ class FakeImap:
         self.login_args = None
         self.logged_out = False
         self.overquota_remaining = 0
+        self.store_mutates = True
+        self.raise_on_store_uid = None
 
     def login(self, user, password):
         if self.login_error:
@@ -381,6 +404,8 @@ class FakeImap:
             return self._search(args)
         if command == "FETCH":
             return self._fetch(args)
+        if command == "STORE":
+            return self._store(args)
         raise AssertionError(f"commande UID inattendue: {command} {args}")
 
     def search_calls(self, key=None):
@@ -388,6 +413,13 @@ class FakeImap:
             args
             for _, command, args in self.calls
             if command == "SEARCH" and (key is None or (args and args[0] == key))
+        ]
+
+    def store_calls(self, uid=None):
+        return [
+            args
+            for _, command, args in self.calls
+            if command == "STORE" and (uid is None or int(args[0]) == uid)
         ]
 
     def _selected(self):
@@ -399,9 +431,42 @@ class FakeImap:
         mailbox = self._selected()
         if args and args[0] == "X-GM-RAW":
             return "OK", [b" ".join(str(uid).encode() for uid in mailbox.uids)]
+        if args and args[0] == "X-GM-MSGID":
+            wanted = args[1]
+            return "OK", [
+                b" ".join(
+                    str(message["uid"]).encode()
+                    for message in mailbox.messages
+                    if message["msgid"] == wanted
+                )
+            ]
         if args == ("ALL",):
             return "OK", [b" ".join(str(uid).encode() for uid in mailbox.uids)]
         raise AssertionError(f"critères SEARCH inattendus: {args}")
+
+    def _store(self, args):
+        if self.readonly:
+            return "NO", [b"mailbox is read-only"]
+        uid_text, operation, label_list = args
+        if operation not in ("+X-GM-LABELS", "-X-GM-LABELS"):
+            raise AssertionError(f"opération STORE inattendue: {operation}")
+        uid = int(uid_text)
+        if self.raise_on_store_uid == uid:
+            raise StopRequested("interruption simulée")
+        label = parse_label_list(label_list)
+        if self.store_mutates:
+            mailbox = self._selected()
+            for message in mailbox.messages:
+                if message["uid"] != uid:
+                    continue
+                labels = list(message["labels"])
+                if operation == "+X-GM-LABELS":
+                    if label not in labels:
+                        labels.append(label)
+                elif label in labels:
+                    labels.remove(label)
+                message["labels"] = tuple(labels)
+        return "OK", [b"STORE completed"]
 
     def _fetch(self, args):
         idset, items = args
@@ -1963,6 +2028,249 @@ class EvalPhaseTest(unittest.TestCase):
         self.assertEqual(row[0], "NOT_IMPORTANT")
 
 
+class ApplyPhaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.conn = connect(self.root / "state.db")
+        self.addCleanup(self.conn.close)
+        migrate(self.conn)
+        self.cfg = make_config(
+            state_dir=self.root,
+            whitelist_dir=self.root / "whitelist.d",
+            nix_whitelist_path=self.root / "whitelist.json",
+        )
+        self.args = parse_args(["--host", "hyper", "apply"])
+        self.dry = parse_args(["--host", "hyper", "apply", "--dry-run"])
+
+    def candidate(self, msgid, *, uid=None, decision="NOT_IMPORTANT", **overrides):
+        insert_message(
+            self.conn,
+            msgid,
+            uid=int(uid if uid is not None else staged_uid(msgid)),
+            decision=decision,
+            **overrides,
+        )
+
+    def run_phase(self, client, *, args=None, cfg=None):
+        return run_apply(
+            cfg or self.cfg, args or self.args, self.conn, client, now=1000
+        )
+
+    def action(self, msgid):
+        return self.conn.execute(
+            "SELECT action, action_at FROM messages WHERE msgid = ?", (str(msgid),)
+        ).fetchone()
+
+    def test_quarantines_with_label_then_inbox_exit(self):
+        self.candidate("1001", uid=1)
+        message = make_message(1, msgid="1001", labels=("\\Inbox",))
+        client = make_client(all_messages=[message])
+        stats = self.run_phase(client)
+        self.assertEqual((stats.candidates, stats.quarantined, stats.skipped), (1, 1, 0))
+        self.assertEqual(
+            [
+                (int(uid), operation, parse_label_list(argument))
+                for uid, operation, argument in client.store_calls()
+            ],
+            [
+                (1, "+X-GM-LABELS", "Test/Quarantine"),
+                (1, "-X-GM-LABELS", "\\Inbox"),
+            ],
+        )
+        self.assertEqual(
+            client.mailboxes[ALL_TOKEN].messages[0]["labels"], ("Test/Quarantine",)
+        )
+        row = self.action("1001")
+        self.assertEqual(row["action"], "quarantine")
+        self.assertEqual(row["action_at"], 1000)
+
+    def test_uidvalidity_mismatch_skips_without_action(self):
+        self.candidate("1001", uid=1, uidvalidity=41)
+        client = make_client(
+            all_messages=[make_message(1, msgid="1001", labels=("\\Inbox",))]
+        )
+        stats = self.run_phase(client)
+        self.assertEqual(stats.quarantined, 0)
+        self.assertEqual(stats.reasons, {"uidvalidity": 1})
+        self.assertEqual(client.store_calls(), [])
+        self.assertIsNone(self.action("1001")["action"])
+
+    def test_ambiguous_or_missing_msgid_skips(self):
+        self.candidate("1001", uid=1)
+        self.candidate("1002", uid=2)
+        client = make_client(
+            all_messages=[
+                make_message(1, msgid="9999", labels=("\\Inbox",)),
+                make_message(2, msgid="1002", labels=("\\Inbox",)),
+                make_message(3, msgid="1002", labels=("\\Inbox",)),
+            ]
+        )
+        stats = self.run_phase(client)
+        self.assertEqual(stats.quarantined, 0)
+        self.assertEqual(stats.reasons, {"introuvable": 1, "multiple": 1})
+        self.assertEqual(client.store_calls(), [])
+
+    def test_recheck_protects_whitelisted_and_labeled(self):
+        self.candidate("1001", uid=1, from_addr="service@impots.gouv.fr")
+        self.candidate("1002", uid=2)
+        client = make_client(
+            all_messages=[
+                make_message(
+                    1,
+                    msgid="1001",
+                    from_addr="service@impots.gouv.fr",
+                    labels=("\\Inbox",),
+                ),
+                make_message(2, msgid="1002", labels=("\\Inbox", "\\Important")),
+            ]
+        )
+        stats = self.run_phase(client)
+        self.assertEqual(stats.quarantined, 0)
+        self.assertEqual(
+            stats.reasons, {"protégé:defaults": 1, "protégé:important": 1}
+        )
+        self.assertEqual(client.store_calls(), [])
+
+    def test_dry_run_makes_no_change(self):
+        self.candidate("1001", uid=1)
+        message = make_message(1, msgid="1001", labels=("\\Inbox",))
+        client = make_client(all_messages=[message])
+        stats = self.run_phase(client, args=self.dry)
+        self.assertTrue(stats.dry_run)
+        self.assertEqual(stats.quarantined, 1)
+        self.assertEqual(client.store_calls(), [])
+        self.assertTrue(client.readonly)
+        self.assertEqual(
+            client.mailboxes[ALL_TOKEN].messages[0]["labels"], ("\\Inbox",)
+        )
+        self.assertIsNone(self.action("1001")["action"])
+
+    def test_post_action_verification_failure_is_not_recorded(self):
+        self.candidate("1001", uid=1)
+        client = make_client(
+            all_messages=[make_message(1, msgid="1001", labels=("\\Inbox",))]
+        )
+        client.store_mutates = False
+        stats = self.run_phase(client)
+        self.assertEqual(stats.quarantined, 0)
+        self.assertEqual(stats.errors, 1)
+        self.assertIsNone(self.action("1001")["action"])
+
+    def test_limit_then_resume_does_not_duplicate(self):
+        for uid, msgid in ((1, "1001"), (2, "1002"), (3, "1003")):
+            self.candidate(msgid, uid=uid)
+        cfg = make_config(
+            state_dir=self.root,
+            limits={"scan": 0, "classify": 10, "apply": 2, "purge": 10},
+        )
+        client = make_client(
+            all_messages=[
+                make_message(1, msgid="1001", labels=("\\Inbox",)),
+                make_message(2, msgid="1002", labels=("\\Inbox",)),
+                make_message(3, msgid="1003", labels=("\\Inbox",)),
+            ]
+        )
+        first = self.run_phase(client, cfg=cfg)
+        self.assertEqual((first.candidates, first.quarantined), (2, 2))
+        second = self.run_phase(client, cfg=cfg)
+        self.assertEqual((second.candidates, second.quarantined), (1, 1))
+        for uid in (1, 2, 3):
+            self.assertEqual(len(client.store_calls(uid=uid)), 2)
+        count = self.conn.execute(
+            "SELECT COUNT(*) FROM messages WHERE action = 'quarantine'"
+        ).fetchone()[0]
+        self.assertEqual(count, 3)
+
+    def test_interruption_is_resumable_without_duplicate(self):
+        self.candidate("1001", uid=1)
+        self.candidate("1002", uid=2)
+        client = make_client(
+            all_messages=[
+                make_message(1, msgid="1001", labels=("\\Inbox",)),
+                make_message(2, msgid="1002", labels=("\\Inbox",)),
+            ]
+        )
+        client.raise_on_store_uid = 2
+        with self.assertRaises(StopRequested):
+            self.run_phase(client)
+        self.assertEqual(self.action("1001")["action"], "quarantine")
+        self.assertIsNone(self.action("1002")["action"])
+        client.raise_on_store_uid = None
+        stats = self.run_phase(client)
+        self.assertEqual((stats.candidates, stats.quarantined), (1, 1))
+        self.assertEqual(len(client.store_calls(uid=1)), 2)
+        self.assertEqual(self.action("1002")["action"], "quarantine")
+
+    def test_force_msgid_bypasses_decision_but_not_protections(self):
+        self.candidate("1001", uid=1)
+        self.candidate("1002", uid=2, decision="UNSURE")
+        self.candidate(
+            "1003", uid=3, decision="UNSURE", protected=1, protected_by="defaults"
+        )
+        client = make_client(
+            all_messages=[
+                make_message(1, msgid="1001", labels=("\\Inbox",)),
+                make_message(2, msgid="1002", labels=("\\Inbox",)),
+                make_message(3, msgid="1003", labels=("\\Inbox",)),
+            ]
+        )
+        args = parse_args(["--host", "hyper", "apply", "--force-msgid", "1002"])
+        stats = self.run_phase(client, args=args)
+        self.assertEqual((stats.candidates, stats.quarantined), (1, 1))
+        self.assertEqual(
+            [
+                (int(uid), operation, parse_label_list(argument))
+                for uid, operation, argument in client.store_calls()
+            ],
+            [
+                (2, "+X-GM-LABELS", "Test/Quarantine"),
+                (2, "-X-GM-LABELS", "\\Inbox"),
+            ],
+        )
+        self.assertIsNone(self.action("1001")["action"])
+        self.assertEqual(self.action("1002")["action"], "quarantine")
+        self.assertIsNone(self.action("1003")["action"])
+
+    def test_force_msgid_ignores_already_quarantined(self):
+        self.candidate("1001", uid=1, action="quarantine", action_at=1)
+        client = make_client(
+            all_messages=[make_message(1, msgid="1001", labels=("Test/Quarantine",))]
+        )
+        args = parse_args(["--host", "hyper", "apply", "--force-msgid", "1001"])
+        stats = self.run_phase(client, args=args)
+        self.assertEqual(stats.candidates, 0)
+        self.assertEqual(client.store_calls(), [])
+
+    def test_non_ascii_label_refused(self):
+        self.candidate("1001", uid=1)
+        cfg = make_config(state_dir=self.root, label="AI-cleanup/Quarantäne")
+        client = make_client(
+            all_messages=[make_message(1, msgid="1001", labels=("\\Inbox",))]
+        )
+        with self.assertRaises(ConfigError):
+            self.run_phase(client, cfg=cfg)
+        self.assertEqual(client.calls, [])
+
+    def test_candidates_require_not_important_decision(self):
+        self.candidate("1001", uid=1)
+        self.candidate("1002", uid=2, decision="UNSURE")
+        self.candidate("1003", uid=3, decision="NOT_IMPORTANT", protected=1)
+        client = make_client(
+            all_messages=[
+                make_message(1, msgid="1001", labels=("\\Inbox",)),
+                make_message(2, msgid="1002", labels=("\\Inbox",)),
+                make_message(3, msgid="1003", labels=("\\Inbox",)),
+            ]
+        )
+        stats = self.run_phase(client)
+        self.assertEqual((stats.candidates, stats.quarantined), (1, 1))
+        self.assertEqual(len(client.store_calls(uid=1)), 2)
+        self.assertIsNone(self.action("1002")["action"])
+        self.assertIsNone(self.action("1003")["action"])
+
+
 class RunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -2009,7 +2317,6 @@ class RunTest(unittest.TestCase):
 
     def test_phase_stubs_return_zero(self):
         commands = (
-            ["apply", "--dry-run"],
             ["purge", "--dry-run"],
             ["rescue", "--query", "x", "--dry-run"],
         )
@@ -2053,13 +2360,39 @@ class RunTest(unittest.TestCase):
 
     def test_apply_dry_run_allowed_on_readonly_host(self):
         os.environ["GMAIL_CLEANUP_HOST"] = "m4"
-        code, _, _ = self._run(["apply", "--dry-run"])
+        self._patch_imap(make_client())
+        code, out, _ = self._run(["apply", "--dry-run"])
         self.assertEqual(code, 0)
+        self.assertIn("aucun candidat", out)
 
     def test_apply_on_hyper_requires_accepted_eval(self):
         code, _, err = self._run(["apply"])
         self.assertEqual(code, 1)
         self.assertIn("aucune évaluation", err)
+
+    def test_apply_real_run_quarantines_with_accepted_eval(self):
+        conn = open_db(load_config(parse_args(["status"])))
+        self.addCleanup(conn.close)
+        insert_message(conn, "1001", uid=1, decision="NOT_IMPORTANT")
+        digests = {"qwen3:8b": "sha256:qwen8", "gemma3:4b": "sha256:gemma4"}
+        set_meta(conn, "eval_digests", json.dumps(digests))
+        set_meta(conn, "eval_acceptance", json.dumps({"accepted": True}))
+        client = make_client(
+            all_messages=[make_message(1, msgid="1001", labels=("\\Inbox",))]
+        )
+        self._patch_imap(client)
+        patcher = mock.patch.object(
+            gmail_cleanup, "fetch_model_digests", return_value=digests
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        code, out, _ = self._run(["apply"])
+        self.assertEqual(code, 0)
+        self.assertIn("mis en quarantaine", out)
+        row = conn.execute(
+            "SELECT action FROM messages WHERE msgid = '1001'"
+        ).fetchone()
+        self.assertEqual(row["action"], "quarantine")
 
     def test_stop_requested_returns_cleanly_and_unlocks(self):
         with mock.patch.object(gmail_cleanup, "phase_scan", side_effect=StopRequested("signal 2")):

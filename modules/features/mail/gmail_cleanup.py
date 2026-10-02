@@ -12,14 +12,19 @@ modèles sont épinglés dans `meta` et toute mutation est refusée tant qu'une
 nouvelle `eval` n'a pas validé le couple de modèles. `sample` produit un
 échantillon stratifié labellisable (`eval.csv`) et `eval` affiche matrice de
 confusion + balayage de seuil, avec le critère d'acceptation « 0 `important`
-classé NOT_IMPORTANT par les deux modèles au seuil retenu ». Les phases
-`apply`, `purge` et `rescue` restent des stubs ; elles seront remplies par les
-étapes suivantes sans changer cette entrée (`run`) ni la config.
+classé NOT_IMPORTANT par les deux modèles au seuil retenu ». `apply` met en
+quarantaine les candidats (`+X-GM-LABELS` puis sortie d'`\\Inbox`) après
+re-vérification anti-TOCTOU de l'`UIDVALIDITY`, de l'UID (re-résolution par
+`X-GM-MSGID`) et des protections, vérification post-action par re-fetch, une
+transaction SQLite par message et reprise idempotente après `^C`. Les phases
+`purge` et `rescue` restent des stubs ; elles seront remplies par les étapes
+suivantes sans changer cette entrée (`run`) ni la config.
 
 Usage :
     gmail-cleanup status
     gmail-cleanup scan --dry-run --limit 20
     gmail-cleanup classify --limit 500
+    gmail-cleanup apply --dry-run --limit 20
     gmail-cleanup purge --purge-delay 0
 """
 
@@ -866,6 +871,12 @@ SCAN_QUERY = (
 )
 SCAN_FETCH_ITEMS = (
     "(UID RFC822.SIZE INTERNALDATE FLAGS X-GM-MSGID X-GM-THRID X-GM-LABELS "
+    "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
+)
+# Re-vérification et confirmation anti-TOCTOU d'`apply` : labels, flags et
+# en-tête relus juste avant l'action, puis re-fetch après le STORE.
+APPLY_FETCH_ITEMS = (
+    "(UID X-GM-MSGID X-GM-THRID X-GM-LABELS FLAGS "
     "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
 )
 STRUCTURE_FETCH_ITEMS = "(UID BODYSTRUCTURE)"
@@ -2620,6 +2631,265 @@ def phase_eval(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) 
 
 
 # ---------------------------------------------------------------------------
+# Phase apply (quarantaine : label puis sortie d'inbox)
+# ---------------------------------------------------------------------------
+
+APPLY_ACTION = "quarantine"
+INBOX_LABEL = "\\Inbox"
+
+
+@dataclasses.dataclass(frozen=True)
+class ApplyCandidate:
+    msgid: str
+    uid: int
+    uidvalidity: int | None
+    from_addr: str
+    from_name: str
+    subject: str
+    has_pdf: bool
+
+
+@dataclasses.dataclass
+class ApplyStats:
+    candidates: int = 0
+    quarantined: int = 0
+    skipped: int = 0
+    errors: int = 0
+    dry_run: bool = False
+    reasons: dict[str, int] = dataclasses.field(default_factory=dict)
+
+    def account_skip(self, reason: str) -> None:
+        self.skipped += 1
+        self.reasons[reason] = self.reasons.get(reason, 0) + 1
+
+
+def load_apply_candidates(
+    conn: sqlite3.Connection, *, limit: int = 0, msgid: str | None = None
+) -> list[ApplyCandidate]:
+    """Candidats à quarantiner, ordonnés par `msgid`.
+
+    `--force-msgid` (réservé aux tests) restreint la sélection à un message et
+    court-circuite l'exigence de décision NOT_IMPORTANT, mais jamais les
+    protections (`protected = 0`) ni l'état déjà traité (`action IS NULL`).
+    """
+    filters = ["protected = 0", "action IS NULL"]
+    params: list = []
+    if msgid:
+        filters.append("msgid = ?")
+        params.append(str(msgid))
+    else:
+        filters.append("decision = 'NOT_IMPORTANT'")
+    query = (
+        "SELECT msgid, uid, uidvalidity, from_addr, from_name, subject, has_pdf "
+        "FROM messages WHERE " + " AND ".join(filters) + " ORDER BY msgid"
+    )
+    if limit and limit > 0:
+        query += " LIMIT ?"
+        params.append(int(limit))
+    return [
+        ApplyCandidate(
+            msgid=str(row["msgid"]),
+            uid=int(row["uid"] or 0),
+            uidvalidity=row["uidvalidity"],
+            from_addr=str(row["from_addr"] or ""),
+            from_name=str(row["from_name"] or ""),
+            subject=str(row["subject"] or ""),
+            has_pdf=bool(row["has_pdf"]),
+        )
+        for row in conn.execute(query, tuple(params))
+    ]
+
+
+def ascii_label(label: str) -> str:
+    """Le label de quarantaine doit rester ASCII (pas de modified-UTF-7 IMAP)."""
+    try:
+        label.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise ConfigError(
+            f"label de quarantaine non ASCII {label!r} — utiliser un label ASCII"
+        ) from exc
+    return label
+
+
+def search_msgid(client, msgid: str, *, sleep=time.sleep) -> list[int]:
+    return _search(client, "X-GM-MSGID", str(msgid), sleep=sleep)
+
+
+def store_label(client, uid: int, label: str, *, add: bool, sleep=time.sleep) -> None:
+    """`UID STORE` d'un label, en une commande : `+X-GM-LABELS ("…")`."""
+    operation = "+X-GM-LABELS" if add else "-X-GM-LABELS"
+    argument = f"({_imap_quote(label)})"
+    typ, data = with_backoff(
+        lambda: client.uid("STORE", str(uid), operation, argument), sleep=sleep
+    )
+    if typ != "OK":
+        raise GmailCleanupError(
+            f"STORE {operation} {label!r} refusé pour l'UID {uid}: {data!r}"
+        )
+
+
+def fetch_uid(client, uid: int, items: str, *, sleep=time.sleep) -> FetchItem | None:
+    """Re-fetch d'un UID précis ; `None` si le message a disparu entre-temps."""
+    typ, data = with_backoff(lambda: client.uid("FETCH", str(uid), items), sleep=sleep)
+    if typ != "OK":
+        raise GmailCleanupError(f"FETCH UID {uid} refusé: {data!r}")
+    parsed = parse_fetch_response(data)
+    return parsed[0] if len(parsed) == 1 else None
+
+
+def _protection_after_fetch(
+    item: FetchItem,
+    candidate: ApplyCandidate,
+    whitelist: Whitelist,
+    sent_threads: set[str],
+    protected_senders: dict[str, str],
+) -> str | None:
+    record = build_scan_records([item])[0]
+    layer = protection_layer(record, whitelist, sent_threads, protected_senders)
+    if layer is None and candidate.has_pdf and whitelist.protect_pdf:
+        return "pdf"
+    return layer
+
+
+def run_apply(
+    cfg: Config,
+    args: argparse.Namespace,
+    conn: sqlite3.Connection,
+    client,
+    *,
+    sleep=time.sleep,
+    now: int | None = None,
+) -> ApplyStats:
+    """Quarantaine idempotente, une transaction SQLite par message.
+
+    Invariants anti-TOCTOU : `UIDVALIDITY` du dossier comparée à celle du scan,
+    UID re-résolu par `X-GM-MSGID` (0 ou >1 résultat → rien), protections et
+    labels relus juste avant l'action, puis re-fetch de confirmation. Un `^C`
+    entre le STORE et le commit laisse le message non marqué : le run suivant
+    ré-applique les mêmes STORE (idempotents), sans doublon.
+    """
+    timestamp = int(time.time()) if now is None else int(now)
+    label = ascii_label(cfg.label)
+    stats = ApplyStats(dry_run=bool(args.dry_run))
+    candidates = load_apply_candidates(
+        conn, limit=cfg.limit_for("apply"), msgid=args.force_msgid
+    )
+    stats.candidates = len(candidates)
+    if not candidates:
+        log("apply: aucun candidat — rien à quarantiner")
+        return stats
+
+    special_use = resolve_special_use(client)
+    info = select_mailbox(
+        client, special_use["\\All"], readonly=stats.dry_run, sleep=sleep
+    )
+    whitelist = load_whitelist(cfg)
+    sent_threads = load_sent_threads(conn)
+    protected_senders = load_protected_senders(conn)
+    log(
+        f"apply: {stats.candidates} candidat(s) — dossier {info.mailbox!r}, "
+        f"UIDVALIDITY {info.uidvalidity}"
+    )
+
+    for candidate in candidates:
+        if candidate.uidvalidity != info.uidvalidity:
+            stats.account_skip("uidvalidity")
+            log(
+                f"apply: {candidate.msgid} ignoré — UIDVALIDITY "
+                f"{candidate.uidvalidity} ≠ {info.uidvalidity}"
+            )
+            continue
+        matches = search_msgid(client, candidate.msgid, sleep=sleep)
+        if len(matches) != 1:
+            reason = "introuvable" if not matches else "multiple"
+            stats.account_skip(reason)
+            log(
+                f"apply: {candidate.msgid} ignoré — re-résolution {reason} "
+                f"({len(matches)} résultat(s))"
+            )
+            continue
+        uid = matches[0]
+        item = fetch_uid(client, uid, APPLY_FETCH_ITEMS, sleep=sleep)
+        if item is None:
+            stats.account_skip("introuvable")
+            log(f"apply: {candidate.msgid} ignoré — FETCH sans réponse (UID {uid})")
+            continue
+        layer = _protection_after_fetch(
+            item, candidate, whitelist, sent_threads, protected_senders
+        )
+        if layer is not None:
+            stats.account_skip(f"protégé:{layer}")
+            log(
+                f"apply: {candidate.msgid} ignoré — protégé par {layer} "
+                "(re-vérification)"
+            )
+            continue
+
+        if stats.dry_run:
+            stats.quarantined += 1
+            log(
+                f"apply: {candidate.msgid} serait mis en quarantaine "
+                f"(UID {uid}) — dry-run"
+            )
+            continue
+
+        store_label(client, uid, label, add=True, sleep=sleep)
+        store_label(client, uid, INBOX_LABEL, add=False, sleep=sleep)
+        verified = fetch_uid(client, uid, APPLY_FETCH_ITEMS, sleep=sleep)
+        labels = tuple(verified.labels) if verified is not None else ()
+        if label not in labels or INBOX_LABEL in labels:
+            stats.errors += 1
+            log_error(
+                f"apply: {candidate.msgid} — vérification post-action échouée "
+                f"(labels {labels!r}) ; état local non marqué, reprise possible"
+            )
+            continue
+        with conn:
+            conn.execute(
+                "UPDATE messages SET action = ?, action_at = ?, uid = ?, "
+                "uidvalidity = ?, labels = ?, last_checked = ? "
+                "WHERE msgid = ? AND action IS NULL",
+                (
+                    APPLY_ACTION,
+                    timestamp,
+                    uid,
+                    info.uidvalidity,
+                    json.dumps(list(labels), ensure_ascii=False),
+                    timestamp,
+                    candidate.msgid,
+                ),
+            )
+        stats.quarantined += 1
+        log(f"apply: {candidate.msgid} mis en quarantaine (UID {uid}, label {label!r})")
+
+    details = ", ".join(
+        f"{reason}={count}" for reason, count in sorted(stats.reasons.items())
+    )
+    log(
+        f"apply: {stats.candidates} candidat(s) — {stats.quarantined} mis en "
+        f"quarantaine, {stats.skipped} ignoré(s)" + (f" ({details})" if details else "")
+    )
+    if stats.errors:
+        log_error(
+            f"apply: {stats.errors} vérification(s) post-action en échec "
+            "(messages non marqués, à reprendre)"
+        )
+    if stats.dry_run:
+        log("apply: dry-run — aucune modification (ni Gmail ni état)")
+    return stats
+
+
+def phase_apply(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
+    password = read_secret(cfg.secret_path)
+    client = open_imap(cfg, password)
+    try:
+        run_apply(cfg, args, conn, client)
+    finally:
+        close_imap(client)
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Phases (stubs des étapes suivantes)
 # ---------------------------------------------------------------------------
 
@@ -2628,10 +2898,6 @@ def _not_implemented(name: str, cfg: Config, args: argparse.Namespace) -> int:
     mode = " (dry-run)" if args.dry_run else ""
     log(f"phase {name}{mode}: squelette en place, implémentation à l'étape suivante")
     return 0
-
-
-def phase_apply(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
-    return _not_implemented("apply", cfg, args)
 
 
 def phase_purge(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
