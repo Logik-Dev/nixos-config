@@ -38,10 +38,15 @@ _: {
 
       notify.services = [ "n8n" ];
 
-      # Base applicative où les workflows n8n écrivent leurs données de travail
-      # (tri mail : table mail_meta, puis pgvector à l'étage 2). DISTINCTE du
-      # store interne de n8n (qui reste sur SQLite, cf. plus bas). Connexion en
-      # peer via la socket Unix : le service tourne en DynamicUser nommé « n8n »,
+      # Base applicative où les workflows n8n écrivent leurs données de travail.
+      # Décision (2026-10-02) : le tri/suppression des mails ne passe PAS par
+      # n8n — `gmail-cleanup` (modules/features/mail/, runbook
+      # docs/gmail-cleanup-plan.md) remplace l'étage de suppression initialement
+      # prévu ici (scan IMAP + registre d'expéditeurs + double modèle Ollama +
+      # quarantaine + purge). Plus de table `mail_meta`/pgvector à créer ; la
+      # base reste pour les autres workflows. Elle est DISTINCTE du store
+      # interne de n8n (qui reste sur SQLite, cf. plus bas). Connexion en peer
+      # via la socket Unix : le service tourne en DynamicUser nommé « n8n »,
       # et pg_hba a `local all all peer` → le rôle « n8n » = l'utilisateur OS,
       # donc aucun mot de passe ni secret agenix. ensureDBOwnership exige que le
       # nom de la base == le nom du rôle.
