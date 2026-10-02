@@ -27,6 +27,7 @@ from gmail_cleanup import (
     CSV_COLUMNS,
     DEFAULT_WHITELIST,
     MESSAGE_UPSERT,
+    PURGE_ACTION,
     SAMPLE_STRATA,
     SCAN_QUERY,
     SCHEMA_VERSION,
@@ -64,6 +65,7 @@ from gmail_cleanup import (
     load_eval_digests,
     load_eval_record,
     load_protected_senders,
+    load_purge_candidates,
     load_sent_threads,
     load_whitelist,
     migrate,
@@ -87,6 +89,7 @@ from gmail_cleanup import (
     run_apply,
     run_classify,
     run_eval,
+    run_purge,
     run_sample,
     run_scan,
     select_text_part,
@@ -449,6 +452,16 @@ class FakeImap:
     def _search(self, args):
         mailbox = self._selected()
         if args and args[0] == "X-GM-RAW":
+            query = args[1] if len(args) > 1 else ""
+            if isinstance(query, str) and query.startswith('"label:'):
+                wanted = query[len('"label:') :].rstrip('"')
+                return "OK", [
+                    b" ".join(
+                        str(message["uid"]).encode()
+                        for message in mailbox.messages
+                        if wanted in message["labels"]
+                    )
+                ]
             return "OK", [b" ".join(str(uid).encode() for uid in mailbox.uids)]
         if args and args[0] == "X-GM-MSGID":
             wanted = args[1]
@@ -485,7 +498,26 @@ class FakeImap:
                 elif label in labels:
                     labels.remove(label)
                 message["labels"] = tuple(labels)
+                if label == "\\Trash":
+                    self._move_for_trash(mailbox, message, operation)
         return "OK", [b"STORE completed"]
+
+    def _move_for_trash(self, mailbox, message, operation):
+        """Gmail retire un message de \\All quand le label \\Trash est posé."""
+        trash = self.mailboxes.get(TRASH_TOKEN)
+        allbox = self.mailboxes.get(ALL_TOKEN)
+        if operation == "+X-GM-LABELS" and mailbox.name != TRASH_TOKEN:
+            mailbox.messages = [item for item in mailbox.messages if item is not message]
+            if trash is not None and not any(
+                item["msgid"] == message["msgid"] for item in trash.messages
+            ):
+                trash.messages.append(dict(message))
+        elif operation == "-X-GM-LABELS" and mailbox.name == TRASH_TOKEN:
+            mailbox.messages = [item for item in mailbox.messages if item is not message]
+            if allbox is not None and not any(
+                item["msgid"] == message["msgid"] for item in allbox.messages
+            ):
+                allbox.messages.append(dict(message))
 
     def _fetch(self, args):
         idset, items = args
@@ -573,6 +605,7 @@ def make_client(
     *,
     all_messages=(),
     sent_messages=(),
+    trash_messages=(),
     important_messages=(),
     starred_messages=(),
     **kwargs,
@@ -580,7 +613,7 @@ def make_client(
     mailboxes = {
         ALL_TOKEN: FakeMailbox(ALL_TOKEN, all_messages),
         SENT_TOKEN: FakeMailbox(SENT_TOKEN, sent_messages),
-        TRASH_TOKEN: FakeMailbox(TRASH_TOKEN),
+        TRASH_TOKEN: FakeMailbox(TRASH_TOKEN, trash_messages),
         IMPORTANT_TOKEN: FakeMailbox(IMPORTANT_TOKEN, important_messages),
         STARRED_TOKEN: FakeMailbox(STARRED_TOKEN, starred_messages),
     }
@@ -2431,6 +2464,240 @@ class ArchiveTest(unittest.TestCase):
         self.assertEqual(path.read_bytes(), b"archive tronquee")
 
 
+class PurgePhaseTest(unittest.TestCase):
+    NOW = 1_000_000_000
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.conn = connect(self.root / "state.db")
+        self.addCleanup(self.conn.close)
+        migrate(self.conn)
+        self.cfg = self.config()
+        self.args = parse_args(["--host", "hyper", "purge"])
+        self.dry = parse_args(["--host", "hyper", "purge", "--dry-run"])
+
+    def config(self, **overrides):
+        return make_config(
+            state_dir=self.root,
+            whitelist_dir=self.root / "whitelist.d",
+            nix_whitelist_path=self.root / "whitelist.json",
+            archive_dir=self.root / "archive",
+            **overrides,
+        )
+
+    def candidate(self, msgid, *, uid=None, action_at=1, **overrides):
+        insert_message(
+            self.conn,
+            msgid,
+            uid=int(uid if uid is not None else staged_uid(msgid)),
+            action="quarantine",
+            action_at=action_at,
+            **overrides,
+        )
+
+    def run_phase(self, client, *, args=None, cfg=None):
+        return run_purge(
+            cfg or self.cfg,
+            args or self.args,
+            self.conn,
+            client,
+            now=self.NOW,
+        )
+
+    def purged_at(self, msgid):
+        row = self.conn.execute(
+            "SELECT purged_at FROM messages WHERE msgid = ?", (str(msgid),)
+        ).fetchone()
+        return row["purged_at"] if row is not None else None
+
+    def test_candidates_exclude_rescued_purged_and_recent(self):
+        self.candidate("1001", uid=1, action_at=1)
+        self.candidate("1002", uid=2, action_at=1, rescued=1)
+        self.candidate("1003", uid=3, action_at=1, purged_at=999)
+        self.candidate("1004", uid=4, action_at=self.NOW - 3600)
+        candidates = load_purge_candidates(
+            self.conn, delay_days=7, now=self.NOW
+        )
+        self.assertEqual([candidate.msgid for candidate in candidates], ["1001"])
+
+    def test_purges_after_delay_with_trash_label_only(self):
+        self.candidate("1001", uid=1)
+        message = make_message(1, msgid="1001", labels=("Test/Quarantine",))
+        client = make_client(all_messages=[message])
+        stats = self.run_phase(client)
+        self.assertEqual(
+            (stats.candidates, stats.purged, stats.rescued, stats.errors),
+            (1, 1, 0, 0),
+        )
+        self.assertEqual(
+            [
+                (int(uid), operation, parse_label_list(argument))
+                for uid, operation, argument in client.store_calls()
+            ],
+            [(1, "+X-GM-LABELS", "\\Trash")],
+        )
+        self.assertEqual(client.mailboxes[ALL_TOKEN].messages, [])
+        self.assertEqual(len(client.mailboxes[TRASH_TOKEN].messages), 1)
+        self.assertEqual(read_archive(archive_path(self.cfg, "1001")), message["raw"])
+        row = self.conn.execute(
+            "SELECT action, purged_at FROM messages WHERE msgid = '1001'"
+        ).fetchone()
+        self.assertEqual(row["action"], PURGE_ACTION)
+        self.assertEqual(row["purged_at"], self.NOW)
+
+    def test_delay_blocks_recent_quarantine(self):
+        self.candidate("1001", uid=1, action_at=self.NOW - 3600)
+        client = make_client(
+            all_messages=[make_message(1, msgid="1001", labels=("Test/Quarantine",))]
+        )
+        stats = self.run_phase(client)
+        self.assertEqual(stats.candidates, 0)
+        self.assertEqual(client.store_calls(), [])
+        self.assertIsNone(self.purged_at("1001"))
+
+    def test_purge_delay_zero_allows_fresh_quarantine(self):
+        self.candidate("1001", uid=1, action_at=self.NOW)
+        client = make_client(
+            all_messages=[make_message(1, msgid="1001", labels=("Test/Quarantine",))]
+        )
+        stats = self.run_phase(client, cfg=self.config(purge_delay_days=0))
+        self.assertEqual((stats.candidates, stats.purged), (1, 1))
+        self.assertEqual(self.purged_at("1001"), self.NOW)
+
+    def test_label_removed_marks_rescued_and_never_purges(self):
+        self.candidate("1001", uid=1)
+        client = make_client(
+            all_messages=[make_message(1, msgid="1001", labels=("\\Inbox",))]
+        )
+        stats = self.run_phase(client)
+        self.assertEqual((stats.purged, stats.rescued), (0, 1))
+        self.assertEqual(client.store_calls(), [])
+        row = self.conn.execute(
+            "SELECT action, rescued, purged_at FROM messages WHERE msgid = '1001'"
+        ).fetchone()
+        self.assertEqual(row["rescued"], 1)
+        self.assertEqual(row["action"], "quarantine")
+        self.assertIsNone(row["purged_at"])
+        self.assertEqual(self.run_phase(client).candidates, 0)
+
+    def test_adoption_of_labeled_orphan_resets_delay(self):
+        message = make_message(7, msgid="7007", labels=("Test/Quarantine",))
+        client = make_client(all_messages=[message])
+        stats = self.run_phase(client, cfg=self.config(purge_delay_days=0))
+        self.assertEqual((stats.adopted, stats.purged), (1, 0))
+        self.assertEqual(client.store_calls(), [])
+        row = self.conn.execute(
+            "SELECT action, action_at, rescued FROM messages WHERE msgid = '7007'"
+        ).fetchone()
+        self.assertEqual(row["action"], "quarantine")
+        self.assertEqual(row["action_at"], self.NOW)
+        self.assertEqual(row["rescued"], 0)
+
+    def test_adoption_dry_run_inserts_nothing(self):
+        client = make_client(
+            all_messages=[make_message(7, msgid="7007", labels=("Test/Quarantine",))]
+        )
+        stats = self.run_phase(client, args=self.dry)
+        self.assertEqual(stats.adopted, 1)
+        self.assertEqual(client.store_calls(), [])
+        count = self.conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_truncated_archive_blocks_purge(self):
+        self.candidate("1001", uid=1)
+        path = archive_path(self.cfg, "1001")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"archive tronquee")
+        client = make_client(
+            all_messages=[make_message(1, msgid="1001", labels=("Test/Quarantine",))]
+        )
+        stats = self.run_phase(client)
+        self.assertEqual((stats.purged, stats.errors), (0, 1))
+        self.assertEqual(client.store_calls(), [])
+        self.assertIsNone(self.purged_at("1001"))
+        self.assertEqual(path.read_bytes(), b"archive tronquee")
+
+    def test_post_action_verification_failure_is_not_recorded(self):
+        self.candidate("1001", uid=1)
+        client = make_client(
+            all_messages=[make_message(1, msgid="1001", labels=("Test/Quarantine",))]
+        )
+        client.store_mutates = False
+        stats = self.run_phase(client)
+        self.assertEqual((stats.purged, stats.errors), (0, 1))
+        self.assertIsNone(self.purged_at("1001"))
+
+    def test_uidvalidity_mismatch_skips(self):
+        self.candidate("1001", uid=1, uidvalidity=41)
+        client = make_client(
+            all_messages=[make_message(1, msgid="1001", labels=("Test/Quarantine",))]
+        )
+        stats = self.run_phase(client)
+        self.assertEqual(stats.reasons, {"uidvalidity": 1})
+        self.assertEqual(client.store_calls(), [])
+
+    def test_multiple_matches_skip(self):
+        self.candidate("1001", uid=1)
+        client = make_client(
+            all_messages=[
+                make_message(1, msgid="1001", labels=("Test/Quarantine",)),
+                make_message(2, msgid="1001", labels=("Test/Quarantine",)),
+            ]
+        )
+        stats = self.run_phase(client)
+        self.assertEqual(stats.reasons, {"multiple": 1})
+        self.assertEqual(client.store_calls(), [])
+
+    def test_already_in_trash_is_recorded_without_store(self):
+        self.candidate("1001", uid=1)
+        message = make_message(1, msgid="1001", labels=("Test/Quarantine", "\\Trash"))
+        client = make_client(trash_messages=[message])
+        write_archive(archive_path(self.cfg, "1001"), message["raw"])
+        stats = self.run_phase(client)
+        self.assertEqual((stats.purged, stats.errors), (1, 0))
+        self.assertEqual(client.store_calls(), [])
+        self.assertEqual(self.purged_at("1001"), self.NOW)
+
+    def test_limit_then_resume_does_not_duplicate(self):
+        for uid, msgid in ((1, "1001"), (2, "1002"), (3, "1003")):
+            self.candidate(msgid, uid=uid, action_at=uid)
+        cfg = self.config(limits={"scan": 0, "classify": 10, "apply": 0, "purge": 2})
+        client = make_client(
+            all_messages=[
+                make_message(1, msgid="1001", labels=("Test/Quarantine",)),
+                make_message(2, msgid="1002", labels=("Test/Quarantine",)),
+                make_message(3, msgid="1003", labels=("Test/Quarantine",)),
+            ]
+        )
+        first = self.run_phase(client, cfg=cfg)
+        self.assertEqual((first.candidates, first.purged), (2, 2))
+        second = self.run_phase(client, cfg=cfg)
+        self.assertEqual((second.candidates, second.purged), (1, 1))
+        for uid in (1, 2, 3):
+            self.assertEqual(len(client.store_calls(uid=uid)), 1)
+        count = self.conn.execute(
+            "SELECT COUNT(*) FROM messages WHERE purged_at IS NOT NULL"
+        ).fetchone()[0]
+        self.assertEqual(count, 3)
+
+    def test_dry_run_makes_no_change(self):
+        self.candidate("1001", uid=1)
+        message = make_message(1, msgid="1001", labels=("Test/Quarantine",))
+        client = make_client(all_messages=[message])
+        stats = self.run_phase(client, args=self.dry)
+        self.assertTrue(stats.dry_run)
+        self.assertEqual(stats.purged, 1)
+        self.assertEqual(client.store_calls(), [])
+        self.assertTrue(client.readonly)
+        self.assertEqual(
+            client.mailboxes[ALL_TOKEN].messages[0]["labels"], ("Test/Quarantine",)
+        )
+        self.assertIsNone(self.purged_at("1001"))
+        self.assertFalse(archive_path(self.cfg, "1001").exists())
+
+
 class RunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -2445,6 +2712,7 @@ class RunTest(unittest.TestCase):
                 "GMAIL_CLEANUP_SECRET": str(self.secret),
                 "GMAIL_CLEANUP_WHITELIST_DIR": str(Path(self.tmp.name) / "whitelist.d"),
                 "GMAIL_CLEANUP_NIX_WHITELIST": str(Path(self.tmp.name) / "whitelist.json"),
+                "GMAIL_CLEANUP_ARCHIVE_DIR": str(Path(self.tmp.name) / "archive"),
             },
         )
         self.env.start()
@@ -2475,16 +2743,10 @@ class RunTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("absente", out)
 
-    def test_phase_stubs_return_zero(self):
-        commands = (
-            ["purge", "--dry-run"],
-            ["rescue", "--query", "x", "--dry-run"],
-        )
-        for argv in commands:
-            with self.subTest(command=argv[0]):
-                code, out, _ = self._run(argv)
-                self.assertEqual(code, 0)
-                self.assertIn(f"phase {argv[0]}", out)
+    def test_rescue_stub_returns_zero(self):
+        code, out, _ = self._run(["rescue", "--query", "x", "--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertIn("phase rescue", out)
 
     def test_scan_creates_state_and_releases_lock(self):
         client = make_client(all_messages=[make_message(1)])
@@ -2553,6 +2815,46 @@ class RunTest(unittest.TestCase):
             "SELECT action FROM messages WHERE msgid = '1001'"
         ).fetchone()
         self.assertEqual(row["action"], "quarantine")
+
+    def test_purge_refused_on_readonly_host(self):
+        os.environ["GMAIL_CLEANUP_HOST"] = "m4"
+        code, _, err = self._run(["purge"])
+        self.assertEqual(code, 1)
+        self.assertIn("lecture seule", err)
+
+    def test_purge_on_hyper_requires_accepted_eval(self):
+        code, _, err = self._run(["purge"])
+        self.assertEqual(code, 1)
+        self.assertIn("aucune évaluation", err)
+
+    def test_purge_real_run_moves_to_trash_with_accepted_eval(self):
+        conn = open_db(load_config(parse_args(["status"])))
+        self.addCleanup(conn.close)
+        insert_message(conn, "1001", uid=1, action="quarantine", action_at=1)
+        digests = {"qwen3:8b": "sha256:qwen8", "gemma3:4b": "sha256:gemma4"}
+        set_meta(conn, "eval_digests", json.dumps(digests))
+        set_meta(conn, "eval_acceptance", json.dumps({"accepted": True}))
+        client = make_client(
+            all_messages=[
+                make_message(
+                    1, msgid="1001", labels=(gmail_cleanup.DEFAULT_LABEL,)
+                )
+            ]
+        )
+        self._patch_imap(client)
+        patcher = mock.patch.object(
+            gmail_cleanup, "fetch_model_digests", return_value=digests
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        code, out, _ = self._run(["purge", "--purge-delay", "0"])
+        self.assertEqual(code, 0)
+        self.assertIn("envoyé dans \\Trash", out)
+        row = conn.execute(
+            "SELECT action, purged_at FROM messages WHERE msgid = '1001'"
+        ).fetchone()
+        self.assertEqual(row["action"], PURGE_ACTION)
+        self.assertIsNotNone(row["purged_at"])
 
     def test_stop_requested_returns_cleanly_and_unlocks(self):
         with mock.patch.object(gmail_cleanup, "phase_scan", side_effect=StopRequested("signal 2")):

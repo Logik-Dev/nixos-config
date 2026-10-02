@@ -20,9 +20,13 @@ transaction SQLite par message et reprise idempotente après `^C`. La couche
 d'archive préalable à la purge est en place (`archive_for_purge`) : le message
 complet est relu en lecture seule (`BODY.PEEK[]`), compressé en `.eml.gz` de
 façon atomique et idempotente, puis vérifié ; une archive absente ou incomplète
-fait refuser la purge. Les phases `purge` et `rescue` restent des stubs ; elles
-seront remplies par les étapes suivantes sans changer cette entrée (`run`) ni la
-config.
+fait refuser la purge. `purge` envoie les quarantainés vers la corbeille Gmail
+après le délai configuré : label système `\Trash` par `UID STORE` (jamais
+`COPY` ni `EXPUNGE`), label de quarantaine retiré → `rescued`, messages
+labellisés hors base adoptés avec délai relancé, puis vérification « présent
+dans `\Trash`, absent d'`\All` » sous peine de ne rien enregistrer. La phase
+`rescue` reste un stub ; elle sera remplie par une étape suivante sans changer
+cette entrée (`run`) ni la config.
 
 Usage :
     gmail-cleanup status
@@ -3017,22 +3021,381 @@ def archive_for_purge(
 
 
 # ---------------------------------------------------------------------------
-# Phases (stubs des étapes suivantes)
+# Phase purge (corbeille Gmail par label système \Trash)
 # ---------------------------------------------------------------------------
 
+PURGE_ACTION = "purged"
+TRASH_LABEL = "\\Trash"
+PURGE_DELAY_SECONDS = 86400
 
-def _not_implemented(name: str, cfg: Config, args: argparse.Namespace) -> int:
-    mode = " (dry-run)" if args.dry_run else ""
-    log(f"phase {name}{mode}: squelette en place, implémentation à l'étape suivante")
-    return 0
+
+@dataclasses.dataclass(frozen=True)
+class PurgeCandidate:
+    msgid: str
+    uid: int
+    uidvalidity: int | None
+    from_addr: str
+    from_name: str
+    subject: str
+    has_pdf: bool
+    action_at: int | None
+
+
+@dataclasses.dataclass
+class PurgeStats:
+    candidates: int = 0
+    purged: int = 0
+    rescued: int = 0
+    adopted: int = 0
+    skipped: int = 0
+    errors: int = 0
+    dry_run: bool = False
+    reasons: dict[str, int] = dataclasses.field(default_factory=dict)
+
+    def account_skip(self, reason: str) -> None:
+        self.skipped += 1
+        self.reasons[reason] = self.reasons.get(reason, 0) + 1
+
+
+def load_purge_candidates(
+    conn: sqlite3.Connection, *, delay_days: int, now: int, limit: int = 0
+) -> list[PurgeCandidate]:
+    """Quarantainés depuis au moins `delay_days`, ni rescapés ni déjà purgés."""
+    cutoff = int(now) - max(0, int(delay_days)) * PURGE_DELAY_SECONDS
+    query = (
+        "SELECT msgid, uid, uidvalidity, from_addr, from_name, subject, has_pdf, "
+        "action_at FROM messages WHERE action = ? AND purged_at IS NULL "
+        "AND rescued = 0 AND action_at IS NOT NULL AND action_at <= ? "
+        "ORDER BY action_at, msgid"
+    )
+    params: list = [APPLY_ACTION, cutoff]
+    if limit and limit > 0:
+        query += " LIMIT ?"
+        params.append(int(limit))
+    return [
+        PurgeCandidate(
+            msgid=str(row["msgid"]),
+            uid=int(row["uid"] or 0),
+            uidvalidity=row["uidvalidity"],
+            from_addr=str(row["from_addr"] or ""),
+            from_name=str(row["from_name"] or ""),
+            subject=str(row["subject"] or ""),
+            has_pdf=bool(row["has_pdf"]),
+            action_at=row["action_at"],
+        )
+        for row in conn.execute(query, tuple(params))
+    ]
+
+
+def search_labeled(client, label: str, *, sleep=time.sleep) -> list[int]:
+    """UID des messages portant `label`, via la recherche Gmail `label:`."""
+    return _search(client, "X-GM-RAW", _imap_quote(f"label:{label}"), sleep=sleep)
+
+
+def store_adopted_batch(
+    conn: sqlite3.Connection,
+    records: list[ScanRecord],
+    uidvalidity: int | None,
+    now: int,
+) -> None:
+    """Insère en quarantaine les messages labellisés hors base, délai relancé."""
+    rows = [
+        (
+            record.msgid,
+            record.threadid,
+            record.uid,
+            uidvalidity,
+            record.internaldate,
+            record.from_addr,
+            record.from_name,
+            record.subject,
+            record.size,
+            json.dumps(list(record.labels), ensure_ascii=False),
+            0,
+            0,
+            None,
+            now,
+            now,
+        )
+        for record in records
+    ]
+    with conn:
+        conn.executemany(MESSAGE_UPSERT, rows)
+        conn.executemany(
+            "UPDATE messages SET action = ?, action_at = ?, rescued = 0, "
+            "purged_at = NULL, last_checked = ? WHERE msgid = ?",
+            [(APPLY_ACTION, now, now, record.msgid) for record in records],
+        )
+
+
+def adopt_labeled_orphans(
+    cfg: Config,
+    conn: sqlite3.Connection,
+    client,
+    uidvalidity: int | None,
+    *,
+    sleep=time.sleep,
+    now: int | None = None,
+    dry_run: bool = False,
+) -> int:
+    """Adopte les messages labellisés absents de la base, délai de purge relancé.
+
+    L'idempotence inter-machines repose sur le label Gmail : un message
+    quarantiné ailleurs (ou à la main) ne doit jamais être purgé avant d'avoir
+    observé le délai complet — l'adoption repousse `action_at` à maintenant.
+    """
+    label = ascii_label(cfg.label)
+    uids = search_labeled(client, label, sleep=sleep)
+    if not uids:
+        return 0
+    items: list[FetchItem] = []
+    for batch in _batches(uids, IMAP_BATCH):
+        batch_items, _ = fetch_items(client, batch, SCAN_FETCH_ITEMS, sleep=sleep)
+        items.extend(batch_items)
+    known = {str(row["msgid"]) for row in conn.execute("SELECT msgid FROM messages")}
+    orphans = [
+        record for record in build_scan_records(items) if record.msgid not in known
+    ]
+    if not orphans:
+        return 0
+    if dry_run:
+        for record in orphans:
+            log(
+                f"purge: {record.msgid} serait adopté (label {label!r} hors base) "
+                "— dry-run"
+            )
+        return len(orphans)
+    timestamp = int(time.time()) if now is None else int(now)
+    store_adopted_batch(conn, orphans, uidvalidity, timestamp)
+    for record in orphans:
+        log(f"purge: {record.msgid} adopté (label {label!r} hors base, délai relancé)")
+    return len(orphans)
+
+
+def trash_matches(
+    client, special_use: dict, msgid: str, *, readonly: bool, sleep=time.sleep
+) -> list[int]:
+    """Résultats `X-GM-MSGID` dans `\\Trash`, puis retour au dossier `\\All`."""
+    select_mailbox(client, special_use["\\Trash"], readonly=True, sleep=sleep)
+    matches = search_msgid(client, msgid, sleep=sleep)
+    select_mailbox(client, special_use["\\All"], readonly=readonly, sleep=sleep)
+    return matches
+
+
+def verify_purged(
+    client, special_use: dict, msgid: str, *, readonly: bool, sleep=time.sleep
+) -> bool:
+    """Présent exactement une fois dans `\\Trash` et absent d'`\\All`."""
+    trash = trash_matches(client, special_use, msgid, readonly=readonly, sleep=sleep)
+    remaining = search_msgid(client, msgid, sleep=sleep)
+    return len(trash) == 1 and not remaining
+
+
+def archive_verified(cfg: Config, msgid: str) -> bool:
+    """Archive `.eml.gz` existante et complète (purge refusée sinon)."""
+    try:
+        check_archive(cfg, msgid)
+    except ArchiveError:
+        return False
+    return True
+
+
+def mark_purged(conn: sqlite3.Connection, msgid: str, now: int) -> None:
+    with conn:
+        conn.execute(
+            "UPDATE messages SET action = ?, purged_at = ?, last_checked = ? "
+            "WHERE msgid = ? AND purged_at IS NULL",
+            (PURGE_ACTION, now, now, msgid),
+        )
+
+
+def mark_rescued(conn: sqlite3.Connection, msgid: str, now: int) -> None:
+    with conn:
+        conn.execute(
+            "UPDATE messages SET rescued = 1, last_checked = ? "
+            "WHERE msgid = ? AND rescued = 0",
+            (now, msgid),
+        )
+
+
+def run_purge(
+    cfg: Config,
+    args: argparse.Namespace,
+    conn: sqlite3.Connection,
+    client,
+    *,
+    sleep=time.sleep,
+    now: int | None = None,
+) -> PurgeStats:
+    """Envoie les quarantainés vers `\\Trash` par label, sans `COPY` ni `EXPUNGE`.
+
+    Garde-fous : un label de quarantaine retiré marque `rescued` (plus jamais
+    purgé) ; les messages labellisés absents de la base sont adoptés avec délai
+    relancé ; l'archive `.eml` est créée/vérifiée avant toute action ; après le
+    STORE, le message doit être présent une fois dans `\\Trash` et absent
+    d'`\\All`, sinon rien n'est enregistré (reprise possible au run suivant).
+    """
+    timestamp = int(time.time()) if now is None else int(now)
+    label = ascii_label(cfg.label)
+    stats = PurgeStats(dry_run=bool(args.dry_run))
+
+    special_use = resolve_special_use(client)
+    all_mailbox = special_use["\\All"]
+    info = select_mailbox(client, all_mailbox, readonly=stats.dry_run, sleep=sleep)
+    candidates = load_purge_candidates(
+        conn,
+        delay_days=cfg.purge_delay_days,
+        now=timestamp,
+        limit=cfg.limit_for("purge"),
+    )
+    stats.candidates = len(candidates)
+    log(
+        f"purge: {stats.candidates} candidat(s) — délai {cfg.purge_delay_days} j, "
+        f"dossier {info.mailbox!r}, UIDVALIDITY {info.uidvalidity}"
+    )
+
+    # Les candidats sont figés avant l'adoption : un orphelin labellisé adopté
+    # dans ce run ne peut jamais être purgé avant le prochain (délai relancé).
+    stats.adopted = adopt_labeled_orphans(
+        cfg,
+        conn,
+        client,
+        info.uidvalidity,
+        sleep=sleep,
+        now=timestamp,
+        dry_run=stats.dry_run,
+    )
+
+    if not candidates:
+        log("purge: aucun candidat éligible — rien à purger")
+        return stats
+
+    for candidate in candidates:
+        if candidate.uidvalidity != info.uidvalidity:
+            stats.account_skip("uidvalidity")
+            log(
+                f"purge: {candidate.msgid} ignoré — UIDVALIDITY "
+                f"{candidate.uidvalidity} ≠ {info.uidvalidity}"
+            )
+            continue
+        matches = search_msgid(client, candidate.msgid, sleep=sleep)
+        if not matches:
+            # Absent d'\All : soit déjà déplacé par un run interrompu (archive
+            # et label \Trash le prouvent), soit disparu — rien par défaut.
+            recovered = trash_matches(
+                client, special_use, candidate.msgid, readonly=stats.dry_run, sleep=sleep
+            )
+            if len(recovered) == 1:
+                if stats.dry_run:
+                    stats.purged += 1
+                    log(f"purge: {candidate.msgid} déjà dans \\Trash — dry-run")
+                    continue
+                if archive_verified(cfg, candidate.msgid):
+                    mark_purged(conn, candidate.msgid, timestamp)
+                    stats.purged += 1
+                    log(
+                        f"purge: {candidate.msgid} déjà dans \\Trash (reprise) — "
+                        "état enregistré"
+                    )
+                else:
+                    stats.account_skip("archive")
+                    log_error(
+                        f"purge: {candidate.msgid} dans \\Trash sans archive vérifiée "
+                        "— état non enregistré, alerte"
+                    )
+                continue
+            stats.account_skip("introuvable")
+            log_error(
+                f"purge: {candidate.msgid} absent d'\\All et non confirmé dans "
+                f"\\Trash ({len(recovered)} résultat(s)) — rien fait, alerte"
+            )
+            continue
+        if len(matches) > 1:
+            stats.account_skip("multiple")
+            log_error(
+                f"purge: {candidate.msgid} résolu {len(matches)} fois dans \\All — "
+                "rien fait, alerte"
+            )
+            continue
+        uid = matches[0]
+        item = fetch_uid(client, uid, APPLY_FETCH_ITEMS, sleep=sleep)
+        if item is None:
+            stats.account_skip("introuvable")
+            log_error(
+                f"purge: {candidate.msgid} sans réponse FETCH (UID {uid}) — rien fait"
+            )
+            continue
+        if label not in item.labels:
+            if not stats.dry_run:
+                mark_rescued(conn, candidate.msgid, timestamp)
+            stats.rescued += 1
+            log(
+                f"purge: {candidate.msgid} rescapé — label {label!r} retiré, "
+                "plus jamais purgé"
+            )
+            continue
+        if stats.dry_run:
+            stats.purged += 1
+            log(
+                f"purge: {candidate.msgid} serait envoyé dans \\Trash (UID {uid}) "
+                "— dry-run"
+            )
+            continue
+        if archive_for_purge(cfg, client, candidate.msgid, uid, sleep=sleep) is None:
+            stats.errors += 1
+            continue
+        store_label(client, uid, TRASH_LABEL, add=True, sleep=sleep)
+        if not verify_purged(
+            client, special_use, candidate.msgid, readonly=False, sleep=sleep
+        ):
+            stats.errors += 1
+            log_error(
+                f"purge: {candidate.msgid} — vérification post-action échouée "
+                "(absent de \\Trash ou encore dans \\All) ; état local non marqué, "
+                "reprise possible — alerte"
+            )
+            continue
+        mark_purged(conn, candidate.msgid, timestamp)
+        stats.purged += 1
+        log(f"purge: {candidate.msgid} envoyé dans \\Trash (UID {uid})")
+
+    details = ", ".join(
+        f"{reason}={count}" for reason, count in sorted(stats.reasons.items())
+    )
+    log(
+        f"purge: {stats.candidates} candidat(s) — {stats.purged} purgé(s), "
+        f"{stats.rescued} rescapé(s), {stats.adopted} adopté(s), "
+        f"{stats.skipped} ignoré(s)" + (f" ({details})" if details else "")
+    )
+    if stats.errors:
+        log_error(
+            f"purge: {stats.errors} vérification(s) post-action en échec "
+            "(messages non marqués, à reprendre)"
+        )
+    if stats.dry_run:
+        log("purge: dry-run — aucune modification (ni Gmail ni état)")
+    return stats
 
 
 def phase_purge(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
-    return _not_implemented("purge", cfg, args)
+    password = read_secret(cfg.secret_path)
+    client = open_imap(cfg, password)
+    try:
+        run_purge(cfg, args, conn, client)
+    finally:
+        close_imap(client)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Phase rescue (stub de l'étape suivante)
+# ---------------------------------------------------------------------------
 
 
 def phase_rescue(cfg: Config, args: argparse.Namespace, conn: sqlite3.Connection) -> int:
-    return _not_implemented("rescue", cfg, args)
+    mode = " (dry-run)" if args.dry_run else ""
+    log(f"phase rescue{mode}: squelette en place, implémentation à l'étape suivante")
+    return 0
 
 
 def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
