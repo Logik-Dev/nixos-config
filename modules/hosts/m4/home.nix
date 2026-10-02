@@ -8,6 +8,7 @@ let
       ai-agent
       desktop
       dev
+      gmail-cleanup
       multi-agent-plan
       musique
     ];

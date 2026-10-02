@@ -362,6 +362,32 @@ in
       };
     };
 
+  # m4 (lecture seule) : agenix installe les secrets en root:0400 par défaut,
+  # or le CLI lit le mot de passe d'application en tant que `logikdev` — sans
+  # cet owner, `gmail-cleanup scan` échoue sur « mot de passe illisible ».
+  flake.modules.darwin.gmail-cleanup = _: {
+    age.secrets."gmail-app-password".owner = "logikdev";
+  };
+
+  # m4 : uniquement le CLI (scan/classify/status/sample/eval/whitelist) et son
+  # environnement. Rien n'active `apply`/`purge` : le profil Python `m4` porte
+  # déjà `can_mutate = false`, donc la lecture seule est structurelle.
+  flake.modules.homeManager.gmail-cleanup =
+    { config, pkgs, ... }:
+    {
+      home.packages = [
+        inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.gmail-cleanup
+      ];
+
+      home.sessionVariables = {
+        GMAIL_CLEANUP_ACCOUNT = "logikdevfr@gmail.com";
+        GMAIL_CLEANUP_SECRET = "/run/agenix/gmail-app-password";
+        GMAIL_CLEANUP_STATE_DIR = "${config.xdg.stateHome}/gmail-cleanup";
+        GMAIL_CLEANUP_WHITELIST_DIR = "${config.xdg.configHome}/gmail-cleanup/whitelist.d";
+        GMAIL_CLEANUP_OLLAMA_URL = "http://100.76.159.66:11434";
+      };
+    };
+
   perSystem =
     { pkgs, ... }:
     {
