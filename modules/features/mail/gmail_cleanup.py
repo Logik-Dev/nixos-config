@@ -875,10 +875,18 @@ IMAP_BATCH = 200
 # Cibles du scan : `\All` est le dossier sélectionné, d'où l'absence
 # d'`in:anywhere` ; important/étoilé sont exclus de la recherche mais restent
 # protégés par les labels (défense en profondeur) et via le registre.
-SCAN_QUERY = (
-    "older_than:1y -in:chats -in:drafts -in:sent -in:spam -in:trash "
-    "-is:starred -is:important"
+SCAN_QUERY_FILTERS = (
+    "-in:chats -in:drafts -in:sent -in:spam -in:trash -is:starred -is:important"
 )
+
+
+def scan_query(min_age_days: int) -> str:
+    """Requête Gmail du scan ; borne d'âge seulement si `min_age_days > 0` (0 = toute la boîte)."""
+    if int(min_age_days) > 0:
+        return f"older_than:{int(min_age_days)}d {SCAN_QUERY_FILTERS}"
+    return SCAN_QUERY_FILTERS
+
+
 SCAN_FETCH_ITEMS = (
     "(UID RFC822.SIZE INTERNALDATE FLAGS X-GM-MSGID X-GM-THRID X-GM-LABELS "
     "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
@@ -1309,8 +1317,8 @@ def _search(client, *criteria, sleep=time.sleep) -> list[int]:
     return sorted(uids)
 
 
-def search_scan(client, *, sleep=time.sleep) -> list[int]:
-    return _search(client, "X-GM-RAW", _imap_quote(SCAN_QUERY), sleep=sleep)
+def search_scan(client, min_age_days: int, *, sleep=time.sleep) -> list[int]:
+    return _search(client, "X-GM-RAW", _imap_quote(scan_query(min_age_days)), sleep=sleep)
 
 
 def search_all(client, *, sleep=time.sleep) -> list[int]:
@@ -1591,7 +1599,7 @@ def run_scan(
     )
 
     info = select_mailbox(client, special_use["\\All"], sleep=sleep)
-    uids = search_scan(client, sleep=sleep)
+    uids = search_scan(client, cfg.min_age_days, sleep=sleep)
     stats.total = len(uids)
 
     cursor = load_scan_cursor(conn) if not dry_run else {}
@@ -3620,7 +3628,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", metavar="COMMANDE", required=True)
 
     scan = sub.add_parser(
-        "scan", parents=[common], help="recense les messages > 1 an (lecture seule)"
+        "scan", parents=[common], help="recense les messages (âge borné par GMAIL_CLEANUP_MIN_AGE_DAYS, 0 = toute la boîte)"
     )
     scan.add_argument(
         "--max-bytes",

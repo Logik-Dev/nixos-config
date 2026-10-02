@@ -36,7 +36,9 @@ ntfy de **fin de run réussi** sur le topic `mail` (`push_ntfy` explicite, car
 
 La cadence est plafonnée par le profil `hyper` (`limits`) : `classify` 1000,
 `purge` 200 par run ; `scan` a un budget de 512 Mio d'octets métadonnées par run
-et reprend au curseur UID suivant. Le délai de quarantaine est de **7 jours**,
+et reprend au curseur UID suivant. Le service `scan` d'hyper cible **toute la
+boîte** (`GMAIL_CLEANUP_MIN_AGE_DAYS=0`) ; la CLI garde le défaut 365 j. Le
+délai de quarantaine est de **7 jours**,
 puis Gmail garde la corbeille ~30 jours : la réversibilité « native » court sur
 ~37 jours, l'archive `.eml.gz` (restic) est le filet au-delà.
 
@@ -316,6 +318,7 @@ vérité inter-machines :
 | `GMAIL_CLEANUP_OLLAMA_URL` | `http://127.0.0.1:11434` | endpoint Ollama |
 | `GMAIL_CLEANUP_MODELS` | `qwen3:8b,gemma3:4b` | couple de modèles |
 | `GMAIL_CLEANUP_PURGE_DELAY_DAYS` | `7` | quarantaine avant purge |
+| `GMAIL_CLEANUP_MIN_AGE_DAYS` | `0` sur hyper (service) ; `365` CLI | borne d'âge du `scan` (`0` = toute la boîte) |
 | `GMAIL_CLEANUP_SCAN_BUDGET_BYTES` | `536870912` (512 Mio) | budget `scan`/run |
 | `GMAIL_CLEANUP_<PHASE>_LIMIT` | `classify=1000`, `purge=200` | plafond par run |
 | `GMAIL_CLEANUP_PROTECT_PDF` | `true` | couche 4 PDF |

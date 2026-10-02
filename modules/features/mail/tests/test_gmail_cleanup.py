@@ -29,7 +29,7 @@ from gmail_cleanup import (
     MESSAGE_UPSERT,
     PURGE_ACTION,
     SAMPLE_STRATA,
-    SCAN_QUERY,
+    SCAN_QUERY_FILTERS,
     SCHEMA_VERSION,
     SWEEP_THRESHOLDS,
     ArchiveError,
@@ -92,6 +92,7 @@ from gmail_cleanup import (
     run_purge,
     run_sample,
     run_scan,
+    scan_query,
     select_text_part,
     set_meta,
     strip_html,
@@ -1218,11 +1219,25 @@ class ScanPhaseTest(unittest.TestCase):
         self.run_phase(client)
         raw_searches = client.search_calls("X-GM-RAW")
         self.assertEqual(len(raw_searches), 1)
-        self.assertEqual(raw_searches[0], ("X-GM-RAW", f'"{SCAN_QUERY}"'))
-        self.assertNotIn("in:anywhere", SCAN_QUERY)
+        self.assertEqual(raw_searches[0], ("X-GM-RAW", f'"{scan_query(self.cfg.min_age_days)}"'))
+        self.assertNotIn("in:anywhere", scan_query(self.cfg.min_age_days))
         selected = [call[1] for call in client.calls if call[0] == "SELECT"]
         self.assertEqual(selected, [SENT_TOKEN, IMPORTANT_TOKEN, STARRED_TOKEN, ALL_TOKEN])
         self.assertTrue(all(call[2] for call in client.calls if call[0] == "SELECT"))
+
+    def test_scan_query_age_bound(self):
+        self.assertEqual(scan_query(0), SCAN_QUERY_FILTERS)
+        self.assertNotIn("older_than", scan_query(0))
+        self.assertTrue(scan_query(365).startswith("older_than:365d "))
+
+    def test_scan_without_age_bound_queries_whole_mailbox(self):
+        cfg = self.limited_cfg(0, min_age_days=0)
+        client = make_client(all_messages=[make_message(1)])
+        self.run_phase(client, cfg=cfg)
+        self.assertEqual(
+            client.search_calls("X-GM-RAW"),
+            [("X-GM-RAW", f'"{SCAN_QUERY_FILTERS}"')],
+        )
 
     def test_scan_classifies_and_stores_pending(self):
         client = make_client(

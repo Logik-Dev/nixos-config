@@ -259,7 +259,11 @@ in
             gnugrep
             sqlite
           ];
-          environment.GMAIL_CLEANUP_RUN_NAME = "gmail-cleanup";
+          environment = {
+            GMAIL_CLEANUP_RUN_NAME = "gmail-cleanup";
+            # Toute la boîte (pas de `older_than`) : le défaut du CLI est 365 j.
+            GMAIL_CLEANUP_MIN_AGE_DAYS = "0";
+          };
           serviceConfig = hardening // {
             Type = "oneshot";
             User = "gmail-cleanup";
@@ -269,12 +273,10 @@ in
             # Le mot de passe d'application reste root:0400 dans /run/agenix :
             # systemd l'expose au service via $CREDENTIALS_DIRECTORY.
             LoadCredential = "gmail-app-password:${config.age.secrets."gmail-app-password".path}";
-            ExecStart = [
-              "${runPhases}"
-              "scan"
-              "classify"
-              "apply"
-            ];
+            # Une seule ligne de commande : une liste ferait de `scan`/`classify`/
+            # `apply` des ExecStart distincts (203/EXEC, et le script sans args
+            # écrirait last-errors=0 sur un run mort).
+            ExecStart = "${runPhases} scan classify apply";
             ExecStopPost = [ "+${collect}" ];
             # Scan de la boîte entière + classification Ollama (un appel par
             # expéditeur, deux modèles) : le défaut de 90 s est très en dessous.
@@ -320,10 +322,7 @@ in
             StateDirectory = "gmail-cleanup";
             StateDirectoryMode = "0750";
             LoadCredential = "gmail-app-password:${config.age.secrets."gmail-app-password".path}";
-            ExecStart = [
-              "${runPhases}"
-              "purge"
-            ];
+            ExecStart = "${runPhases} purge";
             ExecStopPost = [ "+${collect}" ];
             TimeoutStartSec = "2h";
             Nice = 10;
