@@ -17,6 +17,13 @@ _: {
       torrentDir = "/mnt/storage/medias/downloads/classique";
       settle = "15";
       pushNtfy = import ../monitoring/lib/_ntfy.nix { inherit pkgs; };
+      # Config Navidrome régénérée à l'identique (même générateur que le
+      # module) : le scan complet en CLI de `musique corriger` (M16) a besoin
+      # du configfile du store, et `PurgeMissing=full` ne s'applique qu'à un
+      # scan `-f`.
+      navidromeConfig =
+        (pkgs.formats.json { }).generate "navidrome.json"
+          config.services.navidrome.settings;
 
       # API qBittorrent : `musique add` et les torrents de `liste` n'existent
       # que si le secret (QBT_USER/QBT_PASS) est déployé. Les `if` Nix sont
@@ -148,6 +155,149 @@ _: {
           else
             printf '%s\n' "envoyé à qBittorrent, pas encore visible — vérifier avec « musique liste »"
           fi
+        ;;
+      '';
+
+      # `corriger` : réaffecter un album mal apparié (M16). Le release cible
+      # vient en argument (UUID ou URL MusicBrainz) ; sans argument, beets
+      # s'ouvre en interactif (réponse `i` → ID du release). L'ordre
+      # copie → remove → import est imposé par `duplicate_action: skip` ; la
+      # copie en file rend le `remove -d` sûr même si le seed est déjà purgé
+      # (M16 supposait le seed intact).
+      corrigerCommand = ''
+        corriger)
+          arg="''${2:-}"
+          release=""
+          if [ -n "$arg" ]; then
+            case "$arg" in
+              *release-group*)
+                echo "référence release-group refusée : donner l'ID d'un release" >&2
+                exit 2 ;;
+            esac
+            # Extraction bash pure (pas de grep/sed) : dernier composant du
+            # chemin, sans query/fragment, en minuscules.
+            release="''${arg##*/}"
+            release="''${release%%[?#]*}"
+            release="$(printf '%s' "$release" | tr 'A-F' 'a-f')"
+            if ! [[ "$release" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]]; then
+              echo "release MusicBrainz invalide : $arg" >&2
+              exit 2
+            fi
+          fi
+
+          # `\t` littéral via ANSI-C (beets n'interprète pas les échappements
+          # dans -f) ; colonnes affichées 3,4,5, chemin intact pour l'aperçu.
+          fmt=$'$id\t$mb_albumid\t$albumartist\t$album\t$year\t$path'
+          mapfile -t lines < <(${beet.package}/bin/beet-classique ls -a -f "$fmt" \
+            | fzf --prompt='Album à corriger > ' --delimiter=$'\t' --with-nth='3,4,5' \
+                --preview='find {6} -maxdepth 2 -type f -printf "%P\n" 2>/dev/null | sort | head -40')
+          [ "''${#lines[@]}" -gt 0 ] || exit 1
+
+          IFS=$'\t' read -r albumId mbAlbumId albumArtist album year albumPath <<< "''${lines[0]}"
+          # B1 : chemin absolu, à au moins deux niveaux sous la bibliothèque
+          # (Artiste/Album) — pas de repli relatif (M5).
+          case "$albumPath" in
+            "${beet.directory}"/*/*) ;;
+            *)
+              echo "chemin d'album inattendu (hors ${beet.directory}) : $albumPath" >&2
+              exit 1 ;;
+          esac
+          [ -d "$albumPath" ] || { echo "dossier introuvable : $albumPath" >&2; exit 1; }
+          if [ -n "$release" ] && [ "$release" = "$mbAlbumId" ]; then
+            echo "le release demandé est déjà appliqué, rien à corriger" >&2
+            exit 1
+          fi
+
+          printf 'Album   : %s — %s (%s)\n' "$album" "$albumArtist" "$year"
+          printf 'Dossier : %s\n' "$albumPath"
+          printf 'Cible   : release %s (actuel : %s)\n' "''${release:-interactif}" "$mbAlbumId"
+          read -r reponse || reponse=""
+          case "$reponse" in
+            o|O|oui|y|Y) ;;
+            *) echo "annulé" >&2; exit 1 ;;
+          esac
+
+          # I1 : verrou pris après la sélection (longue) et avant la copie.
+          lock_enter
+
+          name="$(basename "$albumPath")"
+          tmp="${queue}/.tmp-corriger.$$-$name"
+          # Un reste d'exécution interrompue n'est jamais écrasé.
+          if [ -e "$tmp" ]; then
+            echo "travail interrompu déjà présent : $tmp — le déplacer avant de relancer" >&2
+            exit 1
+          fi
+
+          # I4 : la copie de sécurité double l'album dans la file.
+          need="$(du -sk "$albumPath" | cut -f1)"
+          avail="$(df -k --output=avail "${queue}" | tail -n1 | tr -d ' ')"
+          if [ "$need" -gt "$avail" ]; then
+            echo "espace insuffisant dans ${queue} : ''${need} Ko requis, ''${avail} Ko libres" >&2
+            exit 1
+          fi
+
+          # Aucun rm : tout échec déplace le travail en cours vers
+          # musique-sources, purgé à 14 j par tmpfiles.
+          cleanup() {
+            st=$?
+            if [ "$st" -ne 0 ] && [ -n "$tmp" ] && [ -e "$tmp" ]; then
+              dest="${sources}/$name-$(date +%s)"
+              [ -e "$dest" ] && dest="$dest-$$"
+              mv -T "$tmp" "$dest" \
+                && echo "copie de sécurité conservée : $dest" >&2
+            fi
+            return 0
+          }
+          trap cleanup EXIT
+
+          # B3 : `--no-preserve=ownership` — les albums auto-importés sont
+          # beets:media ; le chown implicite de `cp -a` échouerait en EPERM
+          # sous logikdev.
+          cp -a --no-preserve=ownership "$albumPath" "$tmp"
+
+          # remove AVANT import : `duplicate_action: skip` ferait refuser
+          # l'album encore en base. La copie préalable rend le `-d` sûr,
+          # contrairement au conseil seed-only de M16.
+          ${beet.package}/bin/beet-classique remove -a -d -f "id:$albumId"
+
+          if imp "$tmp" "$release"; then corrected=1; else corrected=0; fi
+          if [ -e "$tmp" ]; then
+            # skip/abandon de l'importeur : l'album a quitté la bibliothèque
+            # (`remove -d`) et la copie redevient la seule source.
+            corrected=0
+            dest="${sources}/$name-$(date +%s)"
+            [ -e "$dest" ] && dest="$dest-$$"
+            mv -T "$tmp" "$dest"
+            echo "import interrompu : l'album a QUITTÉ la bibliothèque ; copie conservée en $dest — réimporter avec « musique » puis imp \"$dest\" \"$release\"" >&2
+            tmp=""
+          fi
+
+          # Résidus de l'ancien emplacement (pochettes, .log) : déplacés ou
+          # dossier vide retiré — jamais rm.
+          if [ -d "$albumPath" ]; then
+            if [ -n "$(find "$albumPath" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+              dest="${sources}/$name-ancien-$(date +%s)"
+              [ -e "$dest" ] && dest="$dest-$$"
+              mv -T "$albumPath" "$dest"
+              echo "résidus de l'ancien album conservés : $dest" >&2
+            else
+              rmdir "$albumPath" 2>/dev/null || true
+            fi
+          fi
+
+          # Purge du fantôme Navidrome : PurgeMissing=full ne s'applique
+          # qu'au scan complet (`-f`), jamais au watcher.
+          if [ "$corrected" -eq 1 ]; then
+            if ! sudo -u navidrome "${config.services.navidrome.package}/bin/navidrome" scan -f \
+                --datafolder /var/lib/navidrome -c "${navidromeConfig}"; then
+              echo "purge Navidrome échouée — lancer un Full scan dans l'UI" >&2
+            fi
+          fi
+
+          # M4 : traçabilité de la réaffectation.
+          printf 'Réaffectation : « %s », ancien release %s → %s\n' \
+            "$album" "''${mbAlbumId:-inconnu}" "''${release:-interactif}"
+          [ "$corrected" -eq 1 ] || exit 1
         ;;
       '';
 
@@ -693,7 +843,7 @@ _: {
               util-linux
             ];
             text = ''
-              usage() { printf 'usage: musique-import [liste|prepare|journal|brut|add]\n'; }
+              usage() { printf 'usage: musique-import [liste|prepare|journal|brut|add|corriger]\n'; }
               audio() { find "$1" -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) | wc -l; }
               sel() {
                 find "${queue}" -mindepth 1 -maxdepth 1 -type d ! -name '.tmp-*' \
@@ -743,6 +893,7 @@ _: {
                     ${beet.package}/bin/beet-classique edit   # même verrou : edit écrit la DB
                   done ;;
                 ${addCommand}
+                ${corrigerCommand}
                 ""|import)
                   mapfile -t chosen < <(sel); [ "''${#chosen[@]}" -gt 0 ] || exit 0
                   lock_enter
