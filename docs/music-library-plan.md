@@ -26,7 +26,7 @@ dépôt** — à revérifier après un bump.
 | R1 | M4 : règle de chemin `albumtype:classical:` | **Règle morte** : beets ne remplit `albumtype` qu'avec le *type primaire* MusicBrainz, et « classical » n'existe pas dans cette énumération (Album/Single/EP/Broadcast/Other + secondaires Compilation/Soundtrack/Live…). Tout serait parti dans `populaire/`. Corrigé en profondeur : **beets devient une bibliothèque classique dédiée** (M4), donc plus aucun sélecteur à écrire — Lidarr est seul à importer `populaire/` |
 | R2 | M4 : arborescence `Compositeur/Œuvre/…` | **Piège non vu en r1** : les formats de chemin sont évalués **par item**, donc un récital ou un coffret multi-œuvres verrait ses pistes **éclatées** dans autant de répertoires. L'album cesse d'être une unité sur disque pour un gain nul (aucun client ne navigue par œuvre). L'album redevient l'unité ; la hiérarchie vit **dans les tags** |
 | R3 | M4 : `parentwork` supposé actif | `parentwork.auto` vaut **`no`** par défaut (`force` aussi) : sans `auto: yes` les champs sont vides au calcul du chemin *et* au moment du tag. Les `import_stages` tournant avant `manipulate_files`, `auto: yes` suffit — et ne coûte sa requête MB/s **que** sur le classique grâce à R1 |
-| R4 | M5 : « MA tourne dans la VM HA » | **Prémisse périmée le jour même** : VM HAOS arrêtée, route Traefik `hass` retirée le 2026-09-30 (`modules/hosts/hyper/libvirt.nix:5-7`), et `services.music-assistant` **pas encore déclaré** (`home-assistant.nix:31`). M5 devient « redéployer MA en natif » |
+| R4 | M5 : « MA tourne dans la VM HA » | **Prémisse périmée le jour même** : VM HAOS arrêtée, route Traefik `hass` retirée le 2026-09-30 (`modules/hosts/hyper/libvirt.nix:5-7`), et `services.music-assistant` **pas encore déclaré** (`home-assistant.nix:31`). M5 devient « redéployer MA en natif » → **fait le 2026-10-03** (`medias/music-assistant.nix`, cf. M5) |
 | R5 | M4 : sauvegarde beets | `backups.sources` a `manageService = true` par **défaut** (`storage/restic.nix:137-141`) et génère `systemctl stop <source>.service` (`:85-88`) → une source `beets` ferait **échouer le job** sur une unité inexistante. `manageService = false` obligatoire |
 | R6 | M3 : répertoires de transfert slskd | `ReadWritePaths` **ne crée rien** et slskd tourne `slskd:slskd` → règles `tmpfiles` + `group = "media"` + UMask 0002, sinon beets ne peut pas lire derrière |
 | R7 | M3 : secret slskd | Il faut **aussi** `SLSKD_USERNAME`/`SLSKD_PASSWORD` (WebUI), pas seulement les `SLSKD_SLSK_*` (réseau) |
@@ -59,7 +59,7 @@ dépôt** — à revérifier après un bump.
 | UMask 0002 + groupe `media` | **déjà là** | `modules/features/medias/lib/_media-service.nix` |
 | Jellyfin (vidéo) | **déjà là** | `modules/features/medias/jellyfin.nix` |
 | Home Assistant natif | **déjà là** (`ha.*`) | `modules/features/home/home-assistant.nix` |
-| Music Assistant → Sonos/Alexa | **à redéployer** : VM HAOS arrêtée et route `hass` retirée le 2026-09-30, `services.music-assistant` pas encore déclaré | `libvirt.nix:5-7`, `home-assistant.nix:31`, `docs/music-home.md` |
+| Music Assistant → Sonos/Alexa | **redéployé en natif** le 2026-10-03 (`services.music-assistant` : providers Sonos/OpenSubsonic/Spotify/Connect, ports `br-iot`, backup) | `modules/features/medias/music-assistant.nix`, `docs/music-home.md` |
 | **Musique : rien** | — | aucune racine `medias/musique`, aucun serveur audio |
 
 Conséquence directe : **aucun client torrent ni VPN à installer**, et surtout
@@ -439,21 +439,22 @@ traefik.services.navidrome = {
 ```
 
 Raccordement **Music Assistant** — c'est l'intérêt réel du chantier : l'écoute
-passe par les Sonos (`docs/music-home.md`). État au 2026-09-30 : la VM HAOS est
-**arrêtée** et la route Traefik `hass` a été retirée (`libvirt.nix:5-7`), HA
-tourne en natif, et `services.music-assistant` **n'est pas encore déclaré**
-(`home-assistant.nix:31`). Donc M5 inclut :
+passe par les Sonos (`docs/music-home.md`). **Fait le 2026-10-03** : la VM HAOS
+est arrêtée et la route Traefik `hass` retirée (`libvirt.nix:5-7`), HA tourne en
+natif, et MA est **redéployé en natif** (`medias/music-assistant.nix`). M5
+incluait :
 
-1. **Déclarer MA en natif** (`services.music-assistant`) — c'est la ligne B2 du
-   lot C de `docs/home-assistant-nix-plan.md`, à traiter là-bas et pas ici :
-   état, `backups.sources`, `notify.services`, route Traefik.
+1. ~~**Déclarer MA en natif** (`services.music-assistant`)~~ — **fait** :
+   providers (`sonos`, `opensubsonic`, `spotify`, `spotify_connect`), route
+   Traefik sans Authelia, `notify.services`, `backups.sources`.
 2. **Provider Subsonic** dans MA pointant sur `http://127.0.0.1:4533` : MA et
-   Navidrome sont désormais sur la même machine → pas de saut VLAN, pas de
-   dépendance au certificat public ni à Authelia.
-3. **Mais MA doit rester joignable depuis `br-iot`** : les Sonos et les Cast
-   tirent les URL de média/TTS *depuis* MA (le piège documenté en §3.2 d du
-   dossier HA). Le loopback ne vaut que pour le sens MA → Navidrome ; **jamais
-   loopback seul** pour MA elle-même.
+   Navidrome sont sur la même machine → pas de saut VLAN, pas de dépendance au
+   certificat public ni à Authelia. Compte Navidrome **dédié** (pas l'admin),
+   mot de passe dans Vaultwarden.
+3. **MA joignable depuis `br-iot`** — **fait** : les Sonos tirent les URL de
+   média/TTS *depuis* MA (le piège documenté en §3.2 d du dossier HA), donc TCP
+   8095/8097 + UDP 5353/1900 sont ouverts sur `br-iot` seulement. Le loopback ne
+   vaut que pour le sens MA → Navidrome ; **jamais loopback seul** pour MA.
 
 Honnêteté sur le résultat : **aucun** serveur Subsonic ne fait de navigation
 hiérarchique œuvre/mouvement. Navidrome apporte le parcours par
@@ -718,10 +719,9 @@ achats de téléchargements (Presto, eClassical, Qobuz, labels).
 1. **M1 + M2 ensemble** — Lidarr sans provider auto-hébergé est frustrant.
 2. **M3** — slskd : le vrai gain, classique *et* trous du mainstream.
 3. **M4** — beets + unflac : sans lui, rien de classique n'est exploitable.
-4. **M5** — Navidrome. Le raccordement Music Assistant **dépend du lot C** du
-   dossier HA (`services.music-assistant` natif, pas encore déclaré) : Navidrome
-   est utilisable sans, via les clients Subsonic, mais l'écoute Sonos attend ce
-   lot.
+4. **M5** — Navidrome. Le raccordement Music Assistant dépendait du lot C du
+   dossier HA : **fait le 2026-10-03** (`services.music-assistant` natif,
+   provider OpenSubsonic loopback) — l'écoute Sonos passe désormais par MA.
 5. **M6 / M7** — M6 (Soularr) seulement si l'usage le demande ; **M7 est
    réalisé** (WP7 : RuTracker par le navigateur + `musique add`, sans Prowlarr).
 
@@ -748,6 +748,7 @@ achats de téléchargements (Presto, eClassical, Qobuz, labels).
 
 | 2026-10-03 | Fix match | **Mauvais release MusicBrainz appliqué à Mahler 2** (Blu-ray Decca 2013 au lieu du Mehta/Wiener Philharmoniker 1975, Cotrubas/Ludwig). Correction : `beet-classique remove -a -d -f mb_albumid:1508b411…`, suppression du marqueur `/var/lib/musique/prepared/b9bf1e…`, `musique-prepare` (recopie + split du seed intact), ré-import ciblé `beet-classique import -S ecc1d5dc-5cba-4f4a-99fc-0f6dc86efa19 -m` (Decca Classics 466 992-2, 2000, 9 pistes, durées identiques au cue), `chmod g+r` de la pochette (import direct hors `imp()` → 600), puis purge du fantôme : `sudo -u navidrome navidrome scan -f --datafolder /var/lib/navidrome -c <config store>` → `Purged missing items: 9`. |
 
+| 2026-10-03 | Lot C (dossier HA) | **Music Assistant redéployé en natif** (`de4d76f…`→`373e60d7`) : `medias/music-assistant.nix` — `services.music-assistant` (providers `sonos`/`opensubsonic`/`spotify`/`spotify_connect`), route Traefik **sans Authelia**, ouverture `br-iot` TCP 8095/8097 + UDP 5353/1900 (les Sonos tirent les flux **depuis** MA), `notify`, backup `/var/lib/private/music-assistant` (DynamicUser, `manageService` défaut, état SQLite). UI : Base URL/Published IP = `192.168.21.241` (SEC-14 filtre IoT → LAN), provider OpenSubsonic loopback `127.0.0.1:4533` avec **compte Navidrome dédié** (mot de passe Vaultwarden). Docs : `music-home.md`, `services.md`, `networking.md`, `security.md`, `backups.md`, `restore-drill.md`, `home-assistant-nix-plan.md` (B2), `AGENTS.md`. Reste (lot C) : reprise des scripts/automatisations musique + `alexa_media_player` sur HA natif. |
 | 2026-10-03 | M16 auto | **`musique corriger [<release-mbid\|url>]` : réaffectation en une commande** (`7213861…`, `012b0b7…`, `ecce32f…`). `imp()` accepte un release optionnel (`-S`), sous-commande `corriger` côté hyper, URL normalisée côté m4 (POSIX) puis re-validée par hyper (regex UUID ; `release-group` refusé des deux côtés). Mécanique : sélection fzf → bornage du chemin (absolu, ≥ 2 niveaux sous `classique/`) → verrou `flock` avant copie → `cp -a --no-preserve=ownership` (`.tmp-corriger.<pid>`, les albums auto-importés sont `beets:media`) → `remove -a -d -f id:` (sûr grâce à la copie, même seed purgé) → ré-import `-S` → résidus vers `musique-sources/` → purge Navidrome par scan complet (`config.services.navidrome.package` + `navidrome.json` généré par le même `pkgs.formats.json` ; `Scanner.PurgeMissing="full"` ne vaut que pour le flag `scan -f`). Import abandonné : copie **parquée** dans `musique-sources/`, sortie en échec, **pas de scan auto**. **Limite documentée** : `cover.*` existant non remplacé par `fetchart`, art embarqué non régénéré (`embedart` inactif) — les tags et le release sont corrigés, pas l'illustration. Les 7 étapes manuelles de M16 restent le repli. |
 
 ### 0.3 Corrections apportées en r4 (revue de l'implémentation)

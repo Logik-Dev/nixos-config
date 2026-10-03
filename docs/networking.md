@@ -18,8 +18,10 @@ Ports ouverts dans le firewall NixOS (`networking.firewall`) :
 | 1883 | TCP | Mosquitto MQTT | **loopback uniquement** depuis le 2026-09-30 (aucun port ouvert) |
 | 1400 | TCP | Home Assistant — rappels d'abonnement UPnP Sonos (SoCo `EVENT_LISTENER_PORT`) | **`br-iot` uniquement** |
 | 8123 | TCP | Home Assistant — média/TTS tirés par Sonos et Cast | **`br-iot` uniquement** (l'accès humain passe par Traefik) |
-| 5353 | UDP | mDNS / zeroconf (découverte) | **`br-iot` uniquement** |
-| 1900 | UDP | SSDP / UPnP (découverte) | **`br-iot` uniquement** |
+| 8095 | TCP | Music Assistant — médias/pochettes servis aux Sonos + rappels d'événements UPnP (l'UI passe par Traefik) | **`br-iot` uniquement** |
+| 8097 | TCP | Music Assistant — serveur de flux (`Published IP` = 192.168.21.241) | **`br-iot` uniquement** |
+| 5353 | UDP | mDNS / zeroconf (découverte HA, Music Assistant, Sonos) | **`br-iot` uniquement** |
+| 1900 | UDP | SSDP / UPnP (découverte HA, Music Assistant, Sonos) | **`br-iot` uniquement** |
 | forward AirVPN | TCP/UDP | qBittorrent (47594) et **slskd** (54500, Soulseek) — ports d'écoute | interface `wg0` seule |
 
 ## Traefik (reverse proxy)
@@ -58,7 +60,8 @@ Ports ouverts dans le firewall NixOS (`networking.firewall`) :
 | défaut | `deny` |
 
 Hors Authelia (auth applicative, clients natifs) : **Immich, Jellyfin,
-Vaultwarden, Home Assistant, ntfy**. Détails : [security.md](security.md#authentification-web-authelia).
+Music Assistant, Vaultwarden, Home Assistant, ntfy**. Détails :
+[security.md](security.md#authentification-web-authelia).
 
 ## AdGuard Home (DNS)
 

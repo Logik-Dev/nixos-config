@@ -2,6 +2,9 @@
 
 Documentation de la stack « musique multi-utilisateurs » : problème, architecture
 retenue, comportement, limites et procédures. Mise en place le **2026-09-26**.
+**Music Assistant est redéployé en natif sur hyper le 2026-10-03** (lot C du
+dossier HA) : la VM HAOS qui le portait est arrêtée depuis le 2026-09-30, HA
+tourne en natif, et MA est déclaré dans `modules/features/medias/music-assistant.nix`.
 
 ## Problème
 
@@ -22,22 +25,44 @@ routines Alexa. Cette doc décrit la version fiabilisée + multi-comptes.
 Spotify Family (comptes par personne)
         │  providers OAuth
         ▼
-Music Assistant (add-on HAOS, v2.10.x, :8095, API WebSocket /ws)
+Music Assistant (natif hyper, :8095 ; flux :8097)
+   ├── providers Spotify + Spotify Connect (Soloist), Sonos, OpenSubsonic
+   │      └── Navidrome (127.0.0.1:4533) — bibliothèque locale, compte dédié
+   ├── état SQLite /var/lib/private/music-assistant (backup restic)
+   └── UI/API en loopback, exposée par Traefik
         │  players Sonos + plugin Spotify Connect
         ▼
-Home Assistant (VM libvirt « home-assistant » sur hyper, 192.168.21.181)
-   ├── script.musique_personne (routage par area)
-   ├── Assist (pipeline FR : STT/TTS cloud)
-   ├── alexa_media (HACS) + Nabu Casa (Alexa smart home)
+Home Assistant (natif hyper)
+   ├── script.musique_personne (routage par area)       ← à reprendre
+   ├── Assist (pipeline FR : STT/TTS cloud)             ← à recréer
+   ├── alexa_media (HACS) + Nabu Casa (Alexa smart home) ← à recréer
    └── Sonos (intégration native) / cast / dlna
 ```
 
-- **Music Assistant** est un **add-on HAOS** (pas géré par ce dépôt Nix). UI sur
-  `http://192.168.21.181:8095`.
-- La **VM Home Assistant** et son adressage sont décrits dans
-  `modules/hosts/hyper/libvirt.nix` (Traefik `hass`) et `docs/networking.md`.
-- Aucune modification du dépôt Nix n'est nécessaire pour cette stack (tout vit
-  dans la VM). Seul le pointeur Traefik `hass` est versionné.
+- **Music Assistant** est un service **natif** de hyper
+  (`modules/features/medias/music-assistant.nix`, `services.music-assistant`) :
+  la VM HAOS n'est plus dans la boucle. Providers déclarés en nix : `sonos`,
+  `opensubsonic`, `spotify`, `spotify_connect`.
+- **Route Traefik** `music-assistant.hyper.logikdev.fr` **sans Authelia** (auth
+  propre de MA, comme HA/Jellyfin/Navidrome) ; le backend est en loopback
+  (`127.0.0.1:8095`).
+- **Réseau (VLAN IoT)** : les Sonos vivent sur `br-iot` et tirent eux-mêmes les
+  URL de flux **depuis** MA. Le pare-feu ouvre donc, **uniquement sur `br-iot`** :
+  `8095` (médias/pochettes + rappels d'événements UPnP), `8097` (serveur de flux),
+  `5353`/`1900` (découverte mDNS/SSDP). Jamais `openFirewall`, qui ouvrirait ces
+  ports sur toutes les interfaces.
+- **Base URL / Published IP** (UI MA → *Réglages*, *Streams*) : pointer les deux
+  sur `192.168.21.241`, l'adresse de hyper sur `br-iot` — **pas** l'IP LAN
+  `192.168.10.100`. Raison : **SEC-14** filtre IoT → LAN, donc un flux annoncé en
+  LAN serait injoignable pour les Sonos.
+- **Navidrome** : MA s'y connecte en loopback (`http://127.0.0.1:4533`, provider
+  **OpenSubsonic**) avec un **compte Navidrome dédié** (pas l'admin) ; son mot de
+  passe est rangé dans **Vaultwarden**. Aucun secret dans ce dépôt.
+- La **VM Home Assistant** (dossier `libvirt.nix`) est arrêtée et son qcow2 n'est
+  qu'un plan de repli ; HA tourne en natif (`docs/home-assistant-nix-plan.md`).
+- ⚠️ **Même piège mDNS que HA** : MA choisit son adaptateur de découverte d'après
+  la route par défaut, donc il se lie à `management` (le LAN) et n'entend pas les
+  Sonos. Le bind se règle dans l'UI, pas en nix.
 
 ## Comptes et profils
 
@@ -50,6 +75,10 @@ Home Assistant (VM libvirt « home-assistant » sur hyper, 192.168.21.181)
 
 > **Léa n'a pas encore de profil** (à ajouter : compte Spotify Family + provider
 > MA + user MA + entrée script + wrapper + exposition Alexa).
+
+À ces profils MA s'ajoute le **compte Navidrome dédié** du provider OpenSubsonic
+de MA : distinct de l'admin Navidrome (`logikdev`), il ne sert qu'à la lecture de
+la bibliothèque locale en loopback. Son mot de passe est dans **Vaultwarden**.
 
 Les « Liked Songs » sont propres à chaque compte et **non adressables par un
 autre compte** : d'où l'importance de router par provider/utilisateur MA.
@@ -85,7 +114,9 @@ le player MA de **la même area**.
 
 ### Script
 
-`script.musique_personne` (dans la VM HA, pas dans ce dépôt) :
+`script.musique_personne` — **dans l'ancienne VM HAOS, il n'existe plus sur HA
+natif** ; le YAML est archivé dans `docs/legacy-haos/scripts.yaml` (à reprendre,
+cf. § Suivi) :
 
 1. `alexa_media.update_last_called` + lecture de l'attribut `last_called` pour
    identifier l'Echo qui a été sollicité (sauf si `lecteur` est fourni).
@@ -98,7 +129,8 @@ le player MA de **la même area**.
    cette pièce. »
 
 Wrappers `script.musique_cedric` / `musique_charlotte` / `musique_lou` → exposés à
-**Alexa** via Nabu Casa. Les routines Alexa existantes continuent de les appeler.
+**Alexa** via Nabu Casa (dans la VM). Sur HA natif, cette chaîne est **à
+recréer** : scripts + `alexa_media_player` + Nabu Casa (cf. § Suivi).
 
 ## Phase B — Spotify Connect via Music Assistant
 
@@ -110,14 +142,20 @@ Plugin **Spotify Connect** de MA (moteur **Soloist**, officiel) :
   choisit la pièce. Le son sort dessus depuis son propre compte.
 - Nécessite une **clé API Soloist** (créée sur
   `https://developer.spotify.com/dashboard/soloist` avec un compte Premium ;
-  stockée chiffrée par MA).
+  stockée chiffrée par MA). L'instance native est neuve : la clé est à ressaisir
+  dans l'UI (elle n'a pas suivi la VM).
 
 > ⚠️ **Réseau** : Spotify Connect se découvre en **mDNS (5353)**, qui ne traverse
-> pas les VLAN. Les mobiles doivent être sur le **même VLAN que MA** (`vlan21` /
-> `br-iot`), ou prévoir un **reflector mDNS (Avahi)**. Sinon les cibles
-> n'apparaissent pas.
+> pas les VLAN. MA doit lier sa découverte au VLAN IoT pour voir les Sonos ; les
+> mobiles doivent donc être sur le **même VLAN** (`vlan21` / `br-iot`) pour voir
+> les cibles Spotify Connect, ou prévoir un **reflector mDNS (Avahi)**. Sinon les
+> cibles n'apparaissent pas.
 
 ## Phase C — Assist (voix) en français
+
+> **État natif** : le pipeline ci-dessous vivait dans la VM HAOS. La décision
+> « repartir de zéro » (2026-09-29) ne l'a pas repris — il est donc à recréer sur
+> HA natif (cf. § Suivi). Le comportement décrit reste la référence à reconstruire.
 
 Pipeline Assist **« Assist FR »** créé et défini **par défaut** :
 
@@ -207,12 +245,12 @@ l'artiste. Cause : la **recherche catalogue du provider Spotify de MA est
 bloquée** ; elle ne renvoie que la bibliothèque, l'intent média tombe alors sur le
 premier résultat radio.
 
-Vérifier (token HA) :
+Vérifier (token HA, HA natif) :
 
 ```bash
 curl -s -H "Authorization: Bearer $HA_TOKEN" -H "Content-Type: application/json" \
   -X POST -d '{"config_entry_id":"<MA_entry_id>","name":"stromae"}' \
-  "http://192.168.21.181:8123/api/services/music_assistant/search?return_response" \
+  "https://ha.hyper.logikdev.fr/api/services/music_assistant/search?return_response" \
   | jq '.service_response | {artists:(.artists|length),albums:(.albums|length),tracks:(.tracks|length),radio:(.radio|length)}'
 ```
 
@@ -225,25 +263,41 @@ reload, ou API `config/providers/reload`). Après reload, la recherche remonte
 ### Vérifier le routage
 
 ```bash
-# Depuis n'importe où avec le token HA :
+# Depuis n'importe où avec le token HA (HA natif) :
 curl -s -H "Authorization: Bearer $HA_TOKEN" \
-  http://192.168.21.181:8123/api/states/media_player.playbar | jq '{state,media_title}'
+  https://ha.hyper.logikdev.fr/api/states/media_player.playbar | jq '{state,media_title}'
 ```
 
 ## Sécurité / secrets
 
-- **Aucun secret dans ce dépôt.** La clé API Soloist est stockée chiffrée par MA.
+- **Aucun secret dans ce dépôt.** La clé API Soloist est stockée chiffrée par MA ;
+  le mot de passe du **compte Navidrome dédié** est dans **Vaultwarden**.
 - Les tokens HA (long-lived) et MA (API) sont révocables :
   - HA : *Profil → Sécurité → Tokens*.
   - MA : *Réglages → Jetons d'API*.
-- Home Assistant n'est **pas** derrière Authelia (cf. audit SEC-2) ; en tenir
-  compte pour l'exposition.
+- Home Assistant **et Music Assistant** ne sont **pas** derrière Authelia (cf.
+  audit SEC-2) ; en tenir compte pour l'exposition. MA a sa propre auth ; seuls
+  ses ports de service (8095/8097 + découverte) sont ouverts, et seulement sur
+  `br-iot`.
 
 ## Suivi — reste à faire
 
-État au **2026-09-26** (fin de session). Détail par bloc.
+État au **2026-10-03**. Détail par bloc.
 
-### Fait (pour mémoire)
+### Fait — redéploiement natif (2026-10-03)
+
+- [x] **Music Assistant natif** sur hyper (`medias/music-assistant.nix`) :
+      providers `sonos`, `opensubsonic`, `spotify`, `spotify_connect` ; route
+      Traefik sans Authelia ; `notify` ; backup restic de l'état SQLite.
+- [x] **Ports `br-iot`** pour les Sonos : TCP 8095/8097, UDP 5353/1900.
+- [x] **Navidrome** en provider OpenSubsonic loopback (`127.0.0.1:4533`), compte
+      dédié, mot de passe dans Vaultwarden.
+- [x] **Base URL / Published IP** réglées sur `192.168.21.241` (SEC-14).
+
+### Fait — dans la VM HAOS (référence, à reconstruire)
+
+Ces fonctions tournaient dans la VM, arrêtée le 2026-09-30. La décision « repartir
+de zéro » n'a rien repris : le YAML est archivé dans `docs/legacy-haos/`.
 
 - [x] Areas assignées (Salon, Cuisine, Chambre des enfants, Chambre de Lou,
       Salle de bains, Notre Chambre) ; `script.musique_personne` route par area
@@ -254,6 +308,18 @@ curl -s -H "Authorization: Bearer $HA_TOKEN" \
 - [x] Dépannage « recherche Spotify bloquée » (reload provider) documenté.
 - [x] Playlists nommées : `script.musique_playlist` + déclencheurs de phrase
       (lea, lou, charlotte, cedric, miraculous) + wrappers Alexa exposés. Testé.
+
+### À faire — lot C (côté HA natif)
+
+- [ ] **Recréer l'entrée d'intégration `music_assistant`** (elle venait du
+      Supervisor et pointait l'add-on ; la cible est `http://127.0.0.1:8095`).
+- [ ] **Reprendre les scripts/automatisations musique** : `script.musique_personne`,
+      `script.musique_playlist` + wrappers et automatisations `conversation`
+      (sources dans `docs/legacy-haos/scripts.yaml` et `automations.yaml`).
+- [ ] **Alexa** : `alexa_media_player` en `customComponents` + Nabu Casa sur HA
+      natif — sans ça, les wrappers exposés ne répondent plus.
+- [ ] **Providers MA** : ré-authentifier les comptes Spotify (OAuth), ressaisir la
+      clé Soloist, puis vérifier la découverte Sonos et le bind mDNS dans l'UI.
 
 ### À faire — côté utilisateur (hors API)
 
@@ -282,6 +348,8 @@ curl -s -H "Authorization: Bearer $HA_TOKEN" \
 
 ### Doc / repo
 
-- [ ] Ces changements de doc ne sont pas commités (`docs/music-home.md`,
-      `docs/audit-2026-09.md`, `AGENTS.md`) — committer au prochain passage
-      (`nix flake check` inutile : aucun `.nix` touché).
+- [x] Docs mises à jour et commitées le **2026-10-03** : `docs/music-home.md`,
+      `docs/audit-2026-09.md`, `AGENTS.md`, `docs/services.md`,
+      `docs/security.md`, `docs/networking.md`, `docs/backups.md`,
+      `docs/restore-drill.md`, `docs/home-assistant-nix-plan.md` et
+      `docs/music-library-plan.md`.

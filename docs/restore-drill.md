@@ -84,6 +84,23 @@ restic -r "$REPO" restore latest --target /            # restaure les chemins ab
 systemctl start vaultwarden
 ```
 
+> **Sources `DynamicUser` (`StateDirectory`)** — `music-assistant`, `n8n`,
+> `jellyseerr`, `adguard`, `mealie`, `prowlarr`… : les fichiers restaurés
+> reviennent avec les UID **dynamiques du snapshot**, que systemd n'est pas tenu
+> de réattribuer à l'identique au démarrage suivant. Si le service ne peut plus
+> écrire son état, il faut rendre le `StateDirectory` à l'UID **courant** —
+> démarrer le service, puis :
+>
+> ```sh
+> svc=music-assistant
+> chown -R "$(systemctl show -p UID --value "$svc"):$(systemctl show -p GID --value "$svc")" \
+>   /var/lib/private/"$svc"
+> ```
+>
+> Dette **préexistante** de toutes ces sources (le symlink `/var/lib/<svc>` mène
+> à `/var/lib/private/<svc>`, cf. P0-2) : `music-assistant` n'a fait que
+> rejoindre la liste.
+
 ### 2b. Restore Postgres (pgBackRest → instance jetable, non destructif)
 
 Procédure validée par `postgres-restore-drill`. Restaure vers un `PGDATA` scratch et

@@ -16,6 +16,7 @@ par défaut). URL = `https://<nom>.hyper.logikdev.fr`.
 | `lidarr` | 8686 | Médias | oui | Postgres (main+logs), `/mnt/ultra` (`RequiresMountsFor`), provider de métadonnées auto-hébergé |
 | `slskd` | 5030 | Médias | oui | Soulseek ; AirVPN, **network namespace `vpn`** (joint sur `10.200.0.2:5030`), port forward `54500` ; partage `/mnt/storage/medias/musique` en lecture seule |
 | `navidrome` | 4533 | Médias | **non** (clients Subsonic + Music Assistant) | `/var/lib/navidrome` (SQLite), bibliothèque `/mnt/storage/medias/musique` montée en lecture seule dans son sandbox |
+| `music-assistant` | 8095 | Médias | **non** (auth propre MA) | **natif** ; providers Sonos/OpenSubsonic (Navidrome loopback)/Spotify/Spotify Connect ; flux `:8097` + découverte (5353/1900) + médias/pochettes `:8095` ouverts **sur `br-iot`** pour les Sonos ; état SQLite `/var/lib/private/music-assistant` (DynamicUser, sauvegardé) |
 | `prowlarr` | 9696 | Médias | oui | Postgres (socket Unix), **network namespace `vpn`** (joint sur `10.200.0.2:9696`) ; dataDir défaut `/var/lib/private/prowlarr` (DynamicUser) |
 | `sabnzbd` | 8088 | Médias | oui | `/mnt/storage/medias` |
 | `qbittorrent` | 8090 | Médias | oui | AirVPN, **network namespace `vpn`** (joint sur `10.200.0.2:8090`), `/mnt/storage/medias` ; catégorie `classique` (RuTracker) purgée par `classique-reaper` |
@@ -74,16 +75,18 @@ Navidrome par scan complet) et remplace le runbook manuel M16.
 `classique-reaper.service` (timer 10 min, hôte) purge les
 seeds classique (`deleteFiles=true`) à ratio ≥ 2.0 ou 30 j, uniquement si
 l'album a été préparé (marqueur) et hors cross-seed. Les deux racines sont
-servies par **Navidrome**, lui-même destiné à alimenter Music Assistant
-(provider Subsonic en loopback) une fois MA redéployé en natif. Plan et pièges :
-[music-library-plan.md](music-library-plan.md).
+servies par **Navidrome**, lui-même raccordé à **Music Assistant** (natif, provider
+OpenSubsonic en loopback avec un compte Navidrome dédié) qui alimente les Sonos.
+Plan et pièges : [music-library-plan.md](music-library-plan.md) ; stack voix :
+[music-home.md](music-home.md).
 
 ## Exceptions Authelia
 
 Volontairement sans forwardAuth (clients natifs ne gèrent pas une redirection) :
-**Audiobookshelf, Immich, Jellyfin, Navidrome, Vaultwarden, Home Assistant, ntfy**. Chacun a sa
-propre auth (app, API token ou mot de passe). Traefik `stripAuthHeaders` empêche toute
-usurpation de `Remote-User`. Détails : [security.md](security.md).
+**Audiobookshelf, Immich, Jellyfin, Music Assistant, Navidrome, Vaultwarden, Home
+Assistant, ntfy**. Chacun a sa propre auth (app, API token ou mot de passe). Traefik
+`stripAuthHeaders` empêche toute usurpation de `Remote-User`.
+Détails : [security.md](security.md).
 
 ## Dépendances internes
 

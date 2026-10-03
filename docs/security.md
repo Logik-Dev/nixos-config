@@ -34,6 +34,9 @@ suivre une redirection forward-auth :
 - **Jellyfin** (`medias/jellyfin.nix`) — clients TV/apps.
 - **Vaultwarden** (`security/vaultwarden.nix`) — clients Bitwarden ; `SIGNUPS_ALLOWED=false`.
 - **Home Assistant** (`hosts/hyper/libvirt.nix`, VM `192.168.21.181`) — auth propre.
+- **Music Assistant** (`medias/music-assistant.nix`) — auth propre ; UI/API en
+  loopback derrière Traefik, mais flux (`8097`) et découverte (mDNS/SSDP)
+  joignables **uniquement depuis `br-iot`** par les Sonos.
 
 Les \*arr (prowlarr/radarr/sonarr/sabnzbd) restent bien derrière Authelia, en
 `one_factor` depuis le LAN/tailnet.

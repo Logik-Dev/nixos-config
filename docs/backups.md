@@ -40,6 +40,7 @@ age maître est perdue.
 | `jellyfin` | `/mnt/ultra/jellyfin` (hors `log/`,`cache/`,`transcodes`) | usb + hetzner |
 | `mealie` | `/var/lib/private/mealie` | usb + hetzner |
 | `mosquitto` | `/var/lib/mosquitto` | usb + hetzner |
+| `music-assistant` | `/var/lib/private/music-assistant` (hors `cache/`, `*.log`) | usb + hetzner |
 | `n8n` | `/var/lib/private/n8n` | usb + hetzner |
 | `paperless` | `/mnt/local/paperless` | usb + hetzner |
 | `pg-dump` | `/mnt/ultra/pg-dump` (pg_dumpall 01:30) | usb + hetzner |

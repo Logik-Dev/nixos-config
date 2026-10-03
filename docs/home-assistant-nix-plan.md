@@ -348,7 +348,7 @@ devenir un bump nixpkgs.
 |---|---|
 | **A. NixVirt** (domaine libvirt en nix) | **écarté** : déclare le contenant, pas le contenu. Aucun gain sur l'objectif |
 | **B. `services.home-assistant` natif** | **retenu** — voir §5 |
-| **B2. HA en conteneur** | **écarté après inventaire** : les deux arguments qui le portaient sont tombés (§5) |
+| **B2. HA en conteneur** | **écarté après inventaire** : les deux arguments qui le portaient sont tombés (§5) — et depuis le **2026-10-03**, Music Assistant lui-même tourne en **natif** (`services.music-assistant`, `medias/music-assistant.nix`), ce qui ferme le premier argument pour de bon |
 | **C. Garder HAOS** + corriger les défauts | repli légitime : sauvegarde + 16 → 4 G, une soirée, zéro risque de migration |
 
 ## 5. Pourquoi le natif plutôt que le conteneur
@@ -594,7 +594,7 @@ vaut aussi pour le nix : on ne déclare que ce qui sert.
 
 | Brique | Quand | Note |
 |---|---|---|
-| `services.music-assistant` | avec `music_assistant`, donc au lot C | `enable`, `package`, `openFirewall`, `extraOptions` ; plus répertoire d'état, `backups.sources`, `notify.services`, route Traefik |
+| `services.music-assistant` | **fait le 2026-10-03** | `medias/music-assistant.nix` : providers (`sonos`, `opensubsonic`, `spotify`, `spotify_connect`), route Traefik sans Authelia, `br-iot` (8095/8097 TCP + 5353/1900 UDP), `notify.services` ; `backups.sources.music-assistant` → `/var/lib/private/music-assistant` (`manageService` défaut, état SQLite). Reste : recréer l'entrée d'intégration `music_assistant` côté HA, qui venait du Supervisor |
 | `alexa_media_player` en `customComponents` | seulement si l'usage Alexa est recréé | `pkgs.buildHomeAssistantComponent` est disponible dans le nixpkgs épinglé (vérifié) |
 | Élagage d'`extraComponents` | en continu | la liste vient de l'inventaire de la VM ; tout usage abandonné doit en sortir, c'est le gain de surface du natif (§5) |
 
