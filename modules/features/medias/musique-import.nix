@@ -937,6 +937,21 @@ _: {
                   fi ;;
               esac
               exit $? ;;
+            corriger)
+              # Normalisation côté m4 : l'argument peut être une URL
+              # MusicBrainz (`/release/<uuid>`, `/release/<uuid>/disc/N`,
+              # `?inc=…#`) ; hyper re-valide de toute façon par regex.
+              id="''${2:-}"
+              case "$id" in
+                *release-group*)
+                  echo "référence release-group refusée : donner l'ID d'un release" >&2
+                  exit 2 ;;
+                *musicbrainz.org/*)
+                  id="''${id%%/disc/*}"
+                  id="''${id%%[?#]*}"
+                  id="''${id##*/}"
+                  exec ssh -t hyper -- musique-import corriger "$id" ;;
+              esac ;;
           esac
           exec ssh -t hyper -- musique-import "$@"
         '')
