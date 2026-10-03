@@ -116,6 +116,7 @@ EXPECTED_MESSAGE_COLUMNS = {
     "has_pdf",
     "protected",
     "protected_by",
+    "gmail_category",
     "decision",
     "conf_a",
     "conf_b",
@@ -173,6 +174,7 @@ MESSAGE_COLUMNS = (
     "protected_by",
     "first_seen",
     "last_checked",
+    "gmail_category",
 )
 
 
@@ -200,6 +202,7 @@ def insert_message(conn, msgid, **overrides):
         "protected_by": None,
         "first_seen": 1,
         "last_checked": 1,
+        "gmail_category": None,
     }
     values.update(overrides)
     conn.execute(MESSAGE_UPSERT, tuple(values[column] for column in MESSAGE_COLUMNS))
@@ -301,6 +304,7 @@ def make_message(
     cc=(),
     labels=(),
     flags=(),
+    category=None,
     internaldate="02-Oct-2020 12:00:00 +0000",
     size=1000,
     has_pdf=False,
@@ -326,6 +330,7 @@ def make_message(
         "cc": list(cc),
         "labels": tuple(labels),
         "flags": tuple(flags),
+        "category": category,
         "internaldate": internaldate,
         "size": size,
         "has_pdf": has_pdf,
@@ -461,6 +466,15 @@ class FakeImap:
                         str(message["uid"]).encode()
                         for message in mailbox.messages
                         if wanted in message["labels"]
+                    )
+                ]
+            if isinstance(query, str) and query.startswith('"category:'):
+                wanted = query[len('"category:') :].rstrip('"')
+                return "OK", [
+                    b" ".join(
+                        str(message["uid"]).encode()
+                        for message in mailbox.messages
+                        if message.get("category") == wanted
                     )
                 ]
             return "OK", [b" ".join(str(uid).encode() for uid in mailbox.uids)]
@@ -723,6 +737,22 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.confidence, 80)
         self.assertEqual(cfg.purge_delay_days, 3)
         self.assertEqual(cfg.limit_for("classify"), 12)
+
+    def test_delete_categories_env(self):
+        cfg = load_config(
+            parse_args(["--host", "hyper", "status"]),
+            env={"GMAIL_CLEANUP_DELETE_CATEGORIES": "promotions, category:social ,UpDaTeS"},
+        )
+        self.assertEqual(cfg.delete_categories, ("promotions", "social", "updates"))
+        self.assertEqual(
+            load_config(parse_args(["--host", "hyper", "status"]), env={}).delete_categories,
+            (),
+        )
+        with self.assertRaises(ConfigError):
+            load_config(
+                parse_args(["--host", "hyper", "status"]),
+                env={"GMAIL_CLEANUP_DELETE_CATEGORIES": "spam"},
+            )
 
     def test_invalid_env_int_rejected(self):
         with self.assertRaises(ConfigError):
@@ -1239,6 +1269,24 @@ class ScanPhaseTest(unittest.TestCase):
             [("X-GM-RAW", f'"{SCAN_QUERY_FILTERS}"')],
         )
 
+    def test_scan_stores_gmail_categories(self):
+        cfg = self.limited_cfg(0, delete_categories=("promotions", "updates"))
+        client = make_client(
+            all_messages=[
+                make_message(1, category="promotions"),
+                make_message(2, category="updates"),
+                make_message(3),
+            ]
+        )
+        self.run_phase(client, cfg=cfg)
+        rows = self.rows()
+        self.assertEqual(rows["1001"]["gmail_category"], "promotions")
+        self.assertEqual(rows["1002"]["gmail_category"], "updates")
+        self.assertIsNone(rows["1003"]["gmail_category"])
+        queries = [args[1] for args in client.search_calls("X-GM-RAW")]
+        self.assertIn('"category:promotions"', queries)
+        self.assertIn('"category:updates"', queries)
+
     def test_scan_classifies_and_stores_pending(self):
         client = make_client(
             all_messages=[
@@ -1598,6 +1646,29 @@ class ClassifyPhaseTest(unittest.TestCase):
         self.assertEqual(json.loads(row["raw_a"])["decision"], "NOT_IMPORTANT")
         self.assertEqual(json.loads(row["raw_b"])["confidence"], 97)
         self.assertEqual(self.rows()["3"]["decision"], "NOT_IMPORTANT")
+
+    def test_categories_decided_without_model(self):
+        cfg = make_config(
+            state_dir=self.root,
+            whitelist_dir=self.root / "whitelist.d",
+            nix_whitelist_path=self.root / "whitelist.json",
+            delete_categories=("promotions",),
+        )
+        insert_message(self.conn, 1, gmail_category="promotions")
+        insert_message(self.conn, 2)
+        chat = FakeChat(
+            {
+                ("modele-a", "promo@example.com"): reply("IMPORTANT", 99),
+                ("modele-b", "promo@example.com"): reply("IMPORTANT", 99),
+            }
+        )
+        stats = self.run_phase(chat, cfg=cfg)
+        rows = self.rows()
+        self.assertEqual(rows["1"]["decision"], "NOT_IMPORTANT")
+        self.assertEqual(rows["1"]["category"], "gmail:promotions")
+        self.assertEqual(rows["2"]["decision"], "IMPORTANT")
+        self.assertEqual(stats.decisions, {"NOT_IMPORTANT": 1, "IMPORTANT": 1})
+        self.assertEqual([model for model, _ in chat.calls], ["modele-a", "modele-b"])
 
     def test_combined_decision_rules(self):
         insert_message(self.conn, 1, from_addr="accord@example.fr")
@@ -2209,6 +2280,44 @@ class ApplyPhaseTest(unittest.TestCase):
             stats.reasons, {"protégé:defaults": 1, "protégé:important": 1}
         )
         self.assertEqual(client.store_calls(), [])
+
+    def test_category_quarantines_even_important_decision(self):
+        cfg = make_config(
+            state_dir=self.root,
+            whitelist_dir=self.root / "whitelist.d",
+            nix_whitelist_path=self.root / "whitelist.json",
+            delete_categories=("promotions",),
+        )
+        self.candidate("1001", uid=1, decision="IMPORTANT", gmail_category="promotions")
+        self.candidate("1002", uid=2, decision="IMPORTANT")
+        client = make_client(
+            all_messages=[
+                make_message(1, msgid="1001", labels=("\\Inbox",)),
+                make_message(2, msgid="1002", labels=("\\Inbox",)),
+            ]
+        )
+        stats = self.run_phase(client, cfg=cfg)
+        self.assertEqual(stats.candidates, 1)
+        self.assertEqual(stats.quarantined, 1)
+        self.assertEqual(self.action("1001")["action"], "quarantine")
+        self.assertIsNone(self.action("1002")["action"])
+
+    def test_category_protection_still_wins(self):
+        cfg = make_config(
+            state_dir=self.root,
+            whitelist_dir=self.root / "whitelist.d",
+            nix_whitelist_path=self.root / "whitelist.json",
+            delete_categories=("promotions",),
+        )
+        self.candidate("1001", uid=1, decision="IMPORTANT", gmail_category="promotions")
+        client = make_client(
+            all_messages=[
+                make_message(1, msgid="1001", labels=("\\Inbox", "\\Important")),
+            ]
+        )
+        stats = self.run_phase(client, cfg=cfg)
+        self.assertEqual(stats.quarantined, 0)
+        self.assertEqual(stats.reasons, {"protégé:important": 1})
 
     def test_dry_run_makes_no_change(self):
         self.candidate("1001", uid=1)

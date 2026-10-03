@@ -72,6 +72,9 @@ DEFAULT_LABEL = "AI-cleanup/Quarantine"
 DEFAULT_CONFIDENCE = 90
 DEFAULT_MIN_AGE_DAYS = 365
 DEFAULT_PURGE_DELAY_DAYS = 7
+# Catégories Gmail (onglets) valides pour GMAIL_CLEANUP_DELETE_CATEGORIES ;
+# les messages qui en relèvent sont mis en quarantaine sans passer par Ollama.
+GMAIL_CATEGORIES = ("personal", "social", "promotions", "updates", "forums")
 # Budget d'octets lus par run de `scan` (0 = illimité). Les en-têtes et
 # BODYSTRUCTURE pèsent peu : 512 Mio couvrent de très grosses boîtes.
 DEFAULT_SCAN_BUDGET_BYTES = 512 * 1024 * 1024
@@ -150,7 +153,7 @@ DEFAULT_WHITELIST = {
 }
 
 # Incrémenter à chaque nouvelle entrée de MIGRATIONS.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 MIGRATIONS = [
     """
@@ -205,6 +208,11 @@ CREATE TABLE protected_senders (
   refreshed_at INTEGER
 );
 CREATE INDEX idx_protected_senders_layer ON protected_senders(protected_by);
+""",
+    # v3 : catégorie Gmail du message (promotions/social/updates…), détectée au
+    # scan via l'opérateur `category:` — absente de X-GM-LABELS côté IMAP.
+    """
+ALTER TABLE messages ADD COLUMN gmail_category TEXT;
 """,
 ]
 
@@ -295,6 +303,7 @@ class Config:
     limits: dict[str, int]
     can_mutate: bool
     scan_budget_bytes: int = DEFAULT_SCAN_BUDGET_BYTES
+    delete_categories: tuple[str, ...] = ()
 
     @property
     def db_path(self) -> Path:
@@ -364,6 +373,26 @@ def _parse_bool(value: str) -> bool:
     if normalized in ("0", "false", "non", "no", "off"):
         return False
     raise ValueError(f"booléen attendu (oui/non), reçu {value!r}")
+
+
+def _parse_categories(env: dict) -> tuple[str, ...]:
+    """Catégories Gmail à quarantiner d'office (`promotions,social,updates`)."""
+    raw = env.get("GMAIL_CLEANUP_DELETE_CATEGORIES", "")
+    categories: list[str] = []
+    for token in raw.split(","):
+        token = token.strip().lower()
+        if not token:
+            continue
+        if token.startswith("category:"):
+            token = token[len("category:") :]
+        if token not in GMAIL_CATEGORIES:
+            raise ConfigError(
+                f"GMAIL_CLEANUP_DELETE_CATEGORIES: catégorie inconnue {token!r} "
+                f"(connues: {', '.join(GMAIL_CATEGORIES)})"
+            )
+        if token not in categories:
+            categories.append(token)
+    return tuple(categories)
 
 
 def load_config(args: argparse.Namespace, env: dict | None = None, platform: str | None = None) -> Config:
@@ -436,6 +465,7 @@ def load_config(args: argparse.Namespace, env: dict | None = None, platform: str
         limits=limits,
         can_mutate=bool(profile["can_mutate"]),
         scan_budget_bytes=scan_budget,
+        delete_categories=_parse_categories(env),
     )
 
 
@@ -935,8 +965,9 @@ _BODYSTRUCTURE_PDF_RE = re.compile(rb'"APPLICATION"\s+"PDF"', re.IGNORECASE)
 MESSAGE_UPSERT = """
 INSERT INTO messages (
   msgid, threadid, uid, uidvalidity, internaldate, from_addr, from_name,
-  subject, size, labels, has_pdf, protected, protected_by, first_seen, last_checked
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  subject, size, labels, has_pdf, protected, protected_by, first_seen, last_checked,
+  gmail_category
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(msgid) DO UPDATE SET
   threadid = excluded.threadid,
   uid = excluded.uid,
@@ -950,7 +981,8 @@ ON CONFLICT(msgid) DO UPDATE SET
   has_pdf = excluded.has_pdf,
   protected = excluded.protected,
   protected_by = excluded.protected_by,
-  last_checked = excluded.last_checked
+  last_checked = excluded.last_checked,
+  gmail_category = excluded.gmail_category
 """
 
 
@@ -1321,6 +1353,11 @@ def search_scan(client, min_age_days: int, *, sleep=time.sleep) -> list[int]:
     return _search(client, "X-GM-RAW", _imap_quote(scan_query(min_age_days)), sleep=sleep)
 
 
+def search_category(client, category: str, *, sleep=time.sleep) -> list[int]:
+    """UID des messages de l'onglet Gmail `category` (promotions, social…)."""
+    return _search(client, "X-GM-RAW", _imap_quote(f"category:{category}"), sleep=sleep)
+
+
 def search_all(client, *, sleep=time.sleep) -> list[int]:
     return _search(client, "ALL", sleep=sleep)
 
@@ -1465,6 +1502,7 @@ def store_scan_batch(
     records: list[ScanRecord],
     protections: dict[int, str | None],
     has_pdf: dict[int, bool],
+    categories: dict[int, str],
     uidvalidity: int | None,
     now: int,
 ) -> None:
@@ -1488,6 +1526,7 @@ def store_scan_batch(
                 layer,
                 now,
                 now,
+                categories.get(record.uid),
             )
         )
     with conn:
@@ -1602,6 +1641,15 @@ def run_scan(
     uids = search_scan(client, cfg.min_age_days, sleep=sleep)
     stats.total = len(uids)
 
+    # Catégories Gmail : absentes de X-GM-LABELS, donc détectées par recherche
+    # `category:` ; premier onglet trouvé gagne (ils sont disjoints).
+    category_uids: dict[int, str] = {}
+    for category in cfg.delete_categories:
+        matches = search_category(client, category, sleep=sleep)
+        for uid in matches:
+            category_uids.setdefault(uid, category)
+        log(f"scan: catégorie {category} — {len(matches)} message(s)")
+
     cursor = load_scan_cursor(conn) if not dry_run else {}
     resume_uid = 0
     if cursor.get("uidvalidity") == info.uidvalidity:
@@ -1651,7 +1699,15 @@ def run_scan(
             last_uid = max(last_uid, record.uid)
 
         if not dry_run:
-            store_scan_batch(conn, records, protections, has_pdf, info.uidvalidity, timestamp)
+            store_scan_batch(
+                conn,
+                records,
+                protections,
+                has_pdf,
+                category_uids,
+                info.uidvalidity,
+                timestamp,
+            )
             save_scan_cursor(conn, info.uidvalidity, last_uid, timestamp)
 
         if budget and stats.bytes_total >= budget:
@@ -2044,7 +2100,7 @@ def check_mutation_allowed(
 
 def load_classify_candidates(conn: sqlite3.Connection, limit: int = 0) -> list[dict]:
     query = (
-        "SELECT msgid, threadid, from_addr, from_name, subject, has_pdf "
+        "SELECT msgid, threadid, from_addr, from_name, subject, has_pdf, gmail_category "
         "FROM messages WHERE protected = 0 AND decision IS NULL "
         "ORDER BY from_addr, msgid"
     )
@@ -2088,6 +2144,22 @@ def store_group_classification(
             "UPDATE messages SET decision = ?, conf_a = ?, conf_b = ?, model_a = ?, "
             "model_b = ?, raw_a = ?, raw_b = ?, category = ?, reason = ?, "
             "last_checked = ? WHERE msgid = ?",
+            values,
+        )
+
+
+def store_category_decisions(
+    conn: sqlite3.Connection, rows: list[dict], *, now: int
+) -> None:
+    """Décision déterministe : un message d'un onglet ciblé est NOT_IMPORTANT."""
+    values = [
+        (f"gmail:{row['gmail_category']}", "catégorie Gmail", int(now), row["msgid"])
+        for row in rows
+    ]
+    with conn:
+        conn.executemany(
+            "UPDATE messages SET decision = 'NOT_IMPORTANT', category = ?, "
+            "reason = ?, last_checked = ? WHERE msgid = ?",
             values,
         )
 
@@ -2184,15 +2256,31 @@ def run_classify(
                 f"classify: {stats.recomputed} décision(s) recalculée(s) au seuil {threshold}"
             )
 
-    rows = load_classify_candidates(conn, cfg.limit_for("classify"))
-    stats.rows = len(rows)
+    rows = load_classify_candidates(conn)
+    rules = set(cfg.delete_categories)
+    auto_rows = [row for row in rows if row["gmail_category"] in rules] if rules else []
+    if rules:
+        rows = [row for row in rows if row["gmail_category"] not in rules]
+    limit = cfg.limit_for("classify")
+    if limit and limit > 0:
+        rows = rows[:limit]
+    stats.rows = len(auto_rows) + len(rows)
+    if auto_rows:
+        stats.account("NOT_IMPORTANT", len(auto_rows))
+        if not dry_run:
+            store_category_decisions(conn, auto_rows, now=timestamp)
+        layers = ", ".join(sorted({str(row["gmail_category"]) for row in auto_rows}))
+        log(
+            f"classify: {len(auto_rows)} message(s) en catégorie(s) Gmail ({layers}) "
+            f"— NOT_IMPORTANT sans modèle"
+        )
     groups = group_rows_by_sender(rows)
     stats.groups = len(groups)
     verdicts, errors = classify_groups(cfg, groups, chat=chat)
     stats.calls = len(groups) * len(cfg.models)
     stats.errors = errors
 
-    stored_rows = 0
+    stored_rows = len(auto_rows)
     for key, group in groups:
         verdict_a = verdicts.get(key, {}).get(cfg.models[0])
         verdict_b = verdicts.get(key, {}).get(cfg.models[1])
@@ -2682,19 +2770,31 @@ class ApplyStats:
 
 
 def load_apply_candidates(
-    conn: sqlite3.Connection, *, limit: int = 0, msgid: str | None = None
+    conn: sqlite3.Connection,
+    *,
+    limit: int = 0,
+    msgid: str | None = None,
+    categories: tuple[str, ...] = (),
 ) -> list[ApplyCandidate]:
     """Candidats à quarantiner, ordonnés par `msgid`.
 
     `--force-msgid` (réservé aux tests) restreint la sélection à un message et
     court-circuite l'exigence de décision NOT_IMPORTANT, mais jamais les
     protections (`protected = 0`) ni l'état déjà traité (`action IS NULL`).
+    `categories` ajoute les messages des onglets Gmail ciblés, même si le
+    modèle les avait vus IMPORTANT (règle utilisateur, protections inchangées).
     """
     filters = ["protected = 0", "action IS NULL"]
     params: list = []
     if msgid:
         filters.append("msgid = ?")
         params.append(str(msgid))
+    elif categories:
+        placeholders = ", ".join("?" for _ in categories)
+        filters.append(
+            f"(decision = 'NOT_IMPORTANT' OR gmail_category IN ({placeholders}))"
+        )
+        params.extend(categories)
     else:
         filters.append("decision = 'NOT_IMPORTANT'")
     query = (
@@ -2790,7 +2890,10 @@ def run_apply(
     label = ascii_label(cfg.label)
     stats = ApplyStats(dry_run=bool(args.dry_run))
     candidates = load_apply_candidates(
-        conn, limit=cfg.limit_for("apply"), msgid=args.force_msgid
+        conn,
+        limit=cfg.limit_for("apply"),
+        msgid=args.force_msgid,
+        categories=cfg.delete_categories,
     )
     stats.candidates = len(candidates)
     if not candidates:
@@ -3124,6 +3227,7 @@ def store_adopted_batch(
             None,
             now,
             now,
+            None,
         )
         for record in records
     ]
@@ -3638,7 +3742,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="budget d'octets lus par run (0 = illimité ; défaut selon l'hôte)",
     )
     sub.add_parser("classify", parents=[common], help="classe les candidats via Ollama")
-    sub.add_parser("apply", parents=[common], help="met en quarantaine les NOT_IMPORTANT confirmés")
+    sub.add_parser(
+        "apply",
+        parents=[common],
+        help="met en quarantaine les NOT_IMPORTANT confirmés et les catégories ciblées",
+    )
     sub.add_parser("purge", parents=[common], help="envoie les quarantainés vers la corbeille")
     sub.add_parser("status", parents=[common], help="affiche l'état local")
 

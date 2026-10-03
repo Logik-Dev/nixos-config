@@ -263,6 +263,9 @@ in
             GMAIL_CLEANUP_RUN_NAME = "gmail-cleanup";
             # Toute la boîte (pas de `older_than`) : le défaut du CLI est 365 j.
             GMAIL_CLEANUP_MIN_AGE_DAYS = "0";
+            # Quarantaine d'office des onglets Gmail (sans Ollama) ; les
+            # protections (whitelist, fils envoyés, PDF) restent prioritaires.
+            GMAIL_CLEANUP_DELETE_CATEGORIES = "promotions,social,updates";
           };
           serviceConfig = hardening // {
             Type = "oneshot";
