@@ -702,12 +702,13 @@ _: {
               }
               lock_enter() { exec 9>"${beet.lock}"; flock -n 9 || { echo "import déjà en cours, réessayer"; exit 1; }; }
               imp() {
-                local album="$1" flat=()
+                local album="$1" release="''${2:-}" flat=() rel=()
                 if [ "$(find "$album" -maxdepth 1 -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) | wc -l)" -eq 0 ] &&
                   [ -n "$(find "$album" -mindepth 2 -type f -iname '*.flac' -print -quit)" ]; then
                   flat=(--flat)
                 fi
-                ${beet.package}/bin/beet-classique import "''${flat[@]}" -m "$album"
+                [ -n "$release" ] && rel=(-S "$release")
+                ${beet.package}/bin/beet-classique import "''${rel[@]}" "''${flat[@]}" -m "$album"
                 if [ -z "$(find "$album" -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) -print -quit)" ]; then
                   local dest
                   dest="${sources}/$(basename "$album")"; [ -e "$dest" ] && dest="$dest-$(date +%s)"
