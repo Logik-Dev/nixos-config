@@ -18,6 +18,7 @@ let
       hetznerStoragebox
       mealie
       immich
+      music-assistant
       io-scheduler
       kvm-intel
       logikdev
