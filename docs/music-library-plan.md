@@ -527,9 +527,43 @@ n'est pas anecdotique : dimensionner `musique-a-importer/` en conséquence (elle
 se vide quand `beet import -m` déplace les fichiers, puis le reaper purge le
 seed).
 
+**Corriger en une commande** (`musique corriger [<release-mbid|url>]`, M16) :
+réaffecte un album mal apparié sans quitter le Mac. Côté m4, l'URL est
+normalisée (dernier composant du chemin, `/disc/*` retiré, query/fragment
+ignorés ; `release-group` refusé), puis hyper re-valide l'UUID par regex
+(minuscules normalisées) ; sans argument, beets s'ouvre en interactif
+(`i` → ID du release). Côté
+hyper : sélection **fzf** (`beet-classique ls -a` : artiste, album, année,
+aperçu du dossier) ; le chemin doit être **absolu et à au moins deux niveaux
+sous `/mnt/storage/medias/musique/classique`** (Artiste/Album), sinon
+abandon ; confirmation explicite ; **verrou `flock` partagé avec les imports,
+pris après la sélection (longue) et avant la copie** ; contrôle d'espace
+disque. La remise en état s'appuie sur une **copie de sécurité** : `cp -a
+--no-preserve=ownership` vers `.tmp-corriger.<pid>-<nom>` dans la file (les
+albums auto-importés sont `beets:media`, un `chown` implicite échouerait sous
+`logikdev` ; refus si un reste d'exécution interrompue est présent), puis
+`remove -a -d -f id:<id beets de l'album>` (nécessaire avant l'import, car
+`duplicate_action: skip` refuserait l'album encore en base ; le `-d` n'est sûr
+**que** parce que la copie existe — y compris seed déjà purgé), ré-import de
+la copie par `imp` avec `-S <release>` si fourni, puis résidus de l'ancien
+dossier (pochettes, `.log`) déplacés dans `musique-sources/<nom>-ancien-<ts>`
+ou dossier vide retiré — jamais `rm`. Si l'import est **abandonné** (skip),
+l'album a quitté la bibliothèque : la copie est **parquée** dans
+`musique-sources/<nom>-<ts>`, la commande sort en échec et **aucun scan
+Navidrome n'est lancé**. En cas de succès seulement, purge du fantôme par
+**scan complet** (`Scanner.PurgeMissing = "full"` ne s'applique qu'au flag CLI
+`scan -f`, jamais au watcher), en appelant directement le binaire de
+`config.services.navidrome.package` avec le `navidrome.json` régénéré par le
+même `pkgs.formats.json` que le module — pas de `systemctl cat` ni de parsing
+runtime ; échec → message « lancer un Full scan dans l'UI ». **Limite** : les
+pochettes existantes (`cover.*`) et l'art embarqué ne sont **pas** régénérés —
+`fetchart` ne remplace pas un `cover.*` présent et `embedart` n'est pas
+activé : la réaffectation corrige les tags et le release, pas l'illustration.
+
 **Fausse affectation / match erroné** (M16) : un match appliqué écrit les tags
-et déplace la file dans la bibliothèque. Procédure de **réaffectation** (testée
-le 2026-10-03 sur Mahler 2 : Blu-ray 2013 → Decca 466 992-2 de 2000) :
+et déplace la file dans la bibliothèque. Les sept étapes ci-dessous restent le
+**repli** de `musique corriger` ; procédure testée le 2026-10-03 sur Mahler 2
+(Blu-ray 2013 → Decca 466 992-2 de 2000) :
 
 1. **Trouver le bon release MusicBrainz** (navigateur) et noter son ID — dans
    le menu beets, `i` (enter Id) accepte l'URL complète.
@@ -550,8 +584,9 @@ le 2026-10-03 sur Mahler 2 : Blu-ray 2013 → Decca 466 992-2 de 2000) :
 6. **Pochette** : hors `imp()`, `fetchart` peut laisser `cover.jpg` en 0600 →
    `chmod g+r` (vérif `sudo -u navidrome test -r`) ; sinon le oneshot
    `beets-art-perms` la corrigera au boot.
-7. **Purger le fantôme Navidrome** : `PurgeMissing=full` ne s'applique qu'au
-   scan complet — UI (Settings → Scanner → Full scan) ou en CLI :
+7. **Purger le fantôme Navidrome** : l'option `Scanner.PurgeMissing = "full"`
+   ne s'applique qu'au scan complet (flag CLI `scan -f`) — UI
+   (Settings → Scanner → Full scan) ou en CLI :
    `sudo -u navidrome <bin navidrome> scan -f --datafolder /var/lib/navidrome
    -c <config.json du store>` (chemins via `systemctl cat navidrome`) →
    `Purged missing items: N`.
@@ -712,6 +747,8 @@ achats de téléchargements (Presto, eClassical, Qobuz, labels).
 | 2026-10-03 | Fix pochettes | **`cover.jpg` en 0600 → invisible dans Navidrome** (Mahler et Max Richter ; Bruckner OK car 664). Cause : `fetchart` + `beet import -m` → `album.set_art(copy=False)` → `beets.util.move` cross-device (`/tmp/beets` tmpfs → mergerfs) → repli `NamedTemporaryFile` (0600) + `copystat` ; Navidrome (`navidrome:media`) logue `Could not open cover art file ... permission denied` au service de l'image (le scan, lui, compte `imageCount=1`). Fix : sweep post-import `chmod g+r` des covers appartenant à l'importeur (`autoImportScript` et `imp()` dans `musique-import.nix`) + filet oneshot root `beets-art-perms` au boot (`beets.nix` ; la piste règle tmpfiles `z` a été écartée — testée, elle corrige Mahler mais saute Max Richter : systemd refuse de traverser un changement de propriétaire, « unsafe path transition ») ; vérif `sudo -u navidrome test -r` et journal navidrome. |
 
 | 2026-10-03 | Fix match | **Mauvais release MusicBrainz appliqué à Mahler 2** (Blu-ray Decca 2013 au lieu du Mehta/Wiener Philharmoniker 1975, Cotrubas/Ludwig). Correction : `beet-classique remove -a -d -f mb_albumid:1508b411…`, suppression du marqueur `/var/lib/musique/prepared/b9bf1e…`, `musique-prepare` (recopie + split du seed intact), ré-import ciblé `beet-classique import -S ecc1d5dc-5cba-4f4a-99fc-0f6dc86efa19 -m` (Decca Classics 466 992-2, 2000, 9 pistes, durées identiques au cue), `chmod g+r` de la pochette (import direct hors `imp()` → 600), puis purge du fantôme : `sudo -u navidrome navidrome scan -f --datafolder /var/lib/navidrome -c <config store>` → `Purged missing items: 9`. |
+
+| 2026-10-03 | M16 auto | **`musique corriger [<release-mbid\|url>]` : réaffectation en une commande** (`7213861…`, `012b0b7…`, `ecce32f…`). `imp()` accepte un release optionnel (`-S`), sous-commande `corriger` côté hyper, URL normalisée côté m4 (POSIX) puis re-validée par hyper (regex UUID ; `release-group` refusé des deux côtés). Mécanique : sélection fzf → bornage du chemin (absolu, ≥ 2 niveaux sous `classique/`) → verrou `flock` avant copie → `cp -a --no-preserve=ownership` (`.tmp-corriger.<pid>`, les albums auto-importés sont `beets:media`) → `remove -a -d -f id:` (sûr grâce à la copie, même seed purgé) → ré-import `-S` → résidus vers `musique-sources/` → purge Navidrome par scan complet (`config.services.navidrome.package` + `navidrome.json` généré par le même `pkgs.formats.json` ; `Scanner.PurgeMissing="full"` ne vaut que pour le flag `scan -f`). Import abandonné : copie **parquée** dans `musique-sources/`, sortie en échec, **pas de scan auto**. **Limite documentée** : `cover.*` existant non remplacé par `fetchart`, art embarqué non régénéré (`embedart` inactif) — les tags et le release sont corrigés, pas l'illustration. Les 7 étapes manuelles de M16 restent le repli. |
 
 ### 0.3 Corrections apportées en r4 (revue de l'implémentation)
 

@@ -66,9 +66,12 @@ topic `musique` **sur changement** seulement. L'import est **full auto** sur
 hyper (`musique.autoImport = true`) : match fort → bibliothèque, match faible →
 reste en file + « à corriger ». L'import nominal (autotag MusicBrainz +
 `parentwork`) reste **interactif depuis m4** : commande `musique`
-(`liste|prepare|journal|brut|add`, sélection fzf, verrou partagé avec
-`beet edit`) ; `brut` (`--noautotag`) exige `EDITOR` dans la session (sinon
-beets ouvre vi). `classique-reaper.service` (timer 10 min, hôte) purge les
+(`liste|prepare|journal|brut|add|corriger`, sélection fzf, verrou partagé
+avec `beet edit`) ; `brut` (`--noautotag`) exige `EDITOR` dans la session
+(sinon beets ouvre vi) ; `corriger [<release-mbid|url>]` réaffecte un album
+mal apparié (fzf → copie de sécurité → `remove -d` → ré-import `-S` → purge
+Navidrome par scan complet) et remplace le runbook manuel M16.
+`classique-reaper.service` (timer 10 min, hôte) purge les
 seeds classique (`deleteFiles=true`) à ratio ≥ 2.0 ou 30 j, uniquement si
 l'album a été préparé (marqueur) et hors cross-seed. Les deux racines sont
 servies par **Navidrome**, lui-même destiné à alimenter Music Assistant
