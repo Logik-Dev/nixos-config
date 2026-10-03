@@ -2,7 +2,7 @@ Homelab NixOS · état des lieux mesuré le 3 octobre 2026
 
 # Chantier homelab-tools
 
-Treize actions pour sortir les 5 923 lignes de Python et le shell enfoui dans les chaînes Nix, vers un crate Rust in-repo, Nushell pour le glue, et Deno là où il se justifie. Classées par gain estimé et facilité d'implémentation.
+Treize actions pour sortir les 5 923 lignes de Python et le shell enfoui dans les chaînes Nix, vers un crate Rust in-repo, Nushell pour le glue, et Deno ou Go là où ils se justifient. Classées par gain estimé et facilité d'implémentation.
 
 **5 923**LOC Python en production, réparties sur 3 programmes
 
@@ -10,15 +10,15 @@ Treize actions pour sortir les 5 923 lignes de Python et le shell enfoui dans le
 
 **73**échappements `''${` de shell dans des chaînes Nix
 
-**0**test sur les 11 805 LOC de Nix et de shell
+**0**test sur la logique shell — sur 11 855 LOC de Nix, seuls treefmt et l'éval des hôtes sont vérifiés
 
 Le critère qui trie
 
 ## Ce qui compte n'est pas le langage, c'est le coût de packaging
 
-Zéro dépendance tierce sur 5 923 lignes, ce n'est pas un hasard : `pkgs.python3` + un fichier = packaging Nix à coût nul, et la stdlib couvre IMAP, SQLite, MIME et gzip. Toute alternative doit payer ce coût-là, et c'est le seul critère qui trie sérieusement les candidats. Rust le paie une fois, dans un crate, et l'amortit sur tout ce qui viendra ensuite.
+Zéro dépendance tierce sur 5 923 lignes, ce n'est pas un hasard : `pkgs.python3` + un fichier = packaging Nix à coût nul, et la stdlib couvre IMAP, SQLite, MIME et gzip. Toute alternative doit payer ce coût-là, et c'est le seul critère qui trie sérieusement les candidats. Rust le paie une fois, dans un crate, et l'amortit sur tout ce qui viendra ensuite. Go paierait le même prix avec une compilation nettement plus rapide, souvent d'un ordre de grandeur : il mérite l'expérience D1 autant que Deno (voir « Alternatives examinées »).
 
-Second constat, moins visible : les **5 031 lignes de tests Python** couvrent le code le moins risqué du repo, tandis que la logique qui notifie, sauvegarde et supervise — celle qui vit dans le shell — n'a **aucun test**. Déplacer du shell vers Rust ou Nushell, c'est autant le mettre sous test que changer de langage. C'est ce qui fait remonter N1 en tête du classement.
+Second constat, moins visible : les **5 031 lignes de tests Python** couvrent le code le plus testé du repo, tandis que la logique qui notifie, sauvegarde et supervise — celle qui vit dans le shell — n'a **aucun test**. Déplacer du shell vers Rust ou Nushell, c'est autant le mettre sous test que changer de langage. C'est ce qui fait remonter N1 en tête du classement.
 
 Vue d'ensemble
 
@@ -26,31 +26,25 @@ Vue d'ensemble
 
 | ID | Action | Gain | Effort | Risque | Coût |
 | --- | --- | --- | --- | --- | --- |
-| P1 | `target/` ignoré par git *et* Syncthing |  |  |  | 2 min |
-| P2 | Toolchain Rust dans le devshell |  |  |  | 10 min |
-| F1 | Crate `homelab-tools` in-repo, multi-call |  |  |  | 1 soirée |
-| F2 | `freeleech-farmer.py` → Rust |  |  |  | 1 soirée |
-| N1 | `_ntfy.nix` → sous-commande `ntfy` |  |  |  | 1–2 soirées |
-| S1 | Nushell en shell de *terminal* |  |  |  | 20 min |
-| S2 | Intégrations fzf / starship / yazi / direnv |  |  |  | 15 min |
-| B1 | `musique-import.nix` : shell sorti des chaînes |  |  |  | 2–3 soirées |
-| B2 | Pipelines `jq` → Nushell |  |  |  | 1 soirée |
-| B3 | `mqtt-clients.nix` → Nushell |  |  |  | 1 h |
-| D1 | Expérience Deno, en temps limité |  |  |  | ½ soirée |
-| O1 | `orchestrator.py` → Deno ou Rust |  |  |  | 1 semaine+ |
-| X1 | `gmail_cleanup.py` — à ne pas toucher | — | — |  | — |
+| P1 | `target/` ignoré par git *et* Syncthing | ●●● | ●○○ | ●○○ | 2 min |
+| P2 | Toolchain Rust dans le devshell | ●●○ | ●○○ | ●○○ | 10 min |
+| F1 | Crate `homelab-tools` in-repo, multi-call | ●●● | ●●○ | ●●○ | 1 soirée |
+| F2 | `freeleech-farmer.py` → Rust | ●●○ | ●●○ | ●●○ | 1 soirée |
+| N1 | `_ntfy.nix` → sous-commande `ntfy` | ●●● | ●●○ | ●●● | 1–2 soirées |
+| S1 | Nushell en shell de *terminal* | ●●○ | ●○○ | ●○○ | 20 min |
+| S2 | Intégrations fzf / starship / eza / yazi / direnv | ●●○ | ●○○ | ●●○ | 15 min |
+| B1 | `musique-import.nix` : shell sorti des chaînes | ●●● | ●●● | ●●○ | 2–3 soirées |
+| B2 | Pipelines `jq` → Nushell | ●●○ | ●●○ | ●●○ | 1 soirée |
+| B3 | `mqtt-clients.nix` → Nushell | ●○○ | ●○○ | ●○○ | 1 h |
+| D1 | Expérience Deno, en temps limité | ●○○ | ●●○ | ●●○ | ½ soirée |
+| O1 | `orchestrator.py` → Deno, Go ou Rust | ●●● | ●●● | ●●● | 1 semaine+ |
+| X1 | `gmail_cleanup.py` — à ne pas toucher | — | — | ●●● | — |
 
-gain
-
-effort
-
-risque
-
-· trois segments = élevé
+Légende : ●○○ faible · ●●○ moyen · ●●● élevé. Le risque de N1 et X1 est celui d'une perte silencieuse d'alertes ou de courrier, pas celui de l'exécution.
 
 Détail · les vagues sont une vraie séquence, pas un classement
 
-## Cinq vagues, dans l'ordre
+## Six vagues, dans l'ordre
 
 VAGUE 0
 
@@ -60,34 +54,42 @@ VAGUE 0
 
 P1
 
-gain
+gain ●●●
 
-effort
+effort ●○○
 
-risque
+risque ●○○
 
 #### Ignorer `target/` dans `.gitignore` *et* `.stignore`
 
-Aucun des deux fichiers ne l'ignore aujourd'hui, et le repo est répliqué entre le Mac et hyper par Syncthing. Le premier `cargo build` sur le Mac enverra plusieurs gigaoctets d'artefacts vers le serveur.
+Aucun des deux fichiers ne l'ignore aujourd'hui, et le repo est répliqué entre le Mac et hyper par Syncthing. Le premier `cargo build` (ou même `rust-analyzer`) sur le Mac enverra plusieurs gigaoctets d'artefacts vers le serveur.
 
 ```
-# .gitignore et .stignore
+# .gitignore — le motif git `target/` matche à toute profondeur
 target/
+```
+
+```
+# .stignore — attention, la syntaxe Syncthing diffère de git :
+# `target/` n'ignore que le CONTENU d'un dossier `target`, pas le dossier
+# lui-même ; `target` (sans slash) l'ignore entièrement, à toute profondeur.
+# `(?d)` l'autorise à être supprimé s'il bloque la suppression du parent.
+(?d)target
 ```
 
 **Pourquoi en premier :** c'est la seule action dont l'oubli coûte plus cher que son exécution.
 
 P2
 
-gain
+gain ●●○
 
-effort
+effort ●○○
 
-risque
+risque ●○○
 
 #### Ajouter la toolchain Rust au devshell
 
-`modules/flake/devshells.nix` ne porte aujourd'hui que `agenix-rekey`. Sans `cargo` ni `rust-analyzer` sous direnv, l'éditeur ne verra rien du crate.
+`modules/flake/devshells.nix` ne porte aujourd'hui que `agenix-rekey` (`devshells.nix:13`). Sans `cargo`/`rustc`/`clippy` sous direnv, rien ne compile hors Nix.
 
 ```
 packages = [
@@ -97,6 +99,14 @@ packages = [
 ];
 ```
 
+**Trois dépendances à ne pas oublier :**
+
+- **treefmt.** `modules/flake/formatters.nix` ne connaît que nixfmt, deadnix, statix et ruff : un `.rs` ne serait **jamais formaté** par `nix fmt`, que le hook jj pré-commit lance à chaque commit. Ajouter `programs.rustfmt.enable = true` (et garder ruff tant que `gmail_cleanup.py` est là).
+- **Toolchain épinglée.** `pkgs.cargo`/`pkgs.rustc` suivent nixpkgs-unstable : une montée de rustc casse le build sans prévenir. `fenix` ou `rust-overlay` fixent la version (un input de plus, à assumer).
+- **Le devshell est bash.** `nix develop` ne s'applique pas à Nushell : le PATH du devshell n'arrivera dans `nu` que par direnv + `programs.direnv.enableNushellIntegration`. Autrement dit, l'intégration direnv de S2 est un **prérequis de P2**, pas un bonus.
+
+Côté éditeur, `rust_analyzer` est déjà activé dans nixvim (`lsp.nix:44`) et le serveur est embarqué par nixvim : ce qui manque, ce sont les outils de CLI, pas le LSP.
+
 VAGUE 1
 
 ### Fondation — payer le coût de packaging une fois
@@ -105,42 +115,56 @@ VAGUE 1
 
 F1
 
-gain
+gain ●●●
 
-effort
+effort ●●○
 
-risque
+risque ●●○
 
 #### Le crate `homelab-tools`, in-repo et multi-call
 
 Un seul binaire, des sous-commandes, exposé exactement là où vivent déjà `gmail-cleanup` et `multi-agent-plan` : `perSystem.packages`, consommé via `inputs.self.packages.${system}`. C'est l'action structurante — tout le reste en dépend.
 
+**Layout à fixer :** le crate vit dans son propre dossier (`modules/features/tools/homelab-tools/`, avec `Cargo.toml`, `Cargo.lock` **commité**, `src/` et le fichier module) pour que le `fileset` reste local et qu'aucun `.nix` étranger ne soit aspiré au passage.
+
 ```
-# modules/features/tools/homelab-tools.nix
-packages.homelab-tools = pkgs.rustPlatform.buildRustPackage {
-  pname = "homelab-tools";
-  version = "0.1.0";
-  # Scope le src au seul crate : sinon toute modif d'un .nix
-  # du repo change le hash et relance une compilation complète.
-  src = lib.fileset.toSource {
-    root = ./.;
-    fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ];
+# modules/features/tools/homelab-tools/homelab-tools.nix
+perSystem =
+  { pkgs, lib, self', ... }:
+  {
+    packages.homelab-tools = pkgs.rustPlatform.buildRustPackage {
+      pname = "homelab-tools";
+      version = "0.1.0";
+      # Scope le src au seul crate : sinon toute modif d'un .nix
+      # du repo change le hash et relance une compilation complète.
+      src = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ];
+      };
+      cargoLock.lockFile = ./Cargo.lock;
+    };
+
+    # `nix flake check` ne construit que `checks`, jamais `packages` :
+    # sans cette ligne, les `cargo test` (doCheck = true par défaut)
+    # ne tourneraient qu'au déploiement. Corollaire : le check compile
+    # le crate, donc le premier `nix flake check` prend quelques minutes.
+    checks.homelab-tools = self'.packages.homelab-tools;
   };
-  cargoLock.lockFile = ./Cargo.lock;
-};
 ```
 
-**Deux bénéfices gratuits :** `cargoLock.lockFile` supprime le `vendorHash` à régénérer à la main, et `buildRustPackage` lance `cargo test` en `checkPhase` — les tests partent donc dans `nix flake check` sans le bricolage `runCommand` + `cp` que demandent les tests Python.
+**Bénéfices gratuits :** `cargoLock.lockFile` supprime le `vendorHash` à régénérer à la main (mais des dépendances git exigeraient des `outputHashes`), et `buildRustPackage` active `doCheck = true` — le `cargo test` fait partie de la construction. Piège à connaître : `nix flake check` ne construit **pas** les `packages`, seulement les `checks` ; sans l'alias ci-dessus, les tests ne partent qu'au `nh os switch`. Les tests Python, eux, ont besoin de leur `runCommand` dédié (`gmail-cleanup.nix:409`) parce qu'ils ne sont accrochés à aucune construction de paquet.
+
+**Definition of done :** `nix flake check` vert, `checks.homelab-tools` construit, `homelab-tools --help` disponible sur hyper après déploiement.
 
 **Le coût assumé :** pas de cache binaire. Le déploiement étant `ssh hyper 'nh os switch'`, la compilation se fait sur hyper, et `rustPlatform` recompile aussi les dépendances à chaque changement de source — une à trois minutes ajoutées au switch. Si ça gêne, `crane` (un input de plus) rend les recompilations incrémentales.
 
 F2
 
-gain
+gain ●●○
 
-effort
+effort ●●○
 
-risque
+risque ●●○
 
 #### Porter `freeleech-farmer.py` — le galop d'essai
 
@@ -150,6 +174,8 @@ C'est le bon premier portage parce que le risque est borné par construction : u
 
 **Ce que ça valide :** le pattern `fileset`, le temps de compilation réel sur hyper, le confort `clap`, et la bascule `ExecStart`. Assez gros pour être représentatif, assez petit pour être jeté si le pattern déplaît.
 
+**Definition of done :** deux cycles consécutifs sans écart d'ajouts ni de score de swarm face à la version Python, puis rollback testé (une ligne).
+
 VAGUE 2
 
 ### Le vrai gain — mettre le notifieur sous test
@@ -158,17 +184,17 @@ VAGUE 2
 
 N1
 
-gain
+gain ●●●
 
-effort
+effort ●●○
 
-risque
+risque ●●●
 
 #### `_ntfy.nix` → `homelab-tools ntfy`
 
-Le meilleur ratio gain/effort du repo. Environ 120 lignes de bash qui portent une logique que personne ne devrait écrire en shell : retry avec backoff, spool disque, rename atomique `.part` → `.msg`, sanitisation d'en-têtes HTTP. Zéro test, alors que tout ce code existe à cause d'un incident documenté — le 28 septembre 2026, l'alerte `cf-ddns` perdue parce que `ntfy-sh` n'écoutait pas encore.
+Le meilleur ratio gain/effort du repo. 115 lignes de bash (dont ~85 utiles) qui portent une logique que personne ne devrait écrire en shell : retry avec backoff, spool disque, rename atomique `.part` → `.msg`, sanitisation d'en-têtes HTTP. Zéro test, alors que tout ce code existe à cause d'un incident documenté — le 28 septembre 2026, l'alerte `cf-ddns` perdue parce que `ntfy-sh` n'écoutait pas encore.
 
-Et la surface de migration est petite : **5 modules consommateurs** seulement — `notification.nix`, `smartd.nix`, `restore-drill/lib.nix`, `musique-import.nix`, `gmail-cleanup.nix` — pour une poignée de sites d'appel. Un binaire garde la même forme d'invocation, donc chaque site change d'une ligne.
+Et la surface de migration est petite : **5 modules consommateurs** — `notification.nix`, `smartd.nix`, `restore-drill/lib.nix`, `musique-import.nix`, `gmail-cleanup.nix` — pour **huit sites d'appel** (4 dans `musique-import.nix`, 1 dans chacun des quatre autres). Un binaire garde la même forme d'invocation, donc chaque site change d'une ligne.
 
 ```
 # avant : source ${pushNtfy} puis une fonction shell
@@ -179,9 +205,15 @@ printf '%s' "$body" | homelab-tools ntfy \
   --topic backup-verify --title "Titre" --tags tags --priority 3
 ```
 
+**Deux variables à ne pas perdre :** `notification.nix:274-275` exporte `NTFY_CLICK` (le lien Grafana des alertes de service) et `NTFY_ACTIONS` (les boutons) avant l'appel, et `_ntfy.nix:43-47` les lit dans l'environnement. Le CLI ci-dessus les oublie — il faut les exposer en `--click`/`--actions` ou continuer de lire l'environnement, sinon les alertes perdent silencieusement leur lien. Bonne nouvelle : ce sont exactement les noms d'environnement reconnus par le CLI `ntfy` officiel.
+
+**Le contrat caché, c'est le drain.** `ntfy-spool-drain.service` (`notification.nix:315+`) rejoue les fichiers du spool — format `Topic:`, un header par ligne, ligne vide —, publie `ntfy_spool_pending`/`oldest_age`/`drain_timestamp` et une alerte feu au-delà de 15 minutes. Le portage doit garder le format **octet pour octet**, ou porter le drain aussi ; sinon trancher explicitement que le drain reste bash, mais alors N1 laisse derrière lui une partie de la logique. L'écriture doit rester possible pour un UID non-root (le drill postgres écrit dans le drop-box `1733`) et toujours retourner 0, spool raté compris.
+
 **Ce que le shell perd en chemin :** le contrat « `push_ntfy` doit toujours retourner 0 », qui fuit aujourd'hui dans chaque appelant parce qu'un notifieur qui tue son appelant serait pire qu'un message en retard. En Rust, c'est un type de retour, et le comportement de spool devient testable unitairement.
 
-**Comment dérisquer :** une régression ici est du type le plus coûteux — perte silencieuse d'alertes. Faire tourner les deux implémentations en parallèle une semaine, le binaire publiant en double vers un topic de test, et ne retirer le bash qu'après comparaison.
+**Les tests à écrire, précisément :** 4xx = échec (équivalent `curl -f`), sanitisation `\n`/`\r` des headers, rename atomique `.part` → `.msg`, spool illisible = perte bruyante, retour 0 systématique, somme des attentes ≈ 28 s < 90 s de `DefaultTimeoutStartSec`, UTF-8 (emoji, tirets longs) intact dans les headers, exécution sous un UID non-root.
+
+**Comment dérisquer :** une régression ici est du type le plus coûteux — perte silencieuse d'alertes. Mieux qu'une semaine de double-run manuel : un check Nix qui lance l'ancien bash et le nouveau binaire contre un stub HTTP et compare headers et octets du spool. Le transport, lui, est trivial — ntfy local en HTTP clair, donc pas de TLS : `ureq` suffit, voire déléguer l'encodage à `ntfy publish` (`pkgs.ntfy-sh` est déjà dans la fermeture, et son CLI accepte `--click`/`--actions`).
 
 VAGUE 3
 
@@ -191,11 +223,11 @@ VAGUE 3
 
 S1
 
-gain
+gain ●●○
 
-effort
+effort ●○○
 
-risque
+risque ●○○
 
 #### Nushell en shell de terminal, pas de login
 
@@ -212,17 +244,19 @@ default_shell = "nu";
 
 S2
 
-gain
+gain ●●○
 
-effort
+effort ●○○
 
-risque
+risque ●●○
 
 #### Rebrancher les intégrations, sans recopier les alias
 
-Tes cinq intégrations ont toutes un `enableNushellIntegration` dans ton home-manager : fzf, starship, eza, yazi, direnv — et devenv aussi. Rien à réécrire.
+Correction : tes cinq outils — fzf, starship, eza, yazi, direnv — ont tous une option `enableNushellIntegration` côté home-manager, mais **aucune n'est activée aujourd'hui**. Le repo utilise `enableFishIntegration = true` (`programs.nix:41-64`) et `modules/` ne contient aucune occurrence de `nushell` ; devenv n'est même pas un input du flake. Le travail réel est donc de basculer cinq options — pas rien.
 
-Deux pièges, en revanche. `programs.nushell.shellAliases` a un `default = { }` et **n'hérite pas** de `home.shellAliases` : rien ne se propage tout seul. Et surtout, ton alias `ls = "eza -1 -l --icons=auto …"` masquerait le `ls` de Nushell, qui renvoie une table filtrable — l'aliaser sur eza revient à éteindre la fonctionnalité centrale.
+C'est un point de dépendance, pas du confort : `nix develop` tombe en bash, donc sans `enableNushellIntegration` sur direnv, `cargo` (P2) n'apparaîtra jamais dans `nu`. L'intégration direnv est un **prérequis de P2**.
+
+Un piège, ensuite : `programs.nushell.shellAliases` a un `default = { }` et **n'hérite pas** de `home.shellAliases` — rien ne se propage tout seul, donc l'alias `ls = "eza -1 -l --icons=auto …"` (`programs.nix:72`) ne masquera pas le `ls` de Nushell tant que tu ne le recopies pas toi-même. Si tu recopies, exclus `ls` et `grep` : les builtins structurés valent mieux.
 
 ```
 programs.nushell.shellAliases = {
@@ -242,27 +276,29 @@ VAGUE 4
 
 B1
 
-gain
+gain ●●●
 
-effort
+effort ●●●
 
-risque
+risque ●●○
 
 #### Sortir le shell de `musique-import.nix` des chaînes Nix
 
-960 lignes, **33 des 73 échappements `''${` du repo**, six appels `jq`, du `curl`, sept sites `push_ntfy`. C'est le fichier qui concentre la douleur.
+960 lignes, **33 des 73 échappements `''${` du repo**, environ 7 invocations `jq`, du `curl`, **4 sites `push_ntfy`** (8 dans tout le repo). C'est le fichier qui concentre la douleur.
 
-De vrais fichiers `.sh` plus `pkgs.replaceVars` pour injecter les chemins du store : shellcheck voit enfin tout le script, l'éditeur retrouve le LSP et la coloration, et les échappements disparaissent. Aucun changement de comportement — c'est de la mécanique pure, donc sans risque, mais fastidieux.
+**Le piège d'objectif :** extraire vers de vrais fichiers `.sh` ne supprime pas le bash, ça le déplace — contraire à l'objectif « plus de bash ». La cible alignée est une réécriture **Nushell**, ou Rust pour les parties à état (marqueurs, découpage, décisions d'import). L'extraction `.sh` reste une étape 0 acceptable : elle élimine déjà les 33 échappements et rend shellcheck/LSP/coloration possibles, à condition de la porter ensuite.
 
-**Alternative :** réécrire ces scripts en Nushell plutôt que de les extraire. Gain supérieur, effort supérieur aussi — l'extraction est le choix pragmatique, la réécriture le choix ambitieux.
+Le packaging d'un script nu n'est pas `writeShellApplication` : nixpkgs fournit `writers.writeNu`/`writeNuBin`, qui lancent `nu --no-config-file` et n'ont **pas** de `runtimeInputs` — les dépendances passent par `makeWrapperArgs = [ "--prefix" "PATH" ":" "${lib.makeBinPath [ … ]}" ]`. À câbler une fois pour toutes en vague 4.
+
+Aucun changement de comportement attendu dans la version extraite ; la version Nushell doit se valider sur les mêmes sorties, y compris les marqueurs de `/var/lib/musique/prepared`.
 
 B2
 
-gain
+gain ●●○
 
-effort
+effort ●●○
 
-risque
+risque ●●○
 
 #### Les pipelines `jq` → Nushell
 
@@ -272,11 +308,11 @@ Nushell lit le JSON comme une table native — plus de `jq -r` suivi d'un `read`
 
 B3
 
-gain
+gain ●○○
 
-effort
+effort ●○○
 
-risque
+risque ●○○
 
 #### `mqtt-clients.nix` → Nushell
 
@@ -292,11 +328,11 @@ décider plus tard
 
 D1
 
-gain
+gain ●○○
 
-effort
+effort ●●○
 
-risque
+risque ●●○
 
 #### Une expérience Deno, en temps limité
 
@@ -306,23 +342,29 @@ Deno est à TypeScript ce que `pkgs.python3` + un fichier est à Python : un bin
 
 **La limite à connaître :** un import `jsr:` ou `npm:` télécharge au runtime et casse la pureté du sandbox. Rester sur les built-ins — `fetch`, `Deno.Command`, `Deno.openKv` — préserve le coût zéro qui fait tout l'intérêt.
 
+**Deuxième limite, décisive pour O1 :** Deno n'a pas de SQLite natif. `Deno.openKv` est un magasin clé-valeur, pas une base relationnelle, et `node:sqlite` est une couche de compatibilité Node encore jeune. Or `orchestrator.py` s'appuie sur `sqlite3` : soit un paquet npm (qui casse la pureté), soit une compatibilité à valider. À mettre dans la balance avant de trancher O1.
+
 O1
 
-gain
+gain ●●●
 
-effort
+effort ●●●
 
-risque
+risque ●●●
 
 #### `orchestrator.py` — après D1, pas avant
 
-1 768 lignes plus 2 000 de tests. De l'orchestration de sous-process concurrents avec `subprocess`, `threading` et `sqlite3` — le seul endroit du repo où TypeScript est franchement plus simple que Rust : `Deno.Command` et `await Promise.all` contre `tokio` et `JoinSet`.
+1 768 lignes plus 2 000 de tests. De l'orchestration de sous-process concurrents avec `subprocess`, `threading` et `sqlite3`.
+
+**Go est le candidat oublié pour ce cas précis.** `os/exec` + goroutines + `database/sql` (avec `modernc.org/sqlite`, pur Go) couvrent tout avec la stdlib, pour un coût de packaging équivalent (`buildGoModule` + `vendorHash` à regénérer) et une compilation nettement plus rapide que Rust, souvent d'un ordre de grandeur. Type system plus faible et binaire plus gros en échange — mais c'est le meilleur rapport simplicité/vitesse pour un orchestrateur de sous-process. À mettre dans D1, voire à lui substituer Deno.
+
+Rust reste l'autre option : `tokio` + `JoinSet` + `rusqlite`, plus verbeux mais cohérent avec le crate. Deno est franchement plus simple à écrire (`Deno.Command`, `await Promise.all`), mais butte sur l'absence de SQLite natif (voir D1).
 
 **Pourquoi attendre :** c'est de l'outillage de développement personnel, qui évolue encore. Le réécrire pendant qu'il bouge, c'est payer deux fois.
 
 X1
 
-risque
+risque ●●●
 
 #### `gmail_cleanup.py` — ne pas toucher
 
@@ -330,8 +372,30 @@ risque
 
 Mais le ratio est mauvais : plusieurs semaines de logique métier réécrites pour gagner un typage sur du code qui marche et qu'on ne modifie plus beaucoup. Le candidat suivant après F2, c'est N1 puis O1 — jamais celui-ci.
 
+## Alternatives examinées
+
+- **Go — le grand absent.** Même coût de packaging que Rust (`buildGoModule`, `vendorHash` à regénérer à chaque changement de dépendance), mais une compilation nettement plus rapide, souvent d'un ordre de grandeur — ce qui compte : sans cache binaire, chaque switch recompile le crate sur hyper. `os/exec`, `database/sql` (`modernc.org/sqlite`, pur Go), `net/http`, `encoding/xml` couvrent F2 et O1 sans dépendances tierces. Type system plus faible, binaire plus gros en échange. À évaluer sérieusement pour O1, et comme base possible du crate si la compilation devient pénible.
+- **Deno.** Bon candidat pour un script jetable, avec deux réserves nommées : les imports `jsr:`/`npm:` cassent la pureté du sandbox, et l'absence de SQLite natif pèse sur O1. D1 reste une expérience bornée.
+- **Écartés sans regret :** Nim, Zig, OCaml, Crystal — aucun ne change le rapport packaging/tests/expressivité par rapport à Rust, Go ou Nushell, et chacun serait un runtime de plus.
+
+## Outillage à câbler
+
+- `programs.rustfmt.enable = true` dans `formatters.nix` (P2) — sinon `nix fmt` et le hook jj ignorent les `.rs`.
+- Un formateur Nushell quand la vague 4 arrive : `topiary` (support nu) ou `nufmt`, à vérifier dans treefmt-nix.
+- `shellcheck`/`shfmt` si l'extraction `.sh` de B1 est faite : c'est ce qui justifie l'étape intermédiaire.
+- `fenix` ou `rust-overlay` pour épingler la toolchain (P2) ; `writers.writeNu` pour packager les scripts nu (B1).
+- Optionnel, seulement si le besoin se prouve : `cargo-nextest`, `cargo-deny`, `cargo-machete`, `sccache`. Pas de chaîne d'outils Rust complète pour cinq scripts.
+
+## Après le plan
+
+- **Python :** `gmail_cleanup.py` (3 828 lignes) reste, par choix assumé (X1). C'est le seul Python de production restant.
+- **Bash :** `musique-import.nix`, `_ntfy.nix` et `mqtt-clients.nix` traités, il reste ~30 lignes d'échappements `''${` dans `notification.nix` (dont le drain du spool, si N1 ne le porte pas), `qbittorrent.nix`, `cgroup-pressure.nix`, `gmail-cleanup.nix`, `restore-drill/lib.nix` et `vpn.nix`. Les 73 occurrences ne tomberont pas à zéro : juger le plan sur la disparition de la logique critique, pas sur un compteur.
+- **Runtimes :** bash + python aujourd'hui ; rust + nu après ; Deno (ou Go) seulement si D1 le justifie. Fish reste le shell de login (choix de S1).
+
 Ordre recommandé
 
-**P1***→***P2***→***F1***→***F2***→***N1***, avec***S1***+***S2***en parallèle quand l'envie prend ·***B3***pour juger Nushell, puis***B2***et***B1***·***D1***avant de trancher***O1**
+**P1***→***P2***→***F1***→***F2***→***N1***, avec***S1***+***S2***en parallèle quand l'envie prend ·***B3***pour juger Nushell, puis***B2***et***B1***·***D1***(Deno et Go) avant de trancher***O1***
 
-Les vagues 0 à 2 sont une chaîne : chaque action dépend de la précédente, et N1 est le point où l'investissement commence à rapporter — une logique critique sans test aujourd'hui, sous test demain. La vague 3 est détachable et se décide en vingt minutes. La vague 4 est un stock de dette à entamer quand `musique-import.nix` aura agacé une fois de trop.
+Les vagues 0 à 2 sont une chaîne : chaque action dépend de la précédente, et N1 est le point où l'investissement commence à rapporter — une logique critique sans test aujourd'hui, sous test demain. La vague 3 est détachable et se décide en vingt minutes. La vague 4 est un stock de dette à entamer quand `musique-import.nix` aura agacé une fois de trop. La vague 5 attend D1 pour trancher O1.
+
+**Si l'objectif premier est de ne plus écrire de bash** (et pas seulement de sortir du Nix), inverser l'ambition de B1 — réécriture Nushell plutôt qu'extraction `.sh` — et remonter la vague 4 après N1 : dans ce cas, un formateur nu et `writers.writeNu` deviennent des prérequis, pas des détails.
