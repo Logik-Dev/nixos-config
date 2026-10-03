@@ -33,6 +33,7 @@ let
       neovim
       gpu
       hardening
+      homelab-tools
       home-assistant
       node
       cgroup-pressure

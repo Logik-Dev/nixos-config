@@ -1,4 +1,5 @@
-_: {
+{ inputs, ... }:
+{
   flake.modules.nixos.freeleech-farmer =
     {
       config,
@@ -7,11 +8,7 @@ _: {
       ...
     }:
     let
-      farmer = pkgs.writeShellApplication {
-        name = "freeleech-farmer";
-        runtimeInputs = [ pkgs.python3 ];
-        text = "exec python3 ${./freeleech-farmer.py}";
-      };
+      farmer = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.homelab-tools;
     in
     {
       # Reuses the cross-seed secret (torznab URLs + qBittorrent credentials)
@@ -32,7 +29,7 @@ _: {
             User = "cross-seed";
             Group = "media";
             LoadCredential = "crossSeedSecret:${config.age.secrets."cross-seed-secrets.json".path}";
-            ExecStart = "${farmer}/bin/freeleech-farmer";
+            ExecStart = "${farmer}/bin/homelab-tools freeleech-farmer";
             Environment = [
               "FARMER_MAX_ADDS=15"
               "FARMER_MIN_SEEDERS=1"
