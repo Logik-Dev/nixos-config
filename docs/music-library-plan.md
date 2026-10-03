@@ -527,12 +527,38 @@ n'est pas anecdotique : dimensionner `musique-a-importer/` en conséquence (elle
 se vide quand `beet import -m` déplace les fichiers, puis le reaper purge le
 seed).
 
-**Faux positif d'auto-import** (M16) : un match « fort » erroné écrit les tags
-et déplace la file dans la bibliothèque. Correction :
-`beet-classique remove -a -d 'album:<nom>'` (`-d` efface aussi les fichiers de
-la bibliothèque) puis re-préparer depuis le seed si nécessaire
-(`sudo rm /var/lib/musique/prepared/<hash>` pour que `musique-prepare` le
-recopie) — tant que le reaper ne l'a pas purgé.
+**Fausse affectation / match erroné** (M16) : un match appliqué écrit les tags
+et déplace la file dans la bibliothèque. Procédure de **réaffectation** (testée
+le 2026-10-03 sur Mahler 2 : Blu-ray 2013 → Decca 466 992-2 de 2000) :
+
+1. **Trouver le bon release MusicBrainz** (navigateur) et noter son ID — dans
+   le menu beets, `i` (enter Id) accepte l'URL complète.
+2. **Supprimer l'album erroné** :
+   `beet-classique remove -a -d -f mb_albumid:<mauvais-id>` (ou
+   `album:<nom>`) ; `-d` efface **aussi les fichiers** de la bibliothèque.
+3. **Supprimer le marqueur** pour que la préparation soit rejouée :
+   `rm /var/lib/musique/prepared/<hash>` — le nom du marqueur est l'infohash
+   du torrent (lisible dans qBittorrent / `torrents/info?category=classique`).
+4. **Re-préparer depuis le seed** : `sudo systemctl start musique-prepare`
+   (recopie + split `image+.cue`). Le seed est intact tant que le reaper ne
+   l'a pas purgé (ratio < 2.0 et < 30 j). La passe auto-import qui suit
+   reskippe l'album (pas de match fort).
+5. **Ré-importer sur le bon release** :
+   `beet-classique import -S <release-mbid> -m "<dir de la file>"`, répondre
+   `a`. **Pas de `-q`** : `quiet_fallback: skip` sauterait un match non fort.
+   Équivalent interactif : `musique` → sélection → `i` → ID.
+6. **Pochette** : hors `imp()`, `fetchart` peut laisser `cover.jpg` en 0600 →
+   `chmod g+r` (vérif `sudo -u navidrome test -r`) ; sinon le oneshot
+   `beets-art-perms` la corrigera au boot.
+7. **Purger le fantôme Navidrome** : `PurgeMissing=full` ne s'applique qu'au
+   scan complet — UI (Settings → Scanner → Full scan) ou en CLI :
+   `sudo -u navidrome <bin navidrome> scan -f --datafolder /var/lib/navidrome
+   -c <config.json du store>` (chemins via `systemctl cat navidrome`) →
+   `Purged missing items: N`.
+
+Sans seed (reaper déjà passé), **ne pas** supprimer avec `-d` : la copie
+bibliothèque est la seule. Réimporter d'abord une copie de l'album avec `-S`,
+puis supprimer l'ancien.
 
 ### M8 — Automatisation du pipeline (WP5)
 
@@ -684,6 +710,8 @@ achats de téléchargements (Presto, eClassical, Qobuz, labels).
 | 2026-10-03 | Fix autoImport | **beets ne démarrait jamais dans `musique-prepare`** (543 `OSError: Read-only file system: '/var/empty/.config'` depuis le 2 oct. 13:48, sans alerte ni unité en échec). Cause double : (1) beets 2.13/confuse crée `~/.config` au bootstrap (même pour `--version`) alors que le user système `beets` avait `home=/var/empty`, RO sous `ProtectSystem=strict` → `users.users.beets.home = "/var/lib/musique"` (StateDirectory) ; (2) la bibliothèque manquait dans `ReadWritePaths` (l'échec suivant, une fois (1) corrigé : `beet import -m` écrit `beet.directory`) → ajoutée si `musique.autoImport` + tmpfiles `d` sur la racine ; `directory` extrait dans `lib/_beet-classique.nix` (plus de chemin dupliqué). **Garde-fou** : préflight `beet-classique --version`, `flock -E 42` (verrou occupé = report, pas une panne), compteur `importFailed` remonté en ntfy priorité `high` sur transition 0↔N via `/var/lib/musique/import-failed` — l'ancien `\|\| true` transformait la panne en simple « à corriger ». **Effet** : les 3 albums en file depuis le 1-2 oct. (Bruckner via slskd, Mahler + Max Richter via `musique add`) sont importés puis scannés par le watcher Navidrome. |
 
 | 2026-10-03 | Fix pochettes | **`cover.jpg` en 0600 → invisible dans Navidrome** (Mahler et Max Richter ; Bruckner OK car 664). Cause : `fetchart` + `beet import -m` → `album.set_art(copy=False)` → `beets.util.move` cross-device (`/tmp/beets` tmpfs → mergerfs) → repli `NamedTemporaryFile` (0600) + `copystat` ; Navidrome (`navidrome:media`) logue `Could not open cover art file ... permission denied` au service de l'image (le scan, lui, compte `imageCount=1`). Fix : sweep post-import `chmod g+r` des covers appartenant à l'importeur (`autoImportScript` et `imp()` dans `musique-import.nix`) + filet oneshot root `beets-art-perms` au boot (`beets.nix` ; la piste règle tmpfiles `z` a été écartée — testée, elle corrige Mahler mais saute Max Richter : systemd refuse de traverser un changement de propriétaire, « unsafe path transition ») ; vérif `sudo -u navidrome test -r` et journal navidrome. |
+
+| 2026-10-03 | Fix match | **Mauvais release MusicBrainz appliqué à Mahler 2** (Blu-ray Decca 2013 au lieu du Mehta/Wiener Philharmoniker 1975, Cotrubas/Ludwig). Correction : `beet-classique remove -a -d -f mb_albumid:1508b411…`, suppression du marqueur `/var/lib/musique/prepared/b9bf1e…`, `musique-prepare` (recopie + split du seed intact), ré-import ciblé `beet-classique import -S ecc1d5dc-5cba-4f4a-99fc-0f6dc86efa19 -m` (Decca Classics 466 992-2, 2000, 9 pistes, durées identiques au cue), `chmod g+r` de la pochette (import direct hors `imp()` → 600), puis purge du fantôme : `sudo -u navidrome navidrome scan -f --datafolder /var/lib/navidrome -c <config store>` → `Purged missing items: 9`. |
 
 ### 0.3 Corrections apportées en r4 (revue de l'implémentation)
 
