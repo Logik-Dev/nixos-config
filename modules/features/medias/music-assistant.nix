@@ -46,5 +46,25 @@ _: {
     };
 
     notify.services = [ "music-assistant" ];
+
+    # MA garde tout son état en SQLite : `manageService` (défaut) arrête puis
+    # redémarre le service autour du snapshot, pour une copie cohérente — à
+    # l'inverse de `home-assistant` (`manageService = false`), dont
+    # l'historique a migré vers Postgres.
+    backups.sources.music-assistant = {
+      # DynamicUser + StateDirectory : `/var/lib/music-assistant` n'est qu'un
+      # symlink, il faut viser le répertoire réel (`/var/lib/private/...`, cf.
+      # P0-2), sinon restic n'archive que le lien.
+      #
+      # `paths` alimente aussi `RequiresMountsFor` (storage/restic.nix:101) :
+      # inoffensif pour un chemin de la racine, mais c'est cette dépendance qui
+      # fait échouer franchement les sources sous `/mnt/*` quand un montage
+      # `nofail` manque.
+      paths = [ "/var/lib/private/music-assistant" ];
+      exclude = [
+        "cache"
+        "*.log"
+      ];
+    };
   };
 }
