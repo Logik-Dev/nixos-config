@@ -1,6 +1,7 @@
 # Plan — maîtrise des ressources sur hyper
 
-> Statut : C1, C3 et C5 déployés le 2026-09-28. C2 et C4 non entamés.
+> Statut : C1, C3 et C5 déployés le 2026-09-28. C2 **sans objet** (VM HA retirée
+> le 2026-10-03, ~15,6 G rendus). C4 non entamé.
 > Date : 2026-09-29 · **révision 4 (première relecture des mesures post-C3)**.
 > Portée : hôte `hyper` (i7-9700K, 62 GiB, zram 15,7 G, P4000 8 Go).
 > **Décision r3 : le chantier « cgroups/mémoire » des révisions 1-2 est abandonné
@@ -84,9 +85,10 @@ Pics de slices : `system.slice` 25,0 G · `machine.slice` 17,4 G · `user.slice`
 
 **Découverte — VM HA** : `Max memory = 15,6 G`, `hard_limit=unlimited`,
 2 vCPU. `dommemstat` : `rss=15,6 G` mais **`unused=15,1 G`** ⇒ l'hôte immobilise
-15,6 G pour une VM qui en utilise ~0,5 G, sans balloon actif. Le domaine est
-**impératif** : `hosts/hyper/libvirt.nix` n'active que `virtualisation.libvirtd`,
-le XML n'est pas dans le flake.
+15,6 G pour une VM qui en utilise ~0,5 G, sans balloon actif. Le domaine
+était **impératif** (le XML n'était pas dans le dépôt). **Sans objet depuis le
+2026-10-03** : la VM a été retirée avec son qcow2 (voir C2), les 15,6 G sont
+rendus.
 
 CPU : `nix-daemon` tourne en `CPUSchedulingPolicy=0` (OTHER),
 `IOSchedulingClass=2` (best-effort), `Nice=0` — soit **à égalité avec Jellyfin
@@ -271,6 +273,11 @@ première sauvegarde.
   autant sur le Storage Box. Nettoyage à faire, même esprit que C1.
 
 ### C2 — VM Home Assistant : 15,6 G → 4 G
+
+> **Sans objet depuis le 2026-10-03.** La VM a été retirée (domaine + qcow2,
+> après archivage compressé hors hyper) au titre du lot D du dossier HA
+> (`docs/home-assistant-nix-plan.md`) : les ~15,6 G sont rendus **intégralement**
+> et `libvirtd` n'est plus actif. Conservé ci-dessous comme trace de l'audit.
 
 Gain : ~11 G rendus, aucun cgroup, réversible.
 
@@ -477,7 +484,7 @@ sur la base d'un incident réel et de chiffres à jour, pas d'un pronostic.
 |---|---|---|
 | 1 | **C5** (fil-piège d'alertes seul) — **déployé** (2026-09-28) | 3 alertes ajoutées (`HostOOMKill`, `MemoryStallSustained`, `IoStallSustained`), validées par `promtool` au build. La 4ᵉ (`HostMemoryAvailableLow`) a été **abandonnée** : `HighMemoryPressure` couvrait déjà le seuil `MemAvailable` |
 | 2 | **C1** (hygiène de sauvegarde) — **déployé** (2026-09-28) | Excludes en place sur adguard/jellyfin/radarr/sonarr/prowlarr + `querylog.interval = "7d"`. Reste à vérifier après une nuit : `restic stats` en baisse, pic mémoire adguard effondré, **restauration testée** pour chaque source modifiée |
-| 3 | **C2** (VM HA) | `dommemstat unused > 2 G`, HA + add-ons OK, ~11 G rendus sur l'hôte |
+| 3 | ~~**C2** (VM HA)~~ **sans objet** : VM retirée le 2026-10-03 | — (~15,6 G rendus) |
 | 4a | **C3** (priorité batch) — **déployé** (2026-09-28) | `io-scheduler.nix` (BFQ sur les 5 rotatifs + `boot.kernelModules`), `nix-daemon` en `CPUSchedulingPolicy=idle` / `IOSchedulingClass=best-effort` prio 7, jobs restic en `Nice=19` + `batch` + `IOSchedulingClass=idle` ; rotatifs basculés à chaud. Porte de sortie **remplacée en r4** (R8) : `rate(cgroup_pressure_io_waiting_seconds_total[10m])` en baisse sur jellyfin/postgresql/immich pendant 10 h-12 h **et** en hausse sur `snapraid-sync.service`, sur ≥ 7 jours. Bloqué par C4 : sans fenêtre déterministe, les nuits ne sont pas comparables |
 | 4b | **C4** (sérialisation de la fenêtre) | aucune fenêtre batch allongée au point de déborder |
 | 5 | **C5** volet protecteur (`MemoryMin`, `ManagedOOMPreference`, `OOMScoreAdjust`) | `systemctl show <unit> -p MemoryMin -p ManagedOOMPreference` conforme |
@@ -578,10 +585,6 @@ systemd-cgtop -m ; oomctl
 
 # IO : vérifier qu'un levier existe avant de le poser
 cat /sys/block/{nvme0n1,sda}/queue/scheduler
-
-# VM HA
-virsh -c qemu:///system dommemstat home-assistant
-virsh -c qemu:///system dumpxml home-assistant | grep -A2 memballoon
 ```
 
 ## Références internes
@@ -589,7 +592,7 @@ virsh -c qemu:///system dumpxml home-assistant | grep -A2 memballoon
 - `modules/features/networking/adguard.nix:62-72` (source adguard, C1)
 - `modules/features/storage/restic.nix:79-83` (timers, C4)
 - `modules/features/system/nix.nix` (nix-daemon, C3)
-- `modules/hosts/hyper/libvirt.nix` (domaine HA impératif — gap déclaratif, C2)
+- `docs/home-assistant-nix-plan.md` (lot D — retrait de la VM HAOS, 2026-10-03)
 - `modules/hosts/hyper/snapraid.nix` (plus gros consommateur batch)
 - `modules/features/security/hardening.nix:11-21` (zram, commentaire à corriger)
 - `modules/features/downloads/vpn.nix` (pattern netns / FAC-5)

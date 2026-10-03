@@ -284,7 +284,7 @@ Ce qui le compense, et qui n'existe pas dans la VM :
 HA passerait de 192.168.21.181 (VM) à l'hôte :
 
 - `traefik.services.hass.host`, aujourd'hui figé sur l'IP de la VM
-  (`hosts/hyper/libvirt.nix`) → `127.0.0.1` ;
+  (`192.168.21.181`) → `127.0.0.1` ;
 - tout appareil configuré avec l'URL de HA, les webhooks externes, les ponts
   HomeKit/Alexa/Google, les intégrations à *callback* ;
 - les 3 entrées `mobile_app` (téléphones) et l'intégration `cloud` ;
@@ -429,6 +429,9 @@ strict nécessaire) et le durcissement systemd, absent d'un conteneur rootful.
     `mqtt`, ni route Traefik, ni écoute hors loopback, les deux peuvent tourner
     côte à côte sans risque.
 11. **Rollback** : garder le qcow2 au moins un mois, VM définie mais arrêtée.
+    **Clos le 2026-10-03** : qcow2 archivé compressé hors hyper puis supprimé
+    avec le domaine ; le repli passe désormais par la restauration de l'archive
+    (`docs/legacy-haos/README.md`).
 
 Corriger au passage `mealie: auth_failed` (§1.3) — indépendant, mais autant le voir
 réglé avant de changer de socle.
@@ -638,7 +641,7 @@ Deux gestes à ne pas oublier au même moment :
 - `backups.sources.home-assistant` est **déjà en place** depuis B0, rien à faire. C'est ici, et seulement ici, que la propriété
 des appareils change de main.
 
-### Lot D — le retrait · *moitié faite le 2026-09-30*
+### Lot D — le retrait · *fait le 2026-10-03*
 
 **Fait :**
 
@@ -650,14 +653,21 @@ des appareils change de main.
   courtier — c'est-à-dire que la pathologie de P0-9 ne se reproduit pas, et
   MON-11 l'aurait signalée sinon ;
 - **route Traefik `hass` retirée** : elle pointait sur la VM morte et renvoyait
-  502 sur un endpoint public. `ha.hyper.logikdev.fr` sert l'instance native.
+  502 sur un endpoint public. `ha.hyper.logikdev.fr` sert l'instance native ;
+- **qcow2 archivé compressé hors hyper** (2026-10-03) avant toute suppression —
+  seule copie de l'état complet, avec la NVRAM et le XML du domaine. Détail et
+  empreinte : `docs/legacy-haos/README.md` ;
+- **VM retirée le 2026-10-03** (`virsh undefine --remove-all-storage --nvram`,
+  après vérification qu'aucun autre domaine n'utilisait libvirt) et
+  **`libvirtd` désactivé** (`hosts/hyper/libvirt.nix` supprimé, groupe `libvirtd`
+  compris ; `kvm-intel` conservé pour les VM jetables de test réseau). Retrait
+  exécuté **par anticipation sur le délai de recul d'un mois** (2026-10-29), sur
+  décision explicite : l'archive rend le repli possible sans garder le domaine
+  défini.
 
-**Reste :** supprimer le qcow2 après un mois de recul (soit à partir du
-2026-10-29), et retirer `virtualisation.libvirtd` si plus rien ne l'utilise.
-
-**Procédure de repli tant que le qcow2 existe** : redéclarer la route `hass`,
-démarrer le domaine — et surtout **retirer l'intégration MQTT du natif d'abord**,
-sans quoi deux HA commanderaient chaque appareil deux fois.
+**Procédure de repli** : restaurer l'archive (réinstaller `libvirt`, décompresser
+le qcow2, `virsh define` le XML) — et surtout **retirer l'intégration MQTT du
+natif d'abord**, sans quoi deux HA commanderaient chaque appareil deux fois.
 
 ### Ce que la décision « repartir de zéro » a retiré du dossier
 
@@ -1267,7 +1277,8 @@ fois n'apprend rien.
 
 ## Références internes
 
-- `modules/hosts/hyper/libvirt.nix` (domaine impératif, `traefik.services.hass`)
+- `docs/legacy-haos/` (YAML du `/config` de la VM, archive) — pointeur vers
+  l'archive qcow2 compressée hors hyper
 - `modules/features/medias/rankoder.nix` (service piloté par 5 automatisations HA)
 - `modules/features/networking/mqtt/zigbee2mqtt.nix` (gabarit : domotique déjà déclarative)
 - `docs/resource-control-plan.md` §2.5 et C2 (sauvegardes, dimensionnement VM)

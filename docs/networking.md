@@ -87,8 +87,9 @@ exposées à Prometheus (exporter `fail2ban`, port 9191).
 - Listener `1883` **lié au loopback** (`address = "127.0.0.1"`) et **aucun port
   ouvert** depuis le 2026-09-30 : les trois clients — zigbee2mqtt, rankoder et
   Home Assistant **natif** — vivent tous sur l'hôte. La VM HAOS était le seul
-  client distant ; elle est arrêtée. Le bind restreint double la fermeture du
-  pare-feu : si une règle disparaissait, le courtier resterait injoignable.
+  client distant ; elle a été retirée le 2026-10-03. Le bind restreint double la
+  fermeture du pare-feu : si une règle disparaissait, le courtier resterait
+  injoignable.
 - Auth obligatoire (pas d'anonyme). Comptes : `zigbee2mqtt` (ACL
   `readwrite zigbee2mqtt/#`), `homeassistant` (partagé avec rankoder, ACL
   `readwrite #`). Mot de passe dans agenix.
@@ -163,7 +164,9 @@ Sauvegarde via les `.unf` auto (copie live, contrôleur non arrêté).
 
 - `management` — IP statique `192.168.10.100/24`, GW `192.168.10.1`.
 - `vms` — trunks VLAN 21/100/200.
-- `br-iot` — bridge sur vlan21, `192.168.21.241/24` (Home Assistant VM).
+- `br-iot` — bridge sur vlan21, `192.168.21.241/24` (patte IoT de HA et Music
+  Assistant natifs ; la VM HAOS, dernier invité du bridge, a été retirée le
+  2026-10-03).
 - NetworkManager désactivé sur hyper.
 
 **Filtrage inter-VLAN** (`hosts/hyper/inter-vlan-firewall.nix`, SEC-14) :
@@ -181,10 +184,11 @@ Tailscale), et la règle est **IPv4 seulement** (aucune route IPv6 sur hyper hor
 `tailscale0`). Détail et sondes de vérification :
 [security.md](security.md#routage-inter-vlan-filtré-sec-14--corrigé).
 
-Noter enfin que `br_netfilter` n'est pas chargé : le trafic **bridgé** vers la VM
-(`vnet0`) ne traverse aucune règle, le port 8123 de Home Assistant reste donc
-joignable sans filtre depuis vlan21 — c'est intrinsèque au bridge, et ça se
-referme avec la migration de HA en natif.
+Noter enfin que `br_netfilter` n'est pas chargé : le trafic **bridgé** ne
+traverse aucune règle. C'était le cas de la VM HAOS (`vnet0`), retirée le
+2026-10-03 ; le constat resterait vrai pour tout futur invité posé sur `br-iot`.
+Le port 8123 de HA natif, lui, est ouvert par l'INPUT **sur `br-iot`
+seulement**.
 
 ## Hetzner Storage Box
 

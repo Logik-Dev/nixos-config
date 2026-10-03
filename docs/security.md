@@ -33,7 +33,7 @@ suivre une redirection forward-auth :
 - **Immich** (`medias/immich.nix`) — apps mobile/desktop, bind loopback.
 - **Jellyfin** (`medias/jellyfin.nix`) — clients TV/apps.
 - **Vaultwarden** (`security/vaultwarden.nix`) — clients Bitwarden ; `SIGNUPS_ALLOWED=false`.
-- **Home Assistant** (`hosts/hyper/libvirt.nix`, VM `192.168.21.181`) — auth propre.
+- **Home Assistant** (natif, `features/home/home-assistant.nix`) — auth propre.
 - **Music Assistant** (`medias/music-assistant.nix`) — auth propre ; UI/API en
   loopback derrière Traefik, mais flux (`8097`) et découverte (mDNS/SSDP)
   joignables **uniquement depuis `br-iot`** par les Sonos.
@@ -93,9 +93,11 @@ des ACL Tailscale (`docs/tailscale-acl.md`), pas du pare-feu de l'hôte.
 
 Deux autres constats du même audit :
 
-- **`br_netfilter` n'est pas chargé** : le trafic *bridgé* sur `br-iot` (donc
-  vers la VM Home Assistant, `vnet0`) ne traverse aucune règle iptables. Le port
-  8123 de HA est joignable sans filtre depuis n'importe quel objet de vlan21.
+- **`br_netfilter` n'est pas chargé** : le trafic *bridgé* sur `br-iot` ne
+  traverse aucune règle iptables. C'était le cas de la VM HAOS (`vnet0`), retirée
+  le 2026-10-03 ; le constat resterait vrai pour tout futur invité posé sur le
+  bridge (VM jetable de test réseau). Le 8123 de HA **natif** est, lui, filtré
+  par l'INPUT et ouvert sur `br-iot` seulement.
 - Ce n'est **pas** un argument pour sortir Home Assistant du VLAN IoT : HA doit
   par fonction parler au segment non fiable (voir
   `docs/home-assistant-nix-plan.md` §3.2).
