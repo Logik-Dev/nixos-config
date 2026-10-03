@@ -1,6 +1,9 @@
 { pkgs }:
 let
   stateDir = "/mnt/ultra/beets-classique";
+  # Cible des imports (`beet import -m`). Exportée pour que `musique-prepare`
+  # l'ouvre en `ReadWritePaths` (ProtectSystem=strict) sans dupliquer le chemin.
+  directory = "/mnt/storage/medias/musique/classique";
   library = "${stateDir}/library.db";
   # Hors de `backups.sources.beets` : un log qui grossit à chaque import
   # gonflerait chaque snapshot restic.
@@ -10,7 +13,7 @@ let
   lock = "${stateDir}/.import.lock";
 
   config = pkgs.writeText "beets-classique.yaml" ''
-    directory: /mnt/storage/medias/musique/classique
+    directory: ${directory}
     library: ${library}
 
     import:
@@ -49,6 +52,7 @@ in
   inherit
     config
     package
+    directory
     library
     log
     lock

@@ -156,24 +156,50 @@ _: {
       # classique s'apparie mal, activer après mesure du taux de match (WP5).
       # Les albums restés en file après la tentative (`skipped`) sont comptés
       # « à corriger » dans la notification ntfy (transition seulement).
+      # Un échec de beets (bootstrap, config) n'est PAS un simple skip : il est
+      # compté par `importFailed` et remonté en ntfy (transition 0↔N) — un
+      # `|| true` muet avait laissé l'auto-import mort 2 jours (543 tracebacks).
       autoImportScript = lib.optionalString config.musique.autoImport ''
-        for dir in ${queue}/*/; do
-          [ -d "$dir" ] || continue
-          [ -z "$(find "$dir" -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) -print -quit)" ] && continue
-          autoTried=$((autoTried + 1))
-          flat=""
-          [ -z "$(find "$dir" -maxdepth 1 -type f -iname '*.flac' -print -quit)" ] \
-            && [ -n "$(find "$dir" -mindepth 2 -type f -iname '*.flac' -print -quit)" ] && flat="--flat"
-          # -i (incrémental) : beets mémorise les dossiers déjà vus/sautés → pas de
-          # requêtes MusicBrainz ni de réimport en boucle à chaque passe.
-          flock -w 5 "${beet.lock}" "${beet.package}/bin/beet-classique" import -i -q $flat -m "$dir" || true
-          if [ -z "$(find "$dir" -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) -print -quit)" ]; then
-            dest="${sources}/$(basename "$dir")"; [ -e "$dest" ] && dest="$dest-$(date +%s)"
-            mv -T "$dir" "$dest"             # résidus seuls : jamais rm
-          else
-            skipped=$((skipped + 1))         # audio toujours là : à corriger via `musique`
-          fi
-        done
+        importFailed=0
+        if ! "${beet.package}/bin/beet-classique" --version >/dev/null 2>&1; then
+          echo "beets ne démarre pas (HOME/config) — import auto suspendu" >&2
+          importFailed=1
+        else
+          for dir in ${queue}/*/; do
+            [ -d "$dir" ] || continue
+            [ -z "$(find "$dir" -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) -print -quit)" ] && continue
+            autoTried=$((autoTried + 1))
+            flat=""
+            [ -z "$(find "$dir" -maxdepth 1 -type f -iname '*.flac' -print -quit)" ] \
+              && [ -n "$(find "$dir" -mindepth 2 -type f -iname '*.flac' -print -quit)" ] && flat="--flat"
+            # -i (incrémental) : beets mémorise les dossiers déjà vus/sautés → pas de
+            # requêtes MusicBrainz ni de réimport en boucle à chaque passe.
+            # `flock -E 42` : un verrou occupé (import interactif en cours) est un
+            # report, pas une panne — seul un autre code non nul compte en échec.
+            st=0
+            flock -E 42 -w 5 "${beet.lock}" "${beet.package}/bin/beet-classique" import -i -q $flat -m "$dir" || st=$?
+            if [ "$st" -eq 42 ]; then
+              echo "import déjà en cours (verrou), reporté : $(basename "$dir")"
+            elif [ "$st" -ne 0 ]; then
+              echo "échec import (code $st) : $(basename "$dir")" >&2
+              importFailed=$((importFailed + 1))
+            fi
+            if [ -z "$(find "$dir" -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) -print -quit)" ]; then
+              dest="${sources}/$(basename "$dir")"; [ -e "$dest" ] && dest="$dest-$(date +%s)"
+              mv -T "$dir" "$dest"             # résidus seuls : jamais rm
+            else
+              skipped=$((skipped + 1))         # audio toujours là : à corriger via `musique`
+            fi
+          done
+        fi
+
+        # fetchart + `import -m` : l'image vient de /tmp (autre FS) et le repli
+        # cross-device de `beets.util.move` la dépose en 0600 → Navidrome
+        # (`navidrome:media`) ne peut pas la lire. Chaque importeur ne peut
+        # chmod que ses propres fichiers ; la règle tmpfiles de `beets.nix`
+        # rattrape le reste au boot.
+        find "${beet.directory}" -type f -name 'cover.*' -user "$(id -un)" \
+          ! -perm -040 -exec chmod g+r {} + 2>/dev/null || true
       '';
 
       # Passe slskd : SEULS des fichiers récents comptent (un reste abandonné ne
@@ -481,6 +507,13 @@ _: {
         users.users.beets = {
           isSystemUser = true;
           group = "media";
+          # beets 2.13 (confuse) crée `~/.config` au bootstrap de la config, même
+          # pour `beet --version`. Avec le home système par défaut (`/var/empty`)
+          # sous `ProtectSystem=strict`, chaque passe échouait avant l'import
+          # (`OSError: Read-only file system`) en restant comptée « à corriger »,
+          # sans alerte. `StateDirectory=musique` crée ce dossier et le rend
+          # inscriptible (couvre aussi `~/.cache`).
+          home = "/var/lib/musique";
         };
 
         systemd.tmpfiles.rules = [
@@ -492,6 +525,9 @@ _: {
           # Cible de la catégorie qBittorrent `classique` : AutoTMM est off,
           # c'est le savepath posé par `musique add` qui décide (P24).
           "d ${torrentDir} 2775 logikdev media - -"
+          # Bibliothèque beets : doit exister pour être ouverte en ReadWritePaths
+          # par `musique-prepare` (et pour le MusicFolder de Navidrome).
+          "d ${beet.directory} 2775 logikdev media - -"
         ];
 
         systemd.services.musique-prepare = {
@@ -537,6 +573,10 @@ _: {
               beet.stateDir
               "/var/log/beets-classique"
             ]
+            # `beet import -m` écrit la bibliothèque : sans cette entrée,
+            # ProtectSystem=strict la garde en lecture seule (échec à chaque
+            # passe, fichiers jamais déplacés).
+            ++ lib.optional config.musique.autoImport beet.directory
             ++ lib.optionals slskdCfg.enable [ downloads ];
           }
           // lib.optionalAttrs hasMusiqueSecret {
@@ -552,7 +592,7 @@ _: {
             tpl='{{printf .Input.TrackNumberFmt .Track.Number}} - {{.Track.Title | Elem}}'
             ${qbtHelpers}
 
-            prepared=0; failed=0; autoTried=0; skipped=0
+            prepared=0; failed=0; autoTried=0; skipped=0; importFailed=0
 
             ${slskdPass}
 
@@ -566,11 +606,18 @@ _: {
             state=/var/lib/musique/pending; prev="$(cat "$state" 2>/dev/null || true)"
             printf '%s\n' "$pending" > "$state"
 
-            if [ "$prepared" -gt 0 ] || [ "$failed" -gt 0 ] || [ "$pending" != "$prev" ]; then
+            # Même logique de transition pour les échecs d'import beets (0↔N) :
+            # une alerte à la casse, une au rétablissement, pas de rappel 5 min.
+            failedState=/var/lib/musique/import-failed
+            failedPrev="$(cat "$failedState" 2>/dev/null || echo 0)"
+            printf '%s\n' "$importFailed" > "$failedState"
+
+            if [ "$prepared" -gt 0 ] || [ "$failed" -gt 0 ] || [ "$pending" != "$prev" ] || [ "$importFailed" != "$failedPrev" ]; then
               source ${pushNtfy}
               export NTFY_CLICK="https://navidrome.hyper.logikdev.fr"
-              prio=default; [ "$failed" -gt 0 ] && prio=high
-              printf '%s' "$prepared préparé(s) (slskd+torrents), $((autoTried - skipped)) importé(s), $skipped à corriger, $failed échec(s) — lancer « musique »." \
+              prio=default
+              if [ "$failed" -gt 0 ] || [ "$importFailed" -gt 0 ]; then prio=high; fi
+              printf '%s' "$prepared préparé(s) (slskd+torrents), $((autoTried - skipped)) importé(s), $skipped à corriger, $failed échec(s) de préparation, $importFailed échec(s) d'import — lancer « musique »." \
                 | push_ntfy musique "🎼 Musique classique" musical_note "$prio" || true
             fi
             exit 0
@@ -666,6 +713,11 @@ _: {
                   dest="${sources}/$(basename "$album")"; [ -e "$dest" ] && dest="$dest-$(date +%s)"
                   mv -T "$album" "$dest"    # résidus (nfo, jpg) ; jamais rm
                 fi
+                # fetchart + `-m` : cover.jpg en 0600 (repli cross-device de
+                # `beets.util.move`) → Navidrome (`navidrome:media`) ne peut pas
+                # la lire. Ne chmod que les fichiers de l'importeur courant.
+                find "${beet.directory}" -type f -name 'cover.*' -user "$(id -un)" \
+                  ! -perm -040 -exec chmod g+r {} + 2>/dev/null || true
               }
 
               ${qbtHelpers}
