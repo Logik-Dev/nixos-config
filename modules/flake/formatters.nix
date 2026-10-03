@@ -13,6 +13,7 @@
         programs.deadnix.enable = true;
         programs.statix.enable = true;
         programs.ruff.enable = true;
+        programs.rustfmt.enable = true;
         # ruff 0.16 active 413 règles par défaut, dont DTZ/PLW/S qui échouent
         # sur des scripts préexistants ; on cible le jeu classique E4/E7/E9/F.
         settings.formatter.ruff-check.options = [ "--select=E4,E7,E9,F" ];

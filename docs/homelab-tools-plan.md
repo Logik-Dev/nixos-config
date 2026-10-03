@@ -32,7 +32,7 @@ Vue d'ensemble
 | F2 | `freeleech-farmer.py` → Rust | ●●○ | ●●○ | ●●○ | 1 soirée |
 | N1 | `_ntfy.nix` → sous-commande `ntfy` | ●●● | ●●○ | ●●● | 1–2 soirées |
 | S1 | Nushell en shell de *terminal* | ●●○ | ●○○ | ●○○ | 20 min |
-| S2 | Intégrations fzf / starship / eza / yazi / direnv | ●●○ | ●○○ | ●●○ | 15 min |
+| S2 | Intégrations nushell : eza off, `ls`/`grep` rendus à fish | ●●○ | ●○○ | ●●○ | 15 min |
 | B1 | `musique-import.nix` : shell sorti des chaînes | ●●● | ●●● | ●●○ | 2–3 soirées |
 | B2 | Pipelines `jq` → Nushell | ●●○ | ●●○ | ●●○ | 1 soirée |
 | B3 | `mqtt-clients.nix` → Nushell | ●○○ | ●○○ | ●○○ | 1 h |
@@ -252,17 +252,21 @@ risque ●●○
 
 #### Rebrancher les intégrations, sans recopier les alias
 
-Correction : tes cinq outils — fzf, starship, eza, yazi, direnv — ont tous une option `enableNushellIntegration` côté home-manager, mais **aucune n'est activée aujourd'hui**. Le repo utilise `enableFishIntegration = true` (`programs.nix:41-64`) et `modules/` ne contient aucune occurrence de `nushell` ; devenv n'est même pas un input du flake. Le travail réel est donc de basculer cinq options — pas rien.
+Correction (vérifiée sur le rev home-manager réellement utilisé) : les cinq outils — fzf, starship, eza, yazi, direnv — ont bien une option `enableNushellIntegration`, et **toutes s'activent par défaut** dès que `programs.nushell.enable = true` : leur défaut suit `home.shell.enableNushellIntegration`, lui-même piloté par `home.shell.enableShellIntegration = true`. Rien à basculer ; le travail réel est ailleurs.
 
-C'est un point de dépendance, pas du confort : `nix develop` tombe en bash, donc sans `enableNushellIntegration` sur direnv, `cargo` (P2) n'apparaîtra jamais dans `nu`. L'intégration direnv est un **prérequis de P2**.
+**eza est la première exception :** son intégration aliase `ls → eza`, or les builtins structurés valent mieux → `programs.eza.enableNushellIntegration = false`, et on recopie seulement `ll`/`la`/`lt` dans `programs.nushell.shellAliases`.
 
-Un piège, ensuite : `programs.nushell.shellAliases` a un `default = { }` et **n'hérite pas** de `home.shellAliases` — rien ne se propage tout seul, donc l'alias `ls = "eza -1 -l --icons=auto …"` (`programs.nix:72`) ne masquera pas le `ls` de Nushell tant que tu ne le recopies pas toi-même. Si tu recopies, exclus `ls` et `grep` : les builtins structurés valent mieux.
+**`ls`/`grep` sont la seconde, et le vrai piège :** home-manager **pont** `home.shellAliases` vers nushell (`home-environment.nix` : `programs.nushell.shellAliases = cfg.shellAliases`), contrairement à ce qu'on croyait. Tant que `ls = "eza …"` et `grep = "rg"` vivent dans `home.shellAliases`, ils masquent les builtins de `nu` quoi qu'on fasse. Il faut les déplacer vers `programs.fish.shellAliases` : fish garde ses alias, `nu` retrouve ses builtins.
+
+C'est un point de dépendance, pas du confort : `nix develop` tombe en bash ; l'intégration direnv nushell étant active par défaut, `cargo` (P2) apparaît dans `nu` sans ligne supplémentaire.
 
 ```
 programs.nushell.shellAliases = {
-  cat = "bat"; htop = "btop"; nos = "nh os switch";
   # ls et grep délibérément absents : les builtins structurés
   # de nushell valent mieux. `ls | where size > 100mb`
+  ll = "eza -1 -l --icons=auto --group-directories-first";
+  la = "eza -1 -l --icons=auto --group-directories-first -a";
+  lt = "eza --tree --icons=auto --group-directories-first";
 };
 ```
 
@@ -399,3 +403,15 @@ Ordre recommandé
 Les vagues 0 à 2 sont une chaîne : chaque action dépend de la précédente, et N1 est le point où l'investissement commence à rapporter — une logique critique sans test aujourd'hui, sous test demain. La vague 3 est détachable et se décide en vingt minutes. La vague 4 est un stock de dette à entamer quand `musique-import.nix` aura agacé une fois de trop. La vague 5 attend D1 pour trancher O1.
 
 **Si l'objectif premier est de ne plus écrire de bash** (et pas seulement de sortir du Nix), inverser l'ambition de B1 — réécriture Nushell plutôt qu'extraction `.sh` — et remonter la vague 4 après N1 : dans ce cas, un formateur nu et `writers.writeNu` deviennent des prérequis, pas des détails.
+
+## Journal
+
+### 2026-10-03 — Session 1 : vagues 0 et 3
+
+- **P1 fait** — `target/` dans `.gitignore`, `(?d)target` dans `.stignore`.
+- **P2 fait** — `cargo`/`rustc`/`clippy`/`rustfmt`/`rust-analyzer` dans le devshell (`modules/flake/devshells.nix`), `programs.rustfmt.enable` dans `formatters.nix`. Toolchain nixpkgs, pin reporté. Vérifié : cargo 1.97.0 / rustc 1.97.1 dans `nix develop`.
+- **S1 fait** — alacritty (`terminal.shell`) et zellij (`default_shell`) passent à `nu` ; fish reste le shell de login.
+- **S2 fait** — `modules/features/shell/nushell.nix` : `programs.nushell.enable` + `ll`/`la`/`lt`. Les intégrations nushell (fzf, starship, yazi, direnv) s'activent **par défaut** via `home.shell.enableShellIntegration` — rien à basculer. `programs.eza.enableNushellIntegration = false` pour garder le builtin `ls`.
+- **Correction du plan** — le rev home-manager réellement utilisé (`home-manager_2`, pas le transitif d'agenix) a bien `enableNushellIntegration` sur les cinq outils, fzf compris, et **ponte `home.shellAliases` vers nushell**. D'où deux déplacements vers `programs.fish.shellAliases` : `ls`/`lsa`/`grep` et `nrs` (`$FLAKE`, invalide en nu). Le § S2 a été réécrit ; pas d'autoload fzf manuel.
+- **Piège consigné dans AGENTS.md** — nix-direnv ne surveille que `flake.nix`/`flake.lock`/`devshell.toml` : après une édition de `devshells.nix`, le cache `.direnv/flake-profile-*` reste périmé sans message (`cargo` absent de `nu`). Forcer avec `.direnv/bin/nix-direnv-reload`.
+- **Reste** — F1 (crate `homelab-tools` + alias `checks`), puis F2 et N1.

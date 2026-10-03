@@ -11,7 +11,7 @@ _: {
         theme = "tokyo_night";
         settings = {
           font.normal.family = "FiraCode Nerd Font";
-          terminal.shell = "${pkgs.fish}/bin/fish";
+          terminal.shell = "${pkgs.nushell}/bin/nu";
           window = {
             padding.x = 5;
             padding.y = 5;

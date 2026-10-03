@@ -13,3 +13,4 @@ AirVPN_*.conf
 .syncthing.*.tmp
 __pycache__/
 *.pyc
+target/

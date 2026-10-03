@@ -7,10 +7,17 @@
   ];
 
   perSystem =
-    { config, ... }:
+    { config, pkgs, ... }:
     {
       devshells.default = {
-        packages = [ config.agenix-rekey.package ];
+        packages = [
+          config.agenix-rekey.package
+          pkgs.cargo
+          pkgs.rustc
+          pkgs.clippy
+          pkgs.rustfmt
+          pkgs.rust-analyzer
+        ];
         env = [
           {
             name = "AGENIX_REKEY_ADD_TO_GIT";

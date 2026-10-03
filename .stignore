@@ -7,3 +7,9 @@
 // nix build symlinks — ephemeral, recreated locally
 result
 result-*
+
+// rust build artifacts — syntax differs from git: `target/` would only
+// ignore the CONTENTS of a `target` dir; `target` (no slash) ignores the
+// dir itself, at any depth. `(?d)` lets Syncthing delete it if it blocks
+// deletion of a parent.
+(?d)target

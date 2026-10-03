@@ -51,26 +51,37 @@
       programs.starship = {
         enable = true;
         enableFishIntegration = true;
+        enableNushellIntegration = true;
       };
 
       programs.eza = {
         enable = true;
         enableFishIntegration = true;
+        # Keeps nushell's structured builtin `ls`: the integration would
+        # alias it to eza (ll/la/lt are recopied in nushell.nix instead).
+        enableNushellIntegration = false;
       };
 
       programs.yazi = {
         enable = true;
         enableFishIntegration = true;
+        enableNushellIntegration = true;
         shellWrapperName = "y";
       };
 
-      home.shellAliases = rec {
-        cat = "bat";
-        htop = "btop";
-        nos = "nh ${os} switch";
+      # `ls`/`lsa`/`grep` are fish-only on purpose: home-manager bridges
+      # home.shellAliases into nushell too, where the structured builtins
+      # beat the aliases (nushell.nix only recopies ll/la/lt).
+      programs.fish.shellAliases = rec {
         grep = "rg";
         ls = "eza -1 -l --icons=auto --group-directories-first";
         lsa = ls + " -a";
+      };
+
+      home.shellAliases = {
+        cat = "bat";
+        htop = "btop";
+        nos = "nh ${os} switch";
         ffp = ''fzf --preview "bat --color=always {}" --bind "enter:become(vim {1} + {2})" --border'';
       };
     };
