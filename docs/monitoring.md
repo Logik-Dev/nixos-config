@@ -107,9 +107,9 @@ Topics ntfy : `homelab-alerts` (Alertmanager), `service-failure` (notify),
 `backup-verify` (drills). La route publique Traefik est **lecture seule**
 (`GET/HEAD/OPTIONS`) ; seule la publication locale (`localhost:2586`) écrit.
 
-**Publication garantie** : `push_ntfy` (`monitoring/lib/_ntfy.nix`) réessaie
-~28 s puis **met en attente dans `/var/lib/ntfy-spool`** (drop-box `1733` : les
-publieurs non-root, comme le drill postgres, y déposent sans pouvoir lister).
+**Publication garantie** : `homelab-tools ntfy publish` réessaie ~28 s puis
+**met en attente dans `/var/lib/ntfy-spool`** (drop-box `1733` : les publieurs
+non-root, comme le drill postgres, y déposent sans pouvoir lister).
 `ntfy-spool-drain.timer` (2 min) rejoue les messages et expose
 `ntfy_spool_pending` / `ntfy_spool_oldest_age_seconds` /
 `ntfy_spool_drain_timestamp_seconds` → alertes `NtfySpoolStuck` et

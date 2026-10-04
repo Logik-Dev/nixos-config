@@ -314,11 +314,10 @@
             # the thing that is down.
             #
             # Rejeu, quarantaine `.bad`, purge des `.part` de plus d'une heure
-            # et métriques vivent dans `homelab-tools ntfy drain` : testés dans
-            # le crate, et la parité avec l'ancien bash est rejouée par
-            # `checks.ntfy-parity`. L'unité n'échoue que si le textfile ne peut
-            # pas être écrit ; un message en attente est couvert par
-            # NtfySpoolStuck, pas par onFailure.
+            # et métriques vivent dans `homelab-tools ntfy drain`, testés dans
+            # le crate. L'unité n'échoue que si le textfile ne peut pas être
+            # écrit ; un message en attente est couvert par NtfySpoolStuck, pas
+            # par onFailure.
             ntfy-spool-drain = {
               description = "Replay spooled ntfy notifications and expose spool depth";
               after = [ "ntfy-sh.service" ];
