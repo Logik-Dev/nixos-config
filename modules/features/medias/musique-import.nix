@@ -18,6 +18,24 @@
       torrentDir = "/mnt/storage/medias/downloads/classique";
       settle = "15";
       homelabTools = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.homelab-tools;
+      # musique-prepare (B1, tranche 2/3) : passes slskd/torrents/auto-import
+      # et notification de transition vivent dans un script nu testable
+      # (`lib/musique-prepare.nu`), plus dans des chaînes Nix. Le gating et
+      # tous les chemins passent par l'environnement de l'unité, avec les
+      # valeurs de production par défaut dans le script.
+      musiquePrepare = pkgs.writers.writeNuBin "musique-prepare" {
+        makeWrapperArgs = [
+          "--prefix"
+          "PATH"
+          ":"
+          (lib.makeBinPath [
+            pkgs.coreutils
+            pkgs.findutils
+            pkgs.unflac
+            pkgs.util-linux
+          ])
+        ];
+      } (builtins.readFile ./lib/musique-prepare.nu);
       # Config Navidrome régénérée à l'identique (même générateur que le
       # module) : le scan complet en CLI de `musique corriger` (M16) a besoin
       # du configfile du store, et `PurgeMissing=full` ne s'applique qu'à un
@@ -302,183 +320,6 @@
         ;;
       '';
 
-      # Import beets automatique, opt-in (`musique.autoImport`) : la passe
-      # prépare puis importe sans attendre le Mac. Désactivé par défaut — le
-      # classique s'apparie mal, activer après mesure du taux de match (WP5).
-      # Les albums restés en file après la tentative (`skipped`) sont comptés
-      # « à corriger » dans la notification ntfy (transition seulement).
-      # Un échec de beets (bootstrap, config) n'est PAS un simple skip : il est
-      # compté par `importFailed` et remonté en ntfy (transition 0↔N) — un
-      # `|| true` muet avait laissé l'auto-import mort 2 jours (543 tracebacks).
-      autoImportScript = lib.optionalString config.musique.autoImport ''
-        importFailed=0
-        if ! "${beet.package}/bin/beet-classique" --version >/dev/null 2>&1; then
-          echo "beets ne démarre pas (HOME/config) — import auto suspendu" >&2
-          importFailed=1
-        else
-          for dir in ${queue}/*/; do
-            [ -d "$dir" ] || continue
-            [ -z "$(find "$dir" -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) -print -quit)" ] && continue
-            autoTried=$((autoTried + 1))
-            flat=""
-            [ -z "$(find "$dir" -maxdepth 1 -type f -iname '*.flac' -print -quit)" ] \
-              && [ -n "$(find "$dir" -mindepth 2 -type f -iname '*.flac' -print -quit)" ] && flat="--flat"
-            # -i (incrémental) : beets mémorise les dossiers déjà vus/sautés → pas de
-            # requêtes MusicBrainz ni de réimport en boucle à chaque passe.
-            # `flock -E 42` : un verrou occupé (import interactif en cours) est un
-            # report, pas une panne — seul un autre code non nul compte en échec.
-            st=0
-            flock -E 42 -w 5 "${beet.lock}" "${beet.package}/bin/beet-classique" import -i -q $flat -m "$dir" || st=$?
-            if [ "$st" -eq 42 ]; then
-              echo "import déjà en cours (verrou), reporté : $(basename "$dir")"
-            elif [ "$st" -ne 0 ]; then
-              echo "échec import (code $st) : $(basename "$dir")" >&2
-              importFailed=$((importFailed + 1))
-            fi
-            if [ -z "$(find "$dir" -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) -print -quit)" ]; then
-              dest="${sources}/$(basename "$dir")"; [ -e "$dest" ] && dest="$dest-$(date +%s)"
-              mv -T "$dir" "$dest"             # résidus seuls : jamais rm
-            else
-              skipped=$((skipped + 1))         # audio toujours là : à corriger via `musique`
-            fi
-          done
-        fi
-
-        # fetchart + `import -m` : l'image vient de /tmp (autre FS) et le repli
-        # cross-device de `beets.util.move` la dépose en 0600 → Navidrome
-        # (`navidrome:media`) ne peut pas la lire. Chaque importeur ne peut
-        # chmod que ses propres fichiers ; la règle tmpfiles de `beets.nix`
-        # rattrape le reste au boot.
-        find "${beet.directory}" -type f -name 'cover.*' -user "$(id -un)" \
-          ! -perm -040 -exec chmod g+r {} + 2>/dev/null || true
-      '';
-
-      # Passe slskd : SEULS des fichiers récents comptent (un reste abandonné ne
-      # fige pas la passe). Un transfert en cours ne reporte QUE cette passe —
-      # la passe torrents ci-dessous est indépendante (B3).
-      slskdPass = lib.optionalString slskdCfg.enable ''
-        do_slskd=1
-        if [ -n "$(find ${incomplete} -type f -newermt "-${settle} minutes" -print -quit)" ]; then
-          echo "slskd télécharge encore, passe slskd reportée"; do_slskd=0
-        fi
-
-        if [ "$do_slskd" -eq 1 ]; then
-          for entry in ${downloads}/*/; do
-            [ -d "$entry" ] || continue
-            name="$(basename "$entry")"
-            case "$name" in musique-a-importer|musique-sources) continue ;; esac
-
-            if ( set -e
-              album="$entry"
-              # slskd peut nicher (pseudo/album) : descendre tant qu'il n'y a pas d'audio direct
-              # et un seul sous-dossier.
-              while [ -z "$(audio_max1 "$album")" ] && [ "$(find "$album" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1 ]; do
-                album="$(find "$album" -mindepth 1 -maxdepth 1 -type d)"
-              done
-              name="$(basename "$album")"
-              a="$(audio "$album")"; c="$(cues "$album")"
-              [ "$a" -gt 0 ] || { echo "ignoré (aucun audio) : $name"; exit 3; }
-
-              tmp="${queue}/.tmp-$name"; rm -rf "$tmp"; mkdir -p "$tmp"
-              if [ "$c" -gt 0 ] && [ "$a" -le "$c" ]; then
-                # image+.cue : unflac par .cue, sous-dossier dérivé du NOM DU FICHIER .cue
-                # (`.Input.Title` est le titre d'album, identique d'un disque à l'autre).
-                for cue in "$album"/*.cue; do
-                  if [ "$c" -gt 1 ]; then out="$tmp/$(basename "$cue" .cue)"; mkdir -p "$out"; else out="$tmp"; fi
-                  unflac -q -o "$out" -n "$tpl" "$cue"
-                done
-                dest="${sources}/$name"; [ -e "$dest" ] && dest="$dest-$(date +%s)"
-                mv -T "$album" "$dest"          # filet, purgé à 14 j par tmpfiles
-              else
-                # déjà découpé (plate, ou coffret multi-disque en sous-dossiers) : on déplace.
-                find "$album" -mindepth 1 -maxdepth 1 -exec mv -t "$tmp" -- {} +
-                rmdir "$album"
-              fi
-              dest="${queue}/$name"; [ -e "$dest" ] && dest="$dest-$(date +%s)"
-              mv -T "$tmp" "$dest"
-              rmdir -p --ignore-fail-on-non-empty "$(dirname "$album")" 2>/dev/null || true
-            ); then
-              prepared=$((prepared + 1))
-            else
-              st=$?
-              [ "$st" -eq 3 ] && continue
-              echo "échec préparation : $name"; failed=$((failed + 1)); rm -rf "${queue}/.tmp-$name"
-            fi
-          done
-        fi
-      '';
-
-      # Passe torrents classique, pilotée par l'API qBittorrent : la complétion
-      # est `amount_left == 0` + `completion_on` (settle), jamais `.!qB` ni le
-      # mtime (I5). Copie (jamais `mv`) : le seed reste intact ; le marqueur vit
-      # dans /var/lib/musique/prepared, hors de l'arbre seedé et de
-      # musique-sources (I6), donc jamais purgé avec les sources.
-      # Test manuel (pas de framework dans le dépôt) : déposer des fixtures
-      # dans ${torrentDir} (plate, image+cue mono, CD1/CD2 + Scans,
-      # single-file, dossier déjà préparé, nom avec espaces ou cyrillique),
-      # puis `sudo systemctl start musique-prepare` et `musique liste`.
-      torrentsPass = lib.optionalString hasMusiqueSecret ''
-        torrentDir=${torrentDir}
-        qbtJar=$(mktemp)
-        trap 'rm -f "$qbtJar"' EXIT
-        # Le compte beets ne peut pas lire le secret agenix (owner logikdev
-        # 0400) : systemd (root) le dépose dans $CREDENTIALS_DIRECTORY.
-        # shellcheck source=/dev/null
-        . "$CREDENTIALS_DIRECTORY/musique.env"
-        if qbt_login; then
-          now=$(date +%s)
-          # Process substitution : un pipe perdrait prepared/failed dans un
-          # sous-shell.
-          while IFS=$'\t' read -r hash cpath; do
-            case "$cpath" in
-              "$torrentDir"/*) ;;
-              *) echo "torrent classique hors ${torrentDir}, ignoré : $cpath"; continue ;;
-            esac
-            if [ ! -d "$cpath" ]; then
-              # Fichier unique : jamais marqué, donc jamais purgé.
-              echo "torrent single-file, ignoré (jamais purgé) : $cpath"
-              continue
-            fi
-            mark="/var/lib/musique/prepared/$hash"
-            [ -e "$mark" ] && continue
-            name="$(basename "$cpath")"
-            if ( set -e
-              # Détection récursive (CD1/CD2) ; les cue des pochettes sont exclus.
-              mapfile -t cueList < <(find "$cpath" -maxdepth 2 -type f -iname '*.cue' \
-                -not -ipath '*/Scans/*' -not -ipath '*/Artwork/*' \
-                -not -ipath '*/Covers/*' -not -ipath '*/Booklet/*' | sort)
-              a="$(audio "$cpath")"; c=''${#cueList[@]}
-              tmp="${queue}/.tmp-$name"; rm -rf "$tmp"; mkdir -p "$tmp"
-              if [ "$c" -gt 0 ] && [ "$a" -le "$c" ]; then
-                # image+.cue : unflac par .cue, sous-dossier dérivé du NOM DU
-                # FICHIER .cue (P27) — `.Input.Title` est identique d'un disque
-                # à l'autre.
-                for cue in "''${cueList[@]}"; do
-                  if [ "$c" -gt 1 ]; then out="$tmp/$(basename "$cue" .cue)"; mkdir -p "$out"; else out="$tmp"; fi
-                  unflac -q -o "$out" -n "$tpl" "$cue"
-                done
-              else
-                # Déjà découpé : copie intégrale, jamais `mv`.
-                cp -a "$cpath"/. "$tmp"/
-              fi
-              dest="${queue}/$name"; [ -e "$dest" ] && dest="$dest-$(date +%s)"
-              mv -T "$tmp" "$dest"
-              mkdir -p /var/lib/musique/prepared
-              touch "$mark"
-            ); then
-              prepared=$((prepared + 1))
-            else
-              echo "échec préparation torrent : $name"; failed=$((failed + 1)); rm -rf "${queue}/.tmp-$name"
-            fi
-          done < <(qbt_get "torrents/info?category=classique" | jq -r --argjson now "$now" --argjson settle ${settle} '
-              .[] | select(.amount_left == 0 and .completion_on > 0 and ($now - .completion_on) >= ($settle * 60))
-              | [.hash, .content_path] | @tsv')
-        else
-          echo "échec de connexion qBittorrent, passe torrents reportée" >&2
-          failed=$((failed + 1))
-        fi
-      '';
-
     in
     {
       options.musique.autoImport = lib.mkOption {
@@ -488,7 +329,7 @@
 
       # Gate : le VPN, pas slskd (I9). La passe torrents classique et
       # `musique-import` existent sans slskd ; seul le parcours slskd reste
-      # conditionné à `slskdCfg.enable` (cf. `slskdPass`).
+      # conditionné à `slskdCfg.enable` (env `MUSIQUE_SLSKD`).
       config = lib.mkIf vpnCfg.enable {
         # `musique-import` tourne sous le compte SSH logikdev : seul lui doit
         # pouvoir lire le secret (QBT_USER/QBT_PASS).
@@ -528,18 +369,6 @@
           unitConfig.RequiresMountsFor = [
             "/mnt/storage"
             "/mnt/ultra"
-          ];
-          # `path` remplace le PATH ambiant : tout binaire appelé par le script
-          # (bash pour les `find -exec sh`, unflac qui wrappe ffmpeg) doit y figurer.
-          path = with pkgs; [
-            bash
-            coreutils
-            curl
-            findutils
-            gnugrep
-            jq
-            unflac
-            util-linux
           ];
           serviceConfig = {
             Type = "oneshot";
@@ -581,43 +410,33 @@
             # systemd (root) le lit et l'expose à $CREDENTIALS_DIRECTORY.
             LoadCredential = "musique.env:${musiqueSecretPath}";
           };
-          script = ''
-            # Fonctions héritées par les sous-shells.
-            audio() { find "$1" -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) | wc -l; }
-            audio_max1() { find "$1" -maxdepth 1 -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) -print -quit; }
-            cues() { find "$1" -maxdepth 1 -type f -iname '*.cue' | wc -l; }
-            tpl='{{printf .Input.TrackNumberFmt .Track.Number}} - {{.Track.Title | Elem}}'
-            ${qbtHelpers}
-
-            prepared=0; failed=0; autoTried=0; skipped=0; importFailed=0
-
-            ${slskdPass}
-
-            ${torrentsPass}
-
-            ${autoImportScript}
-
-            # File d'attente = dossiers contenant encore de l'audio.
-            pending="$(find ${queue} -mindepth 1 -maxdepth 1 -type d ! -name '.tmp-*' \
-              -exec sh -c 'find "$1" -type f \( -iname "*.flac" -o -iname "*.ape" -o -iname "*.wv" \) -print -quit | grep -q .' _ {} \; -print | sort)"
-            state=/var/lib/musique/pending; prev="$(cat "$state" 2>/dev/null || true)"
-            printf '%s\n' "$pending" > "$state"
-
-            # Même logique de transition pour les échecs d'import beets (0↔N) :
-            # une alerte à la casse, une au rétablissement, pas de rappel 5 min.
-            failedState=/var/lib/musique/import-failed
-            failedPrev="$(cat "$failedState" 2>/dev/null || echo 0)"
-            printf '%s\n' "$importFailed" > "$failedState"
-
-            if [ "$prepared" -gt 0 ] || [ "$failed" -gt 0 ] || [ "$pending" != "$prev" ] || [ "$importFailed" != "$failedPrev" ]; then
-                    export NTFY_CLICK="https://navidrome.hyper.logikdev.fr"
-              prio=default
-              if [ "$failed" -gt 0 ] || [ "$importFailed" -gt 0 ]; then prio=high; fi
-              printf '%s' "$prepared préparé(s) (slskd+torrents), $((autoTried - skipped)) importé(s), $skipped à corriger, $failed échec(s) de préparation, $importFailed échec(s) d'import — lancer « musique »." \
-                | "${homelabTools}/bin/homelab-tools" ntfy publish --topic musique --title "🎼 Musique classique" --tags musical_note --priority "$prio" || true
-            fi
-            exit 0
-          '';
+          # Gating et chemins viennent d'ici (le script nu garde les mêmes
+          # valeurs en défaut) ; les passes conditionnelles ne sont activées
+          # que si leur prérequis est déployé.
+          environment = {
+            MUSIQUE_QUEUE = queue;
+            MUSIQUE_SOURCES = sources;
+            MUSIQUE_TORRENT_DIR = torrentDir;
+            MUSIQUE_STATE = "/var/lib/musique";
+            MUSIQUE_BEET = "${beet.package}/bin/beet-classique";
+            MUSIQUE_BEET_LOCK = beet.lock;
+            MUSIQUE_BEET_DIR = beet.directory;
+            MUSIQUE_SETTLE_MINUTES = settle;
+            MUSIQUE_NTFY = "${homelabTools}/bin/homelab-tools";
+            MUSIQUE_CLICK = "https://navidrome.hyper.logikdev.fr";
+          }
+          // lib.optionalAttrs slskdCfg.enable {
+            MUSIQUE_SLSKD = "1";
+            MUSIQUE_DOWNLOADS = downloads;
+            MUSIQUE_INCOMPLETE = incomplete;
+          }
+          // lib.optionalAttrs config.musique.autoImport {
+            MUSIQUE_AUTO_IMPORT = "1";
+          }
+          // lib.optionalAttrs hasMusiqueSecret {
+            MUSIQUE_QBT_BASE = qbtBase;
+          };
+          script = "${musiquePrepare}/bin/musique-prepare";
         };
 
         systemd.timers.musique-prepare = {
