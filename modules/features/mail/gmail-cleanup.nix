@@ -27,7 +27,7 @@ in
     let
       cfg = config.gmail-cleanup;
       cli = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.gmail-cleanup;
-      pushNtfy = import ../monitoring/lib/_ntfy.nix { inherit pkgs; };
+      homelabTools = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.homelab-tools;
 
       # Enchaîne des phases (`scan classify apply` ou `purge`), capture la
       # sortie de chacune pour le journal, et compte les erreurs : un échec de
@@ -74,7 +74,6 @@ in
         # aller au bout même si une requête échoue, sinon le .prom garde des
         # valeurs figées (cf. AGENTS.md).
         set +e
-        source ${pushNtfy}
 
         state="''${STATE_DIRECTORY:-${stateDir}}"
         db="$state/state.db"
@@ -151,7 +150,8 @@ in
           body="$(printf 'messages suivis : %s\nen quarantaine : %s\npurgés (cumul) : %s\nrescapés (cumul) : %s' \
             "$scanned" "$quarantined" "$purged" "$rescued")"
           printf '%s' "$body" \
-            | push_ntfy mail "📬 ''${GMAIL_CLEANUP_RUN_NAME:-gmail-cleanup} — fin OK" envelope low || true
+            | "${homelabTools}/bin/homelab-tools" ntfy publish \
+              --topic mail --title "📬 ''${GMAIL_CLEANUP_RUN_NAME:-gmail-cleanup} — fin OK" --tags envelope --priority low || true
         fi
       '';
 

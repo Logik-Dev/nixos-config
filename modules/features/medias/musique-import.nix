@@ -1,4 +1,5 @@
-_: {
+{ inputs, ... }:
+{
   flake.modules.nixos.musique-import =
     {
       config,
@@ -16,7 +17,7 @@ _: {
       sources = "/mnt/storage/medias/downloads/musique-sources";
       torrentDir = "/mnt/storage/medias/downloads/classique";
       settle = "15";
-      pushNtfy = import ../monitoring/lib/_ntfy.nix { inherit pkgs; };
+      homelabTools = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.homelab-tools;
       # Config Navidrome régénérée à l'identique (même générateur que le
       # module) : le scan complet en CLI de `musique corriger` (M16) a besoin
       # du configfile du store, et `PurgeMissing=full` ne s'applique qu'à un
@@ -512,7 +513,6 @@ _: {
         # shellcheck source=/dev/null
         . "$CREDENTIALS_DIRECTORY/musique.env"
         ${qbtHelpers}
-        source ${pushNtfy}
         export NTFY_CLICK="https://navidrome.hyper.logikdev.fr"
 
         # Cibles canoniques des liens cross-seed, calculées une seule fois. Un
@@ -605,7 +605,7 @@ _: {
             deleted=$((deleted + 1))
             printf 'DRY-RUN — suppression du seed classique (ratio %s, %s j) : %s' \
               "$ratio" "$age" "$name" \
-              | push_ntfy musique "🎼 Musique classique" musical_note low || true
+              | "${homelabTools}/bin/homelab-tools" ntfy publish --topic musique --title "🎼 Musique classique" --tags musical_note --priority low || true
             continue
           fi
 
@@ -618,7 +618,7 @@ _: {
               deleted=$((deleted + 1))
               echo "supprimé (ratio $ratio, ''${age} j) : $name"
               printf 'Seed purgé (ratio %s, %s j) : %s' "$ratio" "$age" "$name" \
-                | push_ntfy musique "🎼 Musique classique" wastebasket low || true
+                | "${homelabTools}/bin/homelab-tools" ntfy publish --topic musique --title "🎼 Musique classique" --tags wastebasket --priority low || true
               ;;
             *)
               echo "échec suppression (HTTP $code) : $name" >&2
@@ -629,7 +629,7 @@ _: {
 
         if [ "$blocked" -gt 0 ]; then
           printf 'Seuils atteints sans marqueur / cross-seed détecté :\n%s' "$blockedMsg" \
-            | push_ntfy musique "🎼 Musique classique" warning default || true
+            | "${homelabTools}/bin/homelab-tools" ntfy publish --topic musique --title "🎼 Musique classique" --tags warning --priority default || true
         fi
 
         echo "reaper : $deleted purgé(s), $blocked conservé(s), $failed échec(s)"
@@ -722,6 +722,10 @@ _: {
               sources
               beet.stateDir
               "/var/log/beets-classique"
+              # Le spool ntfy est un drop-box 1733 : sans cette entrée,
+              # ProtectSystem=strict transforme une alerte « en attente » en
+              # MESSAGE PERDU (même idiome que gmail-cleanup).
+              "-/var/lib/ntfy-spool"
             ]
             # `beet import -m` écrit la bibliothèque : sans cette entrée,
             # ProtectSystem=strict la garde en lecture seule (échec à chaque
@@ -763,12 +767,11 @@ _: {
             printf '%s\n' "$importFailed" > "$failedState"
 
             if [ "$prepared" -gt 0 ] || [ "$failed" -gt 0 ] || [ "$pending" != "$prev" ] || [ "$importFailed" != "$failedPrev" ]; then
-              source ${pushNtfy}
-              export NTFY_CLICK="https://navidrome.hyper.logikdev.fr"
+                    export NTFY_CLICK="https://navidrome.hyper.logikdev.fr"
               prio=default
               if [ "$failed" -gt 0 ] || [ "$importFailed" -gt 0 ]; then prio=high; fi
               printf '%s' "$prepared préparé(s) (slskd+torrents), $((autoTried - skipped)) importé(s), $skipped à corriger, $failed échec(s) de préparation, $importFailed échec(s) d'import — lancer « musique »." \
-                | push_ntfy musique "🎼 Musique classique" musical_note "$prio" || true
+                | "${homelabTools}/bin/homelab-tools" ntfy publish --topic musique --title "🎼 Musique classique" --tags musical_note --priority "$prio" || true
             fi
             exit 0
           '';
@@ -809,6 +812,8 @@ _: {
             ProtectSystem = "strict";
             ProtectHome = true;
             PrivateTmp = true;
+            # Idem musique-prepare : la notif de purge doit pouvoir être spoolée.
+            ReadWritePaths = [ "-/var/lib/ntfy-spool" ];
             LoadCredential = "musique.env:${musiqueSecretPath}";
             # Défauts visibles (`systemctl show`) et surchargeables par
             # drop-in ; le script garde les mêmes replis pour un test direct.

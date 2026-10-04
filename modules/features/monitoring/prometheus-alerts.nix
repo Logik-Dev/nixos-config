@@ -243,8 +243,9 @@ _: {
                     };
                   }
                   {
-                    # The alert channel watching itself. _ntfy.nix retries a
-                    # publish for ~28 s then spools to disk; anything still
+                    # The alert channel watching itself. `homelab-tools ntfy
+                    # publish` retries a publish for ~28 s then spools to disk;
+                    # anything still
                     # pending after 15 minutes means notifications are being
                     # held, i.e. a real failure may have gone unseen — which is
                     # exactly what happened on 2026-09-28 (cf-ddns, lost without

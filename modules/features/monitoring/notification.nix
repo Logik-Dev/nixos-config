@@ -1,4 +1,5 @@
-_: {
+{ inputs, ... }:
+{
   flake.modules.nixos.notification =
     {
       config,
@@ -8,9 +9,9 @@ _: {
     }:
     let
       cfg = config.notify;
-      pushNtfy = import ./lib/_ntfy.nix { inherit pkgs; };
-      # Kept in sync with the default baked into _ntfy.nix: the publishers only
-      # write here, the drain below is the only reader.
+      homelabTools = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.homelab-tools;
+      # Kept in sync with the default baked into the ntfy publisher (Rust):
+      # the publishers only write here, the drain below is the only reader.
       spoolDir = "/var/lib/ntfy-spool";
     in
     {
@@ -77,8 +78,6 @@ _: {
                 dashboardUrl = "https://home.${config.networking.hostName}.${config.constants.domain}";
                 grafanaUrl = "https://grafana.${config.networking.hostName}.${config.constants.domain}";
                 script = pkgs.writeShellScript "notify-failure" ''
-                  source ${pushNtfy}
-
                   # systemd passes MONITOR_* to the ExecStart of any unit pulled in
                   # by OnFailure= (systemd.exec(5)); verified on systemd 261. They
                   # are the whole reason this notifier can name the service and the
@@ -274,7 +273,8 @@ _: {
                   export NTFY_CLICK="${dashboardUrl}"
                   export NTFY_ACTIONS="view, Grafana, ${grafanaUrl}"
 
-                  printf '%s' "$BODY" | push_ntfy service-failure "$TITLE" "$tag" "$prio"
+                  printf '%s' "$BODY" | "${homelabTools}/bin/homelab-tools" ntfy publish \
+                    --topic service-failure --title "$TITLE" --tags "$tag" --priority "$prio"
                 '';
               in
               {
@@ -286,7 +286,7 @@ _: {
                 # additionally risk an ordering cycle the day ntfy-sh itself lands
                 # in notify.services, and would resurrect a deliberately stopped
                 # ntfy. Everything ntfy-sh being down cannot cover is handled by
-                # the spool in _ntfy.nix plus ntfy-spool-drain below.
+                # the publisher's spool (homelab-tools) plus ntfy-spool-drain below.
                 after = [ "ntfy-sh.service" ];
                 path = [
                   pkgs.coreutils
@@ -301,87 +301,31 @@ _: {
 
               };
 
-            # Second half of the delivery guarantee: _ntfy.nix retries for ~28 s
-            # and then spools to /var/lib/ntfy-spool. This replays what it left
-            # behind, which covers the cases a retry cannot — ntfy-sh down for a
-            # whole deploy, a boot where it starts after the failing units, a
-            # broken topic ACL.
+            # Second half of the delivery guarantee: the publisher retries for
+            # ~28 s and then spools to /var/lib/ntfy-spool. This replays what it
+            # left behind, which covers the cases a retry cannot — ntfy-sh down
+            # for a whole deploy, a boot where it starts after the failing
+            # units, a broken topic ACL.
             #
             # It also publishes the spool depth so that a notification the
             # channel could not deliver is itself alertable (NtfySpoolStuck),
             # through a *different* publisher (Prometheus -> Alertmanager ->
             # alertmanager-ntfy) and visible in Grafana/Glance even when ntfy is
             # the thing that is down.
+            #
+            # Rejeu, quarantaine `.bad`, purge des `.part` de plus d'une heure
+            # et métriques vivent dans `homelab-tools ntfy drain` : testés dans
+            # le crate, et la parité avec l'ancien bash est rejouée par
+            # `checks.ntfy-parity`. L'unité n'échoue que si le textfile ne peut
+            # pas être écrit ; un message en attente est couvert par
+            # NtfySpoolStuck, pas par onFailure.
             ntfy-spool-drain = {
               description = "Replay spooled ntfy notifications and expose spool depth";
               after = [ "ntfy-sh.service" ];
-              path = [
-                pkgs.coreutils
-                pkgs.curl
-                pkgs.findutils
-                pkgs.gnused
-              ];
               serviceConfig = {
                 Type = "oneshot";
+                ExecStart = "${homelabTools}/bin/homelab-tools ntfy drain";
               };
-              # `set +e` first: NixOS prefixes `script` with `set -e`, and a
-              # collector that stops at the first failure would leave stale
-              # metrics in place — i.e. report a healthy spool while messages
-              # pile up (cf. AGENTS.md).
-              script = ''
-                set +e
-                source ${pushNtfy}
-                SPOOL="${spoolDir}"
-                TEXTFILE=/var/lib/node-exporter-textfile
-
-                # A publisher killed between the write and the rename leaves a
-                # .part behind; nothing will ever complete it.
-                find "$SPOOL" -maxdepth 1 -name '*.part' -mmin +60 -delete
-
-                # Spool layout (_ntfy_spool): one "Header: value" per line, a
-                # blank line, then the body. `Topic:` names the target, every
-                # other line is replayed verbatim as an HTTP header — so a header
-                # added to push_ntfy needs no change here.
-                for f in "$SPOOL"/*.msg; do
-                  [ -e "$f" ] || continue
-                  topic="$(sed -n 's/^Topic: //p' "$f" | head -1)"
-                  headers="$(sed -n '1,/^$/p' "$f" | sed -E '/^Topic: /d; /^$/d')"
-                  if [ -z "$topic" ]; then
-                    echo "ntfy-spool: $f illisible (pas de Topic:), mis de côté en .bad" >&2
-                    mv -f "$f" "$f.bad"
-                    continue
-                  fi
-                  # `1,/^$/d` drops the header block plus its blank separator.
-                  if sed '1,/^$/d' "$f" | _ntfy_post "$topic" "$headers"; then
-                    rm -f "$f"
-                    echo "ntfy-spool: rejoué sur $topic — $(printf '%s\n' "$headers" | sed -n 's/^Title: //p')"
-                  fi
-                done
-
-                pending="$(find "$SPOOL" -maxdepth 1 -name '*.msg' | wc -l)"
-                oldest=0
-                if [ "$pending" -gt 0 ]; then
-                  ts="$(find "$SPOOL" -maxdepth 1 -name '*.msg' -printf '%T@\n' \
-                        | sort -n | head -1 | cut -d. -f1)"
-                  [ -n "$ts" ] && oldest=$(( $(date +%s) - ts ))
-                fi
-
-                mkdir -p "$TEXTFILE"
-                umask 022
-                tmp="$TEXTFILE/.ntfy-spool.prom.tmp"
-                {
-                  echo "# HELP ntfy_spool_pending Notifications ntfy non publiées en attente de rejeu."
-                  echo "# TYPE ntfy_spool_pending gauge"
-                  echo "ntfy_spool_pending $pending"
-                  echo "# HELP ntfy_spool_oldest_age_seconds Âge du message en attente le plus ancien."
-                  echo "# TYPE ntfy_spool_oldest_age_seconds gauge"
-                  echo "ntfy_spool_oldest_age_seconds $oldest"
-                  echo "# HELP ntfy_spool_drain_timestamp_seconds Dernier passage du drain (dead-man)."
-                  echo "# TYPE ntfy_spool_drain_timestamp_seconds gauge"
-                  echo "ntfy_spool_drain_timestamp_seconds $(date +%s)"
-                } > "$tmp"
-                mv -f "$tmp" "$TEXTFILE/ntfy-spool.prom"
-              '';
             };
 
             # Provision ntfy access control on top of auth-default-access=deny-all.

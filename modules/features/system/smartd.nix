@@ -1,8 +1,9 @@
-_: {
+{ inputs, ... }:
+{
   flake.modules.nixos.smartd =
     { pkgs, ... }:
     let
-      pushNtfy = import ../monitoring/lib/_ntfy.nix { inherit pkgs; };
+      homelabTools = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.homelab-tools;
 
       # nixpkgs' smartd module pipes a full e-mail to its mailer
       # (`${mailer} -i <recipient>`: From/To/Subject headers, then the alert
@@ -12,14 +13,14 @@ _: {
       # `-s <subject>` and never matched, so every alert arrived as a generic
       # "SMART alert".
       ntfyMailer = pkgs.writeShellScript "smartd-ntfy" ''
-        source ${pushNtfy}
         input="$(${pkgs.coreutils}/bin/cat)"
         subject="$(printf '%s\n' "$input" | ${pkgs.gnused}/bin/sed -n 's/^Subject: //p' | ${pkgs.coreutils}/bin/head -1)"
         body="$(printf '%s\n' "$input" | ${pkgs.gawk}/bin/awk 'found{print} /^[[:space:]]*$/{found=1}')"
         [ -n "$subject" ] || subject="SMART alert"
         [ -n "$body" ] || body="$input"
         body="$(printf '%s' "$body" | ${pkgs.coreutils}/bin/tail -c 3800)"
-        printf '%s' "$body" | push_ntfy homelab-alerts "💽 $subject" floppy_disk,rotating_light urgent
+        printf '%s' "$body" | "${homelabTools}/bin/homelab-tools" ntfy publish \
+          --topic homelab-alerts --title "💽 $subject" --tags floppy_disk,rotating_light --priority urgent
       '';
     in
     {
