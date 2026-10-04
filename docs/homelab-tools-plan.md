@@ -385,7 +385,7 @@ Mais le ratio est mauvais : plusieurs semaines de logique métier réécrites po
 ## Outillage à câbler
 
 - `programs.rustfmt.enable = true` dans `formatters.nix` (P2) — sinon `nix fmt` et le hook jj ignorent les `.rs`.
-- Formateur Nushell (vague 4) : `nufmt` a été **retiré de treefmt-nix en amont**, donc câblé à la main via `settings.formatter.nufmt` (`pkgs.nufmt`) — attention, il n'atteint son point fixe qu'à la deuxième passe (cf. journal, session 5).
+- Formateur Nushell (vague 4) : `nufmt` a été **retiré de treefmt-nix en amont**, donc câblé à la main via `settings.formatter.nufmt` (`pkgs.nufmt`) — attention, il n'atteint son point fixe qu'à la deuxième passe (cf. journal, session 5), et le cache de treefmt peut masquer cette passe (0 fichier changé alors que le check échoue) : `nix fmt -- --no-cache` fait autorité (session 7).
 - `shellcheck`/`shfmt` si l'extraction `.sh` de B1 est faite : c'est ce qui justifie l'étape intermédiaire.
 - `fenix` ou `rust-overlay` pour épingler la toolchain (P2) ; `writers.writeNu` pour packager les scripts nu (B1).
 - Optionnel, seulement si le besoin se prouve : `cargo-nextest`, `cargo-deny`, `cargo-machete`, `sccache`. Pas de chaîne d'outils Rust complète pour cinq scripts.
@@ -455,3 +455,16 @@ Les vagues 0 à 2 sont une chaîne : chaque action dépend de la précédente, e
 - **Oracle retiré** — `_ntfy.nix` (115 lignes de bash) et `checks.ntfy-parity` supprimés. Condition remplie : deux replays spool→drain réels observés sur hyper (`ntfy-spool: rejoué sur service-failure — Test N1 spool` et `… sur musique — Test non-root`), drain vert toutes les 2 min depuis, spool vide. `homelab-tools.nix` perd tout son `let` (stub python, script de parité) ; `notification.nix` et `docs/monitoring.md` ne citent plus l'ancien bash ; AGENTS.md idem. Le binaire reste couvert par `checks.homelab-tools` (compilation + `cargo test`).
 - **Sans effet runtime** — tout était build-time : aucun closure d'hôte ne change, pas de déploiement nécessaire.
 - **Reste** — B2 (jq → nu : `lidarr-metadata.nix` 7×, `_restic-metrics.nix` 2×, `postgres-drill.nix` 1×, plus `pgbackrest/metrics.nix` 1× repéré hors plan), puis B1 (`musique-import.nix`).
+
+### 2026-10-04 — Session 7 : B2, les 4 sites (jq → Nushell)
+
+- **Reprise après plantage** — la session interrompue laissait `lidarr-metadata` et `_restic-metrics` portés mais **non déployés** ; la reprise a fini `postgres-drill` et `pgbackrest/metrics`, puis validé l'ensemble.
+- **Les 4 sites portés** (11 invocations jq évaporées) :
+  - `lidarr-metadata.nix` → `medias/lib/lidarr-metadata-switch.nu` (`writeNuBin` ; plus de `path` curl/jq/sed, HTTP et JSON natifs — 7 jq).
+  - `_restic-metrics.nix` supprimé → `monitoring/lib/restic-metrics.nu` : appelé avec les mêmes arguments depuis `restic.nix`, seam `RESTIC_METRICS_DIR`, `pkgs.jq` retiré du `path` des unités de backup (2 jq).
+  - `postgres-drill.nix` → `restore-drill/pgbackrest-last-full.nu` : le seul jq (max `timestamp.stop` des fulls réussis, `null` si aucun) devient un binaire qui lit le JSON sur stdin ; `path` revient à `commonPath` (1 jq).
+  - `pgbackrest/metrics.nix` → `storage/pgbackrest/metrics.nu` : group-by par dépôt, taille du spool via `du`, écriture atomique du `.prom` ; seam `PGBACKREST_METRICS_DIR` ; toute erreur laisse le `.prom` précédent en place (1 jq).
+- **Vérifié avant deploy** — parité jq `diff`-identique sur fixtures pour les deux métriques (HELP/TYPE/lignes/largeur) ; `null`/max identiques pour le helper ; échec `restic` → compteurs à 0 ; 6 chemins du switch Lidarr contre un stub HTTP Python (déjà conforme, healthz KO, PUT refusé, PUT sans effet, cfg absente, clé absente, API down).
+- **Piège outillage** — le cache de treefmt **court-circuite la 2e passe de nufmt** (0 fichier changé alors que le check échoue sur `treefmt-check`) : `nix fmt -- --no-cache` fait autorité. Consigné dans AGENTS.md avec deux idiomes nu 0.115 : `(rc=($x))` parse `rc=` comme une commande (interpolation = pipeline), et un script lancé par son chemin ne reçoit pas stdin (`open --raw /dev/stdin`).
+- **Validé sur hyper** — deploy : les 4 binaires nu entrent au closure (`lidarr-metadata-switch`, `pgbackrest-metrics`, `pgbackrest-last-full`, `restic-metrics`), `restic-metrics.sh` et deux `unit-script-*-start` en sortent. `pgbackrest-metrics` relancé → `.prom` **identique octet pour octet** ; `restic-metrics` exécuté sur les deux dépôts zigbee (usb + hetzner) → exit 0, compteurs et tailles inchangés, timestamps seuls à bouger ; `lidarr-metadata-switch` restart → « déjà conforme » ; helper vs jq en live sur `pgbackrest info` → même max ; `systemctl --failed` vide.
+- **Reste** — B1 (`musique-import.nix` : 33 `''${`, 7 sites jq, 4 `push_ntfy`) : le pattern `writeNuBin` + `open --raw /dev/stdin` est désormais rodé, et les seams d'env (`RESTIC_*`, `PGBACKREST_METRICS_DIR`) donnent le modèle pour tester sans muter.

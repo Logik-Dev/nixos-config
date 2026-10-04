@@ -7,9 +7,12 @@ _: {
     }:
     let
       dataDir = "/mnt/ultra/lidarr-metadata";
-      port = 5001;
-      # Lidarr appends /{route} to metadataSource : le slash final est requis.
-      target = "http://localhost:${toString port}/";
+
+      # Portage B2 en Nushell : le binaire remplace le script bash (curl, jq et
+      # sed → HTTP et JSON natifs), sans dépendance externe ni `path`.
+      lidarrMetadataSwitch = pkgs.writers.writeNuBin "lidarr-metadata-switch" { } (
+        builtins.readFile ./lib/lidarr-metadata-switch.nu
+      );
     in
     {
       # Serveur de métadonnées auto-hébergé (dataset construit depuis les dumps
@@ -72,62 +75,11 @@ _: {
           "podman-lidarr-metadata.service"
         ];
         unitConfig.RequiresMountsFor = [ "/mnt/ultra" ];
-        path = with pkgs; [
-          coreutils
-          curl
-          gnused
-          jq
-        ];
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
+          ExecStart = "${lidarrMetadataSwitch}/bin/lidarr-metadata-switch";
         };
-        script = ''
-          cfg=/mnt/ultra/lidarr/config.xml
-          api="http://127.0.0.1:8686/api/v1/config/metadataprovider"
-          tags="allFiles"
-
-          test -f "$cfg" || { echo "config.xml pas encore écrit par Lidarr"; exit 1; }
-
-          key=$(sed -n 's:.*<ApiKey>\([^<]*\)</ApiKey>.*:\1:p' "$cfg" | head -1)
-          [ -n "$key" ] || { echo "clé API introuvable dans $cfg"; exit 1; }
-
-          current=$(curl -fsS --max-time 10 -H "X-Api-Key: $key" "$api") \
-            || { echo "API Lidarr injoignable"; exit 1; }
-
-          cur_source=$(printf '%s' "$current" | jq -r '.metadataSource // ""')
-          cur_tags=$(printf '%s' "$current" | jq -r '.writeAudioTags // ""')
-          cur_embed=$(printf '%s' "$current" | jq -r '.embedCoverArt // false')
-
-          if [ "$cur_source" = "${target}" ] && [ "$cur_tags" = "$tags" ] && [ "$cur_embed" = "true" ]; then
-            echo "config metadata déjà conforme (source, writeAudioTags, embedCoverArt)"
-            exit 0
-          fi
-
-          # Ne bascule la source que si le provider répond : sinon on laisserait
-          # Lidarr sur un metadataSource injoignable si le conteneur est en échec.
-          # Les autres réglages n'en dépendent pas.
-          if [ "$cur_source" != "${target}" ]; then
-            curl -fsS --max-time 5 "http://127.0.0.1:${toString port}/healthz" >/dev/null \
-              || { echo "metadata-provider pas prêt (healthz KO)"; exit 1; }
-          fi
-
-          updated=$(printf '%s' "$current" | jq --arg src "${target}" --arg tags "$tags" \
-            '.metadataSource = $src | .writeAudioTags = $tags | .embedCoverArt = true')
-          curl -fsS --max-time 30 -X PUT -H "X-Api-Key: $key" -H "Content-Type: application/json" \
-            -d "$updated" "$api" >/dev/null || { echo "PUT refusé par Lidarr"; exit 1; }
-
-          verify=$(curl -fsS --max-time 10 -H "X-Api-Key: $key" "$api")
-          v_source=$(printf '%s' "$verify" | jq -r '.metadataSource // ""')
-          v_tags=$(printf '%s' "$verify" | jq -r '.writeAudioTags // ""')
-          v_embed=$(printf '%s' "$verify" | jq -r '.embedCoverArt // false')
-          if [ "$v_source" = "${target}" ] && [ "$v_tags" = "$tags" ] && [ "$v_embed" = "true" ]; then
-            echo "Lidarr : source=${target}, writeAudioTags=$tags, embedCoverArt=true"
-          else
-            echo "la config n'a pas pris (source=$v_source tags=$v_tags embed=$v_embed)"
-            exit 1
-          fi
-        '';
       };
 
       systemd.timers.lidarr-metadata-switch = {

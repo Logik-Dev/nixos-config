@@ -10,12 +10,19 @@ let
     let
       inherit (config.restoreDrill.lib) reportLib drillStamp commonPath;
       pg = config.services.postgresql.finalPackage;
+
+      # Portage B2 : le pipeline jq (max des `timestamp.stop` des fulls
+      # réussis) devient un binaire Nushell qui lit le JSON sur stdin ; `null`
+      # quand aucun full n'a réussi, comme le `max` de jq sur une liste vide.
+      lastFull = pkgs.writers.writeNuBin "pgbackrest-last-full" { } (
+        builtins.readFile ./pgbackrest-last-full.nu
+      );
     in
     {
       systemd.services.postgres-restore-drill = {
         description = "Weekly postgres restore drill (pgBackRest ← Hetzner → throwaway instance)";
         startAt = "Sun 11:00";
-        path = [ pkgs.jq ] ++ commonPath;
+        path = commonPath;
         unitConfig.RequiresMountsFor = [ "/mnt/ultra" ];
         serviceConfig = {
           Type = "oneshot";
@@ -35,8 +42,8 @@ let
 
           # The restore only proves the chain works; it says nothing about the
           # backup's age. Fail on a full older than 9 days.
-          LAST="$("$PGB" --stanza=default info --output=json | ${lib.getExe pkgs.jq} -r \
-            '[.[] | .backup[]? | select(.type=="full" and (.error|not)) | .timestamp.stop] | max')"
+          LAST="$("$PGB" --stanza=default info --output=json \
+            | ${lastFull}/bin/pgbackrest-last-full)"
           case "$LAST" in "" | null | *[!0-9]*) add "aucun full trouvé dans pgbackrest info"; exit 1 ;; esac
           AGE=$(( $(date +%s) - LAST ))
           add "dernier full: il y a $(( AGE / 86400 )) j"

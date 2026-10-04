@@ -21,7 +21,20 @@ let
         hetzner = "sftp:${sb.user}@${sb.host}:/home/restic/${sourceName}";
       }) cfg.sources;
 
-      metricsLib = import ../monitoring/lib/_restic-metrics.nix { inherit pkgs; };
+      # Push-based metrics, portés en Nushell (vague B2) : writeNuBin remplace
+      # le `source` d'un fichier bash par un binaire appelé avec les mêmes
+      # arguments. `RESTIC_METRICS_DIR` n'est qu'un seam de test.
+      resticMetrics = pkgs.writers.writeNuBin "restic-metrics" {
+        makeWrapperArgs = [
+          "--prefix"
+          "PATH"
+          ":"
+          (lib.makeBinPath [
+            pkgs.coreutils
+            pkgs.restic
+          ])
+        ];
+      } (builtins.readFile ../monitoring/lib/restic-metrics.nu);
 
       # One systemd unit per source (not per repo): the ExecStart script below
       # backs up to usb then hetzner sequentially and emits push metrics. This
@@ -35,7 +48,6 @@ let
               "--exclude-file ${pkgs.writeText "restic-exclude-${sourceName}" (lib.concatLines sourceValue.exclude)}";
         in
         pkgs.writeShellScript "restic-backup-${sourceName}" ''
-          source ${metricsLib}
           set -Eeuo pipefail
 
           # Paths were collected by the nixpkgs restic module in ExecStartPre.
@@ -52,7 +64,7 @@ let
             if restic -r "$repo" backup --files-from "$INCLUDES" ${excludes} --cleanup-cache; then
               restic -r "$repo" forget --prune \
                 --keep-daily 7 --keep-weekly 3 --keep-monthly 6 --keep-yearly 2
-              emit_restic_metrics "${sourceName}" "$key" "$repo"
+              ${resticMetrics}/bin/restic-metrics "${sourceName}" "$key" "$repo"
             else
               fail=1
             fi
@@ -95,7 +107,6 @@ let
       mkUnitOverride = sourceName: sourceValue: {
         path = [
           pkgs.restic
-          pkgs.jq
           pkgs.coreutils
         ];
         unitConfig.RequiresMountsFor = [ "/mnt/usb" ] ++ sourceValue.paths;
