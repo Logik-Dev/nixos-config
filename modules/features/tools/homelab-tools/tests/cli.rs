@@ -86,6 +86,18 @@ fn ntfy_publish_exposes_the_header_flags() {
 }
 
 #[test]
+fn classique_reaper_subcommand_is_available() {
+    let out = homelab_tools()
+        .args(["classique-reaper", "--help"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "classique-reaper --help doit sortir en 0"
+    );
+}
+
+#[test]
 fn no_args_shows_usage_and_fails() {
     let out = homelab_tools().output().unwrap();
     assert!(

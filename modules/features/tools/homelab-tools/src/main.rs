@@ -27,6 +27,9 @@ enum Command {
         #[command(subcommand)]
         command: NtfyCommand,
     },
+    /// Purge les seeds classique préparés (ratio ou âge) — remplace le bash de musique-import.nix
+    #[command(name = "classique-reaper")]
+    ClassiqueReaper,
 }
 
 #[derive(Subcommand)]
@@ -89,5 +92,11 @@ fn main() {
                 }
             }
         },
+        Command::ClassiqueReaper => {
+            if let Err(err) = homelab_tools::classique::reaper::run_from_env() {
+                eprintln!("[classique-reaper] ERROR: {err}");
+                std::process::exit(1);
+            }
+        }
     }
 }
