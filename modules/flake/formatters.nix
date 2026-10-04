@@ -14,6 +14,12 @@
         programs.statix.enable = true;
         programs.ruff.enable = true;
         programs.rustfmt.enable = true;
+        # nufmt a été retiré de treefmt-nix en amont (absent du rev épinglé) :
+        # on le câble à la main. Il formate en place, comme treefmt l'attend.
+        settings.formatter.nufmt = {
+          command = "${pkgs.nufmt}/bin/nufmt";
+          includes = [ "*.nu" ];
+        };
         # ruff 0.16 active 413 règles par défaut, dont DTZ/PLW/S qui échouent
         # sur des scripts préexistants ; on cible le jeu classique E4/E7/E9/F.
         settings.formatter.ruff-check.options = [ "--select=E4,E7,E9,F" ];

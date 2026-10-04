@@ -33,17 +33,32 @@ _: {
         "zigbee2mqtt.service"
         "rankoder.service"
       ];
+
+      # Packaging d'un script nu : `writers.writeNuBin` (interpréteur
+      # `nu --no-config-file`, pas de `runtimeInputs`) ; les dépendances se
+      # posent par makeWrapper. Le `.nu` vit sous lib/ pour que nufmt le
+      # formate via `nix fmt`.
+      mqttSurvey = pkgs.writers.writeNuBin "mqtt-clients" {
+        makeWrapperArgs = [
+          "--prefix"
+          "PATH"
+          ":"
+          (lib.makeBinPath [
+            pkgs.coreutils
+            pkgs.iproute2
+          ])
+        ];
+      } (builtins.readFile ./lib/mqtt-clients.nu);
     in
     {
       systemd.services.mqtt-monitor = {
         description = "Export connected MQTT client presence for Prometheus";
-        path = with pkgs; [
-          coreutils
-          gnugrep
-          iproute2
-        ];
+        # La liste des clients attendus est injectée dans le script nu, qui
+        # reste ainsi un fichier statique testable.
+        environment.MQTT_EXPECTED_UNITS = lib.concatStringsSep " " expected;
         serviceConfig = {
           Type = "oneshot";
+          ExecStart = "${mqttSurvey}/bin/mqtt-clients";
 
           ProtectSystem = "strict";
           ReadWritePaths = [ "/var/lib/node-exporter-textfile" ];
@@ -66,56 +81,6 @@ _: {
           # Pas de ProtectProc : lire /proc/<pid>/cgroup des *autres* services
           # est précisément le mécanisme d'identification.
         };
-        script = ''
-          # `set +e` d'abord : NixOS préfixe son propre `set -e`, et un process
-          # qui se termine entre le `ss` et la lecture de son /proc ne doit pas
-          # tuer le relevé. Même raisonnement que vpn-monitor.
-          set +e
-
-          dir=/var/lib/node-exporter-textfile
-          file="$dir/mqtt-clients.prom"
-          umask 022
-
-          expected=( ${lib.escapeShellArgs expected} )
-
-          # Unités détenant une socket établie vers le courtier.
-          connected=""
-          for pid in $(ss -tnpH state established '( dport = :1883 )' 2>/dev/null \
-                        | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u); do
-            unit=$(grep -oE '[^/]+\.service' "/proc/$pid/cgroup" 2>/dev/null | head -1)
-            [ -n "$unit" ] && connected="$connected $unit"
-          done
-
-          # Total côté serveur : compte aussi les clients *non* attendus, ce que
-          # la jauge par client ne peut pas faire par construction.
-          total=$(ss -tnH state established '( sport = :1883 )' 2>/dev/null | grep -c .)
-
-          tmp="$file.tmp"
-          {
-            echo "# HELP mqtt_client_connected Whether an expected MQTT client currently holds a connection to the broker."
-            echo "# TYPE mqtt_client_connected gauge"
-            for unit in "''${expected[@]}"; do
-              case " $connected " in
-                *" $unit "*) v=1 ;;
-                *) v=0 ;;
-              esac
-              echo "mqtt_client_connected{client=\"$unit\"} $v"
-            done
-
-            echo "# HELP mqtt_clients_total Established connections to the broker, expected or not."
-            echo "# TYPE mqtt_clients_total gauge"
-            echo "mqtt_clients_total ''${total:-0}"
-
-            # Témoin de fraîcheur, même idiome que vpn_monitor_timestamp_seconds :
-            # le collecteur textfile sert un .prom indéfiniment, donc un relevé
-            # mort laisse des valeurs figées qui *paraissent* saines. Sans cet
-            # horodatage, `absent()` ne se déclencherait jamais.
-            echo "# HELP mqtt_monitor_timestamp_seconds Unix time of the last successful MQTT client survey."
-            echo "# TYPE mqtt_monitor_timestamp_seconds gauge"
-            echo "mqtt_monitor_timestamp_seconds $(date +%s)"
-          } > "$tmp"
-          mv -f "$tmp" "$file"
-        '';
       };
 
       systemd.timers.mqtt-monitor = {
