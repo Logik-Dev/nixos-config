@@ -8,13 +8,32 @@ let
     { pkgs, ... }:
     let
       codelldb = pkgs.vscode-extensions.vadimcn.vscode-lldb.adapter;
+
+      # neotest 5.20 appelle `filter_dir` pendant la découverte, dans un
+      # contexte fast-event (callback uv) où `vim.wait` est interdit ;
+      # l'adaptateur y appelle `cargo metadata` via `plenary Job:sync()` →
+      # E5560 « vim.wait must not be called in a fast event context » et
+      # « No tests found ». On remplace ce seul appel par le test d'intention
+      # (exclure le dossier `target/` du projet) — sans quoi rien ne
+      # fonctionne, et l'amont n'a pas le fix.
+      neotest-rust-patched = pkgs.vimPlugins.neotest-rust.overrideAttrs (old: {
+        postPatch = (old.postPatch or "") + ''
+          substituteInPlace lua/neotest-rust/init.lua \
+            --replace-fail \
+            'return root .. Path.path.sep .. rel_path ~= cargo_metadata(root).target_directory' \
+            'return rel_path ~= "target"'
+        '';
+      });
     in
     {
       # `cargo`/`rustc` : neotest-rust et `list_targets()` de dap-lldb lancent
       # `cargo build`, et `config.cargo-fix` lance `cargo fix` — hors devshell
-      # le PATH de l'éditeur ne les a pas.
+      # le PATH de l'éditeur ne les a pas. `cargo-nextest` : neotest-rust
+      # exécute `cargo nextest run` (pas `cargo test`), sans lui « No tests
+      # found » / le run échoue.
       extraPackages = [
         pkgs.cargo
+        pkgs.cargo-nextest
         pkgs.rustc
       ];
 
@@ -30,7 +49,10 @@ let
 
         neotest = {
           enable = true;
-          adapters.rust.enable = true;
+          adapters.rust = {
+            enable = true;
+            package = neotest-rust-patched;
+          };
         };
       };
 
