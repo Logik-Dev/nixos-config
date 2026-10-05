@@ -155,6 +155,22 @@ in
                 variant = "high";
               };
 
+              # EDITOR : invocation depuis l'éditeur (opencode-nvim), en lecture
+              # seule. `permission.edit` est globalement `allow` et un keymap est
+              # une frappe, pas une supervision : l'agent par défaut du serveur
+              # lancé par l'éditeur ne doit jamais être `build`. Même profil que
+              # reviewer/synth (bash compris : un `tee` suffirait à écrire).
+              editor = {
+                description = "Invocation depuis l'éditeur, lecture seule. Aucune modification.";
+                model = "opencode-go/deepseek-v4.1-flash";
+                variant = "low";
+                tools = {
+                  write = false;
+                  edit = false;
+                  bash = false;
+                };
+              };
+
               # REVIEWER : relecture technique du plan, en lecture seule.
               # bash = false : `run_opencode` passe --auto (toute permission est
               # auto-approuvée) ; sans cela un `tee`/`rm` suffirait à écrire

@@ -14,10 +14,16 @@ in
   # `pkgs.stdenv.isDarwin` — évaluer `pkgs` pour décider de la *forme* du
   # module perSystem force `config` pendant son propre calcul (boucle).
   perSystem =
-    { pkgs, system, ... }:
+    { system, ... }:
     lib.optionalAttrs (system == "aarch64-darwin") {
       packages.nvim = inputs.nixvim.legacyPackages.${system}.makeNixvimWithModule {
-        inherit pkgs;
+        # Les configurations système ont déjà `allowUnfree = true` ; le bac à
+        # sable doit le poser explicitement pour `claude-code` (unfree), que
+        # `plugins.claude-code` ajoute via les `dependencies` nixvim.
+        pkgs = import inputs.nixpkgs {
+          inherit system;
+          config.allowUnfree = true;
+        };
         extraSpecialArgs = { inherit darwinConfig; };
         module = {
           imports = [
