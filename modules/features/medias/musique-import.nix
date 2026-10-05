@@ -58,267 +58,63 @@
       # de la config réelle de qBittorrent, l'IP de la veth.
       qbtBase = "http://${config.vpn.airvpn.netns.namespaceAddress}:${toString config.services.qbittorrent.webuiPort}";
 
-      # Marqueur compact d'état qBittorrent (4.x : pausedUP, 5.x : stoppedUP).
-      qbtMark = ''
-        def mark:
-          if . == "uploading" or . == "stalledUP" or . == "forcedUP" or . == "queuedUP" then "↑"
-          elif . == "downloading" or . == "stalledDL" or . == "forcedDL" or . == "metaDL" then "↓"
-          elif . == "pausedDL" or . == "pausedUP" or . == "stoppedDL" or . == "stoppedUP" then "‖"
-          elif . == "error" or . == "missingFiles" then "!"
-          elif . == "checkingDL" or . == "checkingUP" or . == "checkingResumeData" or . == "moving" then "…"
-          else "?" end;
-      '';
-
-      qbtHelpers = lib.optionalString hasMusiqueSecret ''
-        qbt_login() {
-          # Secret systemd-like : QBT_USER / QBT_PASS. Déjà chargé par
-          # l'appelant quand il vient de $CREDENTIALS_DIRECTORY (seul chemin
-          # lisible par `musique-prepare`, dont le compte beets ne peut pas lire
-          # le secret agenix owner logikdev) ; sinon on source le secret.
-          if [ -z "''${QBT_USER:-}" ]; then
-            set -a
-            # shellcheck source=/dev/null
-            . ${musiqueSecretPath}
-            set +a
-          fi
-          # qBittorrent 5.x répond 204 sans corps (l'ancien « Ok. » a disparu) :
-          # on valide sur le code HTTP, pas sur le corps.
-          code=$(curl -sS -c "$qbtJar" -o /dev/null -w '%{http_code}' \
-            --data-urlencode "username=$QBT_USER" \
-            --data-urlencode "password=$QBT_PASS" \
-            -H "Referer: ${qbtBase}" \
-            "${qbtBase}/api/v2/auth/login") || true
-          case "$code" in
-            2??) return 0 ;;
-            *)
-              echo "échec de connexion qBittorrent (HTTP $code)" >&2
-              return 1
-              ;;
-          esac
-        }
-        qbt_get() { curl -sS -b "$qbtJar" "${qbtBase}/api/v2/$1"; }
-      '';
-
-      # Section torrents de `liste` : état/ratio/progression de la catégorie
-      # `classique`, triés par date d'ajout.
-      listeTorrents = lib.optionalString hasMusiqueSecret ''
-        qbtJar=$(mktemp)
-        trap 'rm -f "$qbtJar"' EXIT
-        if qbt_login; then
-          printf '\nTéléchargements classique (qBittorrent) :\n'
-          qbt_get "torrents/info?category=classique&sort=added_on" \
-            | jq -r '${qbtMark}
-                if length == 0 then "  (aucun)"
-                else .[] | "\(.state | mark) \(.progress * 100 | floor)%  ratio \((((.ratio // 0) * 100) | floor) / 100)  \(.name)"
-                end'
-        fi
-      '';
-
-      # `add` : magnet ou `.torrent` vers qBittorrent, catégorie `classique`.
-      # L'entrée arrive TOUJOURS par stdin (le shell ne porte jamais un magnet,
-      # et un `.torrent` binaire perdrait ses NUL dans une variable).
-      addCommand = lib.optionalString hasMusiqueSecret ''
-        add)
-          tmp=$(mktemp)
-          qbtJar=$(mktemp)
-          trap 'rm -f "$tmp" "$qbtJar"' EXIT
-          cat > "$tmp"
-          [ -s "$tmp" ] || { echo "entrée vide" >&2; exit 2; }
-
-          if grep -q 'viewtopic\.php?t=' "$tmp"; then
-            echo "lien de page de forum : copie le lien magnet ou télécharge le .torrent" >&2
-            exit 2
-          fi
-
-          qbt_login
-          # createCategory est idempotent : un 409 « existe déjà » n'est pas une
-          # erreur (et curl ne le considère pas comme telle sans `-f`).
-          curl -sS -b "$qbtJar" -o /dev/null \
-            --data-urlencode "category=classique" \
-            --data-urlencode "savePath=/mnt/storage/medias/downloads/classique" \
-            "${qbtBase}/api/v2/torrents/createCategory"
-
-          hash=""
-          if [ "$(head -c 7 "$tmp")" = "magnet:" ]; then
-            hash=$(grep -oiE 'xt=urn:btih:[0-9a-z]+' "$tmp" | head -1 | cut -d: -f3 | tr '[:upper:]' '[:lower:]' || true)
-            curl -sS -b "$qbtJar" -o /dev/null \
-              --data-urlencode "urls@-" \
-              --data-urlencode "category=classique" \
-              --data-urlencode "savepath=/mnt/storage/medias/downloads/classique" \
-              --data-urlencode "tags=classique" \
-              "${qbtBase}/api/v2/torrents/add" < "$tmp"
-          else
-            curl -sS -b "$qbtJar" -o /dev/null \
-              --form "torrents=@$tmp" \
-              --form "category=classique" \
-              --form "savepath=/mnt/storage/medias/downloads/classique" \
-              --form "tags=classique" \
-              "${qbtBase}/api/v2/torrents/add"
-          fi
-
-          # AutoTMM est désactivé : c'est le savepath posé à l'ajout qui décide
-          # (P24). Présence vérifiée par hash si le magnet en porte un, sinon
-          # par le torrent le plus récemment ajouté de la catégorie.
-          sleep 1
-          if [ -n "$hash" ]; then
-            torrents=$(qbt_get "torrents/info?hashes=$hash")
-          else
-            torrents=$(qbt_get "torrents/info?category=classique&sort=added_on&reverse=true")
-          fi
-          line=$(printf '%s' "$torrents" | jq -r '${qbtMark}
-            if length == 0 then empty
-            else .[0] | "\(.name) — \(.state | mark) \(.progress * 100 | floor)% · ratio \((((.ratio // 0) * 100) | floor) / 100)"
-            end')
-          if [ -n "$line" ]; then
-            printf 'Ajouté (catégorie classique) : %s\n' "$line"
-          else
-            printf '%s\n' "envoyé à qBittorrent, pas encore visible — vérifier avec « musique liste »"
-          fi
-        ;;
-      '';
-
-      # `corriger` : réaffecter un album mal apparié (M16). Le release cible
-      # vient en argument (UUID ou URL MusicBrainz) ; sans argument, beets
-      # s'ouvre en interactif (réponse `i` → ID du release). L'ordre
-      # copie → remove → import est imposé par `duplicate_action: skip` ; la
-      # copie en file rend le `remove -d` sûr même si le seed est déjà purgé
-      # (M16 supposait le seed intact).
-      corrigerCommand = ''
-        corriger)
-          arg="''${2:-}"
-          release=""
-          if [ -n "$arg" ]; then
-            case "$arg" in
-              *release-group*)
-                echo "référence release-group refusée : donner l'ID d'un release" >&2
-                exit 2 ;;
-            esac
-            # Extraction bash pure (pas de grep/sed) : dernier composant du
-            # chemin, sans query/fragment, en minuscules.
-            release="''${arg##*/}"
-            release="''${release%%[?#]*}"
-            release="$(printf '%s' "$release" | tr 'A-F' 'a-f')"
-            if ! [[ "$release" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]]; then
-              echo "release MusicBrainz invalide : $arg" >&2
-              exit 2
-            fi
-          fi
-
-          # `\t` littéral via ANSI-C (beets n'interprète pas les échappements
-          # dans -f) ; colonnes affichées 3,4,5, chemin intact pour l'aperçu.
-          fmt=$'$id\t$mb_albumid\t$albumartist\t$album\t$year\t$path'
-          mapfile -t lines < <(${beet.package}/bin/beet-classique ls -a -f "$fmt" \
-            | fzf --prompt='Album à corriger > ' --delimiter=$'\t' --with-nth='3,4,5' \
-                --preview='find {6} -maxdepth 2 -type f -printf "%P\n" 2>/dev/null | sort | head -40')
-          [ "''${#lines[@]}" -gt 0 ] || exit 1
-
-          IFS=$'\t' read -r albumId mbAlbumId albumArtist album year albumPath <<< "''${lines[0]}"
-          # B1 : chemin absolu, à au moins deux niveaux sous la bibliothèque
-          # (Artiste/Album) — pas de repli relatif (M5).
-          case "$albumPath" in
-            "${beet.directory}"/*/*) ;;
-            *)
-              echo "chemin d'album inattendu (hors ${beet.directory}) : $albumPath" >&2
-              exit 1 ;;
-          esac
-          [ -d "$albumPath" ] || { echo "dossier introuvable : $albumPath" >&2; exit 1; }
-          if [ -n "$release" ] && [ "$release" = "$mbAlbumId" ]; then
-            echo "le release demandé est déjà appliqué, rien à corriger" >&2
-            exit 1
-          fi
-
-          printf 'Album   : %s — %s (%s)\n' "$album" "$albumArtist" "$year"
-          printf 'Dossier : %s\n' "$albumPath"
-          printf 'Cible   : release %s (actuel : %s)\n' "''${release:-interactif}" "$mbAlbumId"
-          read -r reponse || reponse=""
-          case "$reponse" in
-            o|O|oui|y|Y) ;;
-            *) echo "annulé" >&2; exit 1 ;;
-          esac
-
-          # I1 : verrou pris après la sélection (longue) et avant la copie.
-          lock_enter
-
-          name="$(basename "$albumPath")"
-          tmp="${queue}/.tmp-corriger.$$-$name"
-          # Un reste d'exécution interrompue n'est jamais écrasé.
-          if [ -e "$tmp" ]; then
-            echo "travail interrompu déjà présent : $tmp — le déplacer avant de relancer" >&2
-            exit 1
-          fi
-
-          # I4 : la copie de sécurité double l'album dans la file.
-          need="$(du -sk "$albumPath" | cut -f1)"
-          avail="$(df -k --output=avail "${queue}" | tail -n1 | tr -d ' ')"
-          if [ "$need" -gt "$avail" ]; then
-            echo "espace insuffisant dans ${queue} : ''${need} Ko requis, ''${avail} Ko libres" >&2
-            exit 1
-          fi
-
-          # Aucun rm : tout échec déplace le travail en cours vers
-          # musique-sources, purgé à 14 j par tmpfiles.
-          cleanup() {
-            st=$?
-            if [ "$st" -ne 0 ] && [ -n "$tmp" ] && [ -e "$tmp" ]; then
-              dest="${sources}/$name-$(date +%s)"
-              [ -e "$dest" ] && dest="$dest-$$"
-              mv -T "$tmp" "$dest" \
-                && echo "copie de sécurité conservée : $dest" >&2
-            fi
-            return 0
-          }
-          trap cleanup EXIT
-
-          # B3 : `--no-preserve=ownership` — les albums auto-importés sont
-          # beets:media ; le chown implicite de `cp -a` échouerait en EPERM
-          # sous logikdev.
-          cp -a --no-preserve=ownership "$albumPath" "$tmp"
-
-          # remove AVANT import : `duplicate_action: skip` ferait refuser
-          # l'album encore en base. La copie préalable rend le `-d` sûr,
-          # contrairement au conseil seed-only de M16.
-          ${beet.package}/bin/beet-classique remove -a -d -f "id:$albumId"
-
-          if imp "$tmp" "$release"; then corrected=1; else corrected=0; fi
-          if [ -e "$tmp" ]; then
-            # skip/abandon de l'importeur : l'album a quitté la bibliothèque
-            # (`remove -d`) et la copie redevient la seule source.
-            corrected=0
-            dest="${sources}/$name-$(date +%s)"
-            [ -e "$dest" ] && dest="$dest-$$"
-            mv -T "$tmp" "$dest"
-            echo "import interrompu : l'album a QUITTÉ la bibliothèque ; copie conservée en $dest — réimporter avec « musique » puis imp \"$dest\" \"$release\"" >&2
-            tmp=""
-          fi
-
-          # Résidus de l'ancien emplacement (pochettes, .log) : déplacés ou
-          # dossier vide retiré — jamais rm.
-          if [ -d "$albumPath" ]; then
-            if [ -n "$(find "$albumPath" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
-              dest="${sources}/$name-ancien-$(date +%s)"
-              [ -e "$dest" ] && dest="$dest-$$"
-              mv -T "$albumPath" "$dest"
-              echo "résidus de l'ancien album conservés : $dest" >&2
-            else
-              rmdir "$albumPath" 2>/dev/null || true
-            fi
-          fi
-
-          # Purge du fantôme Navidrome : PurgeMissing=full ne s'applique
-          # qu'au scan complet (`-f`), jamais au watcher.
-          if [ "$corrected" -eq 1 ]; then
-            if ! sudo -u navidrome "${config.services.navidrome.package}/bin/navidrome" scan -f \
-                --datafolder /var/lib/navidrome -c "${navidromeConfig}"; then
-              echo "purge Navidrome échouée — lancer un Full scan dans l'UI" >&2
-            fi
-          fi
-
-          # M4 : traçabilité de la réaffectation.
-          printf 'Réaffectation : « %s », ancien release %s → %s\n' \
-            "$album" "''${mbAlbumId:-inconnu}" "''${release:-interactif}"
-          [ "$corrected" -eq 1 ] || exit 1
-        ;;
-      '';
+      # CLI `musique-import` (B1, tranche 3/3) : le script nu porte liste,
+      # add, corriger et les imports interactifs. Le wrapper fixe les chemins
+      # et l'outillage ; le secret n'est posé que s'il est déployé (add et la
+      # section torrents de liste disparaissent sinon, comme dans le bash).
+      musiqueImport = pkgs.writers.writeNuBin "musique-import" {
+        makeWrapperArgs = [
+          "--prefix"
+          "PATH"
+          ":"
+          (lib.makeBinPath [
+            pkgs.coreutils
+            pkgs.findutils
+            pkgs.fzf
+            pkgs.gnugrep
+            pkgs.systemd
+            pkgs.util-linux
+          ])
+          "--set"
+          "MUSIQUE_QUEUE"
+          queue
+          "--set"
+          "MUSIQUE_SOURCES"
+          sources
+          "--set"
+          "MUSIQUE_TORRENT_DIR"
+          torrentDir
+          "--set"
+          "MUSIQUE_BEET"
+          "${beet.package}/bin/beet-classique"
+          "--set"
+          "MUSIQUE_BEET_LOCK"
+          beet.lock
+          "--set"
+          "MUSIQUE_BEET_DIR"
+          beet.directory
+          "--set"
+          "MUSIQUE_BEET_LOG"
+          beet.log
+          "--set"
+          "MUSIQUE_NAVIDROME"
+          "${config.services.navidrome.package}/bin/navidrome"
+          "--set"
+          "MUSIQUE_NAVIDROME_CONFIG"
+          (toString navidromeConfig)
+          "--set"
+          "MUSIQUE_NAVIDROME_DATAFOLDER"
+          "/var/lib/navidrome"
+        ]
+        ++ lib.optionals hasMusiqueSecret [
+          "--set"
+          "MUSIQUE_QBT_BASE"
+          qbtBase
+          "--set"
+          "MUSIQUE_SECRET"
+          musiqueSecretPath
+        ];
+      } (builtins.readFile ./lib/musique-import.nu);
 
     in
     {
@@ -495,79 +291,7 @@
           };
         };
 
-        environment.systemPackages = [
-          (pkgs.writeShellApplication {
-            name = "musique-import";
-            runtimeInputs = with pkgs; [
-              coreutils
-              curl
-              findutils
-              fzf
-              jq
-              systemd
-              util-linux
-            ];
-            text = ''
-              usage() { printf 'usage: musique-import [liste|prepare|journal|brut|add|corriger]\n'; }
-              audio() { find "$1" -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) | wc -l; }
-              sel() {
-                find "${queue}" -mindepth 1 -maxdepth 1 -type d ! -name '.tmp-*' \
-                  | fzf --multi --prompt='Album à importer > ' \
-                      --preview 'find {} -maxdepth 2 -type f -printf "%P\n" | sort | head -40'
-              }
-              lock_enter() { exec 9>"${beet.lock}"; flock -n 9 || { echo "import déjà en cours, réessayer"; exit 1; }; }
-              imp() {
-                local album="$1" release="''${2:-}" flat=() rel=()
-                if [ "$(find "$album" -maxdepth 1 -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) | wc -l)" -eq 0 ] &&
-                  [ -n "$(find "$album" -mindepth 2 -type f -iname '*.flac' -print -quit)" ]; then
-                  flat=(--flat)
-                fi
-                [ -n "$release" ] && rel=(-S "$release")
-                ${beet.package}/bin/beet-classique import "''${rel[@]}" "''${flat[@]}" -m "$album"
-                if [ -z "$(find "$album" -type f \( -iname '*.flac' -o -iname '*.ape' -o -iname '*.wv' \) -print -quit)" ]; then
-                  local dest
-                  dest="${sources}/$(basename "$album")"; [ -e "$dest" ] && dest="$dest-$(date +%s)"
-                  mv -T "$album" "$dest"    # résidus (nfo, jpg) ; jamais rm
-                fi
-                # fetchart + `-m` : cover.jpg en 0600 (repli cross-device de
-                # `beets.util.move`) → Navidrome (`navidrome:media`) ne peut pas
-                # la lire. Ne chmod que les fichiers de l'importeur courant.
-                find "${beet.directory}" -type f -name 'cover.*' -user "$(id -un)" \
-                  ! -perm -040 -exec chmod g+r {} + 2>/dev/null || true
-              }
-
-              ${qbtHelpers}
-
-              case "''${1:-}" in
-                liste)
-                  find "${queue}" -mindepth 1 -maxdepth 1 -type d ! -name '.tmp-*' | sort | while read -r d; do
-                    printf '%3s pistes  %6s  %s\n' "$(audio "$d")" "$(du -sh "$d" | cut -f1)" "$(basename "$d")"
-                  done
-                  ${listeTorrents}
-                  echo; tail -n 5 "${beet.log}" 2>/dev/null || true ;;
-                prepare)
-                  sudo systemctl start --no-block musique-prepare.service
-                  journalctl -fu musique-prepare --no-pager ;;
-                journal)
-                  journalctl -u musique-prepare -n 50 --no-pager ;;
-                brut)
-                  mapfile -t chosen < <(sel); [ "''${#chosen[@]}" -gt 0 ] || exit 0
-                  lock_enter
-                  for album in "''${chosen[@]}"; do
-                    ${beet.package}/bin/beet-classique import --noautotag -m "$album"
-                    ${beet.package}/bin/beet-classique edit   # même verrou : edit écrit la DB
-                  done ;;
-                ${addCommand}
-                ${corrigerCommand}
-                ""|import)
-                  mapfile -t chosen < <(sel); [ "''${#chosen[@]}" -gt 0 ] || exit 0
-                  lock_enter
-                  for album in "''${chosen[@]}"; do imp "$album"; done ;;
-                *) usage; exit 2 ;;
-              esac
-            '';
-          })
-        ];
+        environment.systemPackages = [ musiqueImport ];
 
         # `classique-reaper` n'existe que si le VPN et le secret sont là : son
         # entrée notify doit porter exactement la même condition que l'unité
@@ -582,44 +306,19 @@
   # Commande disponible seulement sur m4 : l'import se fait depuis le Mac,
   # jamais depuis hyper (pas de `ssh hyper` depuis hyper).
   flake.modules.homeManager.musique =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     {
       home.packages = [
-        (pkgs.writeShellScriptBin "musique" ''
-          # `add` transfère stdin en binaire : surtout pas de `-t`, un TTY
-          # corromprait le `.torrent`/le magnet. Les autres sous-commandes
-          # gardent le TTY (fzf, `journalctl -f`).
-          case "''${1:-}" in
-            add)
-              case "''${2:-}" in
-                "")
-                  "/usr/bin/pbpaste" | ssh hyper -- musique-import add - ;;
-                *)
-                  if [ -f "$2" ]; then
-                    ssh hyper -- musique-import add - < "$2"
-                  else
-                    printf '%s' "$2" | ssh hyper -- musique-import add -
-                  fi ;;
-              esac
-              exit $? ;;
-            corriger)
-              # Normalisation côté m4 : l'argument peut être une URL
-              # MusicBrainz (`/release/<uuid>`, `/release/<uuid>/disc/N`,
-              # `?inc=…#`) ; hyper re-valide de toute façon par regex.
-              id="''${2:-}"
-              case "$id" in
-                *release-group*)
-                  echo "référence release-group refusée : donner l'ID d'un release" >&2
-                  exit 2 ;;
-                *musicbrainz.org/*)
-                  id="''${id%%/disc/*}"
-                  id="''${id%%[?#]*}"
-                  id="''${id##*/}"
-                  exec ssh -t hyper -- musique-import corriger "$id" ;;
-              esac ;;
-          esac
-          exec ssh -t hyper -- musique-import "$@"
-        '')
+        (pkgs.writers.writeNuBin "musique" {
+          # Pas d'openssh dans le PATH : le ssh Nix ne connaît pas l'option
+          # Apple `UseKeychain` du ~/.ssh/config de m4 — on garde /usr/bin/ssh.
+          makeWrapperArgs = [
+            "--prefix"
+            "PATH"
+            ":"
+            (lib.makeBinPath [ pkgs.coreutils ])
+          ];
+        } (builtins.readFile ./lib/musique.nu))
       ];
     };
 }
