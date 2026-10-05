@@ -8,12 +8,10 @@
     let
       linuxPackages = if pkgs.stdenv.isLinux then [ pkgs.wl-clipboard ] else [ ];
       darwinPackages = if pkgs.stdenv.isDarwin then [ pkgs.brave ] else [ ];
-      os = if pkgs.stdenv.isLinux then "os" else "darwin";
-      rebuildHyper = pkgs.writeShellScriptBin "nrt" ''
-        ssh hyper -- 'nh os switch'
-      '';
     in
     {
+      imports = [ inputs.self.modules.homeManager.homelab-deploy ];
+
       home.packages = [
         #pkgs.barman TODO only on nixos
         pkgs.bat
@@ -26,7 +24,6 @@
         pkgs.ripgrep
         pkgs.sops
         pkgs.ttyper
-        rebuildHyper
       ]
       ++ linuxPackages
       ++ darwinPackages;
@@ -81,7 +78,8 @@
       home.shellAliases = {
         cat = "bat";
         htop = "btop";
-        nos = "nh ${os} switch";
+        nos = "homelab-deploy";
+        nrt = "homelab-deploy hyper";
         ffp = ''fzf --preview "bat --color=always {}" --bind "enter:become(vim {1} + {2})" --border'';
       };
     };
