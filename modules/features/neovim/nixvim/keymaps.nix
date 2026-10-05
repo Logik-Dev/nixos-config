@@ -65,11 +65,8 @@ let
         (normal "Window up" "<C-k>" "<C-w>k")
         (normal "Window right" "<C-l>" "<C-w>l")
 
-        # Explorateur et finders ponctuels
+        # Explorateur (les finders f* vivent dans picker.nix)
         (normal "Toggle file tree" "<leader>e" "<Cmd>Neotree toggle<CR>")
-        (normal "Find all files (hidden)" "<leader>fa"
-          ''<Cmd>lua require("telescope.builtin").find_files({ hidden = true, no_ignore = true })<CR>''
-        )
 
         # Jujutsu
         (normal "Describe (buffer)" "<leader>jd" "<Cmd>J describe<CR>")
@@ -116,9 +113,7 @@ let
 
         # UI (lot B)
         (normal "Toggle transparency" "<leader>ut" "<Cmd>TransparentToggle<CR>")
-        (normal "Colorschemes" "<leader>uC"
-          ''<Cmd>lua require("telescope.builtin").colorscheme({ enable_preview = true })<CR>''
-        )
+        (normal "Colorschemes" "<leader>uC" "<Cmd>lua Snacks.picker.colorschemes()<CR>")
         (normal "Toggle line numbers" "<leader>un" "<Cmd>lua vim.wo.number = not vim.wo.number<CR>")
         (normal "Toggle relative numbers" "<leader>ur"
           "<Cmd>lua vim.wo.relativenumber = not vim.wo.relativenumber<CR>"

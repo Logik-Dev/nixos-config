@@ -136,8 +136,6 @@ let
         settings.notify.enabled = false;
       };
     };
-
-    plugins.todo-comments.keymaps.todoTelescope.key = "<leader>st";
   };
 
 in
