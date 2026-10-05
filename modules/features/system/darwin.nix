@@ -45,8 +45,6 @@ _:
     {
       environment.systemPackages = [
         pkgs.mkalias
-        pkgs.neovim
-        pkgs.nixd
         pkgs.nixfmt
       ];
     };
