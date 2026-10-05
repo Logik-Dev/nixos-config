@@ -1,19 +1,38 @@
 _:
 let
 
-  flake.modules.nixos.neovim.imports = [ conform ];
+  flake.modules.generic.nixvim.imports = [ conform ];
 
   conform =
     { lib, pkgs, ... }:
     {
-      programs.nixvim.extraPackages = [ pkgs.prettier ];
-      programs.nixvim.plugins.conform-nvim = {
+      extraPackages = [
+        pkgs.prettier
+        pkgs.rustfmt
+        pkgs.stylua
+      ];
+      plugins.conform-nvim = {
         enable = true;
         settings = {
-          formatters_by_ft.nix = [ "nixfmt" ];
-          formatters_by_ft.javascript = [ "prettier" ];
-          formatters_by_ft.html = [ "prettier" ];
-          formatters_by_ft.typescript = [ "prettier" ];
+          formatters_by_ft = {
+            nix = [ "nixfmt" ];
+            lua = [ "stylua" ];
+            rust = [ "rustfmt" ];
+            javascript = [ "prettier" ];
+            javascriptreact = [ "prettier" ];
+            typescript = [ "prettier" ];
+            typescriptreact = [ "prettier" ];
+            vue = [ "prettier" ];
+            css = [ "prettier" ];
+            scss = [ "prettier" ];
+            less = [ "prettier" ];
+            html = [ "prettier" ];
+            json = [ "prettier" ];
+            jsonc = [ "prettier" ];
+            yaml = [ "prettier" ];
+            markdown = [ "prettier" ];
+            graphql = [ "prettier" ];
+          };
           formatters.nixfmt.command = lib.getExe pkgs.nixfmt;
           format_on_save = {
             lsp_format = "fallback";

@@ -14,6 +14,7 @@
         programs.statix.enable = true;
         programs.ruff.enable = true;
         programs.rustfmt.enable = true;
+        programs.stylua.enable = true;
         # nufmt a été retiré de treefmt-nix en amont (absent du rev épinglé) :
         # on le câble à la main. Il formate en place, comme treefmt l'attend.
         settings.formatter.nufmt = {

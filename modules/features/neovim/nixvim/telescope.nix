@@ -1,5 +1,5 @@
 let
-  flake.modules.nixos.neovim.imports = [ telescope ];
+  flake.modules.generic.nixvim.imports = [ telescope ];
 
   map = action: desc: {
     inherit action;
@@ -10,9 +10,11 @@ let
     { pkgs, ... }:
     {
 
-      environment.systemPackages = [ pkgs.ripgrep ];
+      # `extraPackages` (et non `environment.systemPackages`) : le wrapper
+      # nixvim est ainsi autonome et le bac à sable standalone évalue.
+      extraPackages = [ pkgs.ripgrep ];
 
-      programs.nixvim.plugins.telescope = {
+      plugins.telescope = {
         enable = true;
         extensions.ui-select = {
           enable = true;

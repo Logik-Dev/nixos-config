@@ -6,7 +6,32 @@ Sortir la config Neovim de m4 du régime impératif (NvChad + lazy.nvim + mason)
 
 **Verdict** faisable, en 5 lots **Effort cœur** ≈ 10–12 h (refonte des keymaps incluse) **Poste principal** l'UI (3–4 h) **Risque de bascule** faible — rollback par génération darwin
 
-[01État des lieux vérifié](#etat) [02L'écart à combler](#ecart) [03L'UI : parti pris](#ui) [04Agents IA](#agents) [05Debug & tests](#tests) [06Refactor](#refactor) [07Le plan par lots](#lots) [Refonte des keymaps](#keymaps) [08Décisions à prendre](#decisions) [09Risques & filets](#risques) [10Annexe : provenance](#annexe)
+[00Avancement](#avancement) [01État des lieux vérifié](#etat) [02L'écart à combler](#ecart) [03L'UI : parti pris](#ui) [04Agents IA](#agents) [05Debug & tests](#tests) [06Refactor](#refactor) [07Le plan par lots](#lots) [Refonte des keymaps](#keymaps) [08Décisions à prendre](#decisions) [09Risques & filets](#risques) [10Annexe : provenance](#annexe)
+
+## Avancement
+
+Session du 2026-10-05 : **lots 0 et A faits**, non déployés — m4 reste sur NvChad jusqu'au lot C.
+
+| Lot | Statut | Notes |
+| --- | --- | --- |
+| 0 — Le bac à sable | ✅ fait | `packages.nvim` (`nix run .#nvim`) ; partage des modules via la classe `generic.nixvim` |
+| A — Parité fonctionnelle | ✅ fait | serveurs LSP manquants + `nushell` + `lua_ls`, réglages fins, `crates`/`render-markdown`/`gitsigns`, formatters étendus, autocmds d'imports, grammaire `nu`, `pbcopy` |
+| B — L'interface | ⬜ à faire | |
+| C — La bascule sur m4 | ⬜ à faire | wrapper darwin et nixd class-aware déjà écrits et vérifiés (avancés du lot C) |
+| D — Profils par hôte | ⬜ à faire | |
+| E — Les nouveaux usages | ⬜ à faire | |
+
+**Architecture retenue** — les sous-modules écrivent des options nixvim *plates* dans `flake.modules.generic.nixvim` (classe `generic` de flake-parts : chargeable dans toute classe, import-tree continue de les découvrir). Le bac à sable (`makeNixvimWithModule`) les consomme directement ; les wrappers `nixos.neovim`/`darwin.neovim` les importent sous `programs.nixvim.imports`. `enable` et `nixpkgs.useGlobalPackages` restent côté wrapper (options absentes du mode standalone). Le module partagé lit `nixosConfig`/`darwinConfig` (args documentés du wrapper nixvim) ; le bac à sable fournit un stub `darwinConfig` par `extraSpecialArgs`.
+
+**Écarts au plan constatés à l'implémentation** :
+
+- `hmts.nvim` 1.3.0 (upstream inactif depuis juin 2025) est incompatible Neovim 0.12 : l'API des prédicats treesitter passe désormais `match[id]` comme *liste* de nœuds → patch local de 2 lignes (`treesitter.nix`).
+- Le rev `0bb9a60` du doc nixvim a des queries `let-env` incohérentes avec son parser → la grammaire `nu` est construite depuis `pkgs.tree-sitter-grammars.tree-sitter-nu` (nixpkgs épinglé).
+- `crates.nvim` 0.7.1 n'a plus de source blink (`completion.blink.enabled` a disparu) → popups/keymaps conservés, intégration completion abandonnée.
+- `nixd` class-aware (prévu lot C) implémenté au lot A : le bac à sable darwin en a besoin pour être fidèle.
+- Input nixvim bumpé (`41844750` → `1cdfef1`).
+
+**Vérifié** — `nix flake check` (+ `--all-systems --no-build`) ; `nix run .#nvim` : LSP attaché sur `.rs` (rust_analyzer), `.nu` (nushell), `.nix` (nil_ls + nixd) ; parser et queries `nu` OK ; wrapper darwin évalué en synthétique (`pbcopy`, nixd → `darwinConfigurations.m4`) ; formatters (stylua/rustfmt/prettier) sur le PATH.
 
 ## État des lieux vérifié
 

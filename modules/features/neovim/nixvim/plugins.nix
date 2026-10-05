@@ -1,10 +1,10 @@
 _:
 let
 
-  flake.modules.nixos.neovim.imports = [ plugins ];
+  flake.modules.generic.nixvim.imports = [ plugins ];
 
   plugins = _: {
-    programs.nixvim.plugins = {
+    plugins = {
       emmet.enable = true;
       tiny-inline-diagnostic.enable = true;
       trouble.enable = true;
@@ -16,6 +16,19 @@ let
       otter.enable = true;
       comment.enable = true;
       nvim-autopairs.enable = true;
+      render-markdown.enable = true;
+      gitsigns.enable = true;
+      crates = {
+        enable = true;
+        settings = {
+          lsp = {
+            enabled = true;
+            actions = true;
+            completion = true;
+            hover = true;
+          };
+        };
+      };
       neo-tree.settings = {
         window.mappings = {
           l = "open";
