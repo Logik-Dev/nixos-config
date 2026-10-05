@@ -71,6 +71,9 @@ let
           ''<Cmd>lua require("telescope.builtin").find_files({ hidden = true, no_ignore = true })<CR>''
         )
 
+        # Recherche-remplacement (grug-far)
+        (normal "Search and replace (grug-far)" "<leader>sR" "<Cmd>GrugFar<CR>")
+
         # Code
         (normal "Code action preview" "<leader>ca" ":lua require('actions-preview').code_actions()<CR>")
         (normal "Format buffer" "<leader>cf"

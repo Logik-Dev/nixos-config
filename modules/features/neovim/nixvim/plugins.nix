@@ -18,6 +18,21 @@ let
       nvim-autopairs.enable = true;
       render-markdown.enable = true;
       gitsigns.enable = true;
+
+      # Refactor : recherche-remplacement (ripgrep, diff de remplacement) et
+      # renommage LSP avec aperçu direct (buffer de saisie snacks).
+      grug-far = {
+        enable = true;
+        settings = {
+          engine = "ripgrep";
+          engines.ripgrep.showReplaceDiff = true;
+        };
+      };
+      inc-rename = {
+        enable = true;
+        settings.input_buffer_type = "snacks";
+      };
+
       crates = {
         enable = true;
         settings = {

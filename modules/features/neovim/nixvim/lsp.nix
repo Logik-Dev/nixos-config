@@ -40,8 +40,11 @@ let
       {
         key = "<leader>cr";
         mode = "n";
-        lspBufAction = "rename";
-        options.desc = "Rename symbol";
+        action.__raw = ''function() return ":IncRename " .. vim.fn.expand("<cword>") end'';
+        options = {
+          desc = "Rename symbol (inc-rename)";
+          expr = true;
+        };
       }
     ];
   };
