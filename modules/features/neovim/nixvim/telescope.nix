@@ -19,18 +19,24 @@ let
         };
         settings.defaults.wrap_results = true;
         keymaps = {
-          "<leader>sf" = map "find_files" "Search for files";
-          "<leader>so" = map "oldfiles" "Recent files";
-          "<leader>ss" = map "live_grep" "Search for string";
-          "<leader>sb" = map "buffers" "Buffers";
-          "<leader>sk" = map "keymaps" "Keymaps";
+          # Find
+          "<leader><space>" = map "find_files" "Find files";
+          "<leader>ff" = map "find_files" "Find files";
+          "<leader>fr" = map "oldfiles" "Recent files";
+          "<leader>fb" = map "buffers" "Buffers";
+          "<leader>fh" = map "help_tags" "Help";
+          "<leader>fk" = map "keymaps" "Keymaps";
+          "<leader>fm" = map "marks" "Marks";
+          "<leader>fM" = map "man_pages" "Man pages";
+
+          # Search
+          "<leader>sg" = map "live_grep" "Live grep";
+          "<leader>sw" = map "grep_string" "Grep word";
+          "<leader>sb" = map "current_buffer_fuzzy_find" "Buffer";
+          "<leader>ss" = map "lsp_document_symbols" "Document symbols";
+          "<leader>sS" = map "lsp_dynamic_workspace_symbols" "Workspace symbols";
           "<leader>sr" = map "lsp_references" "LSP references";
-          "<leader>d" = map "diagnostics" "Diagnostics";
-          "<leader>sd" = map "lsp_definitions" "LSP definitions";
-          "<leader>sa" = map "lsp_code_actions" "LSP code actions";
-          "<leader>sD" = map "lsp_type_definitions" "LSP type definitions";
-          "<leader>rl" = map "reloader" "List lua modules and reload on <CR>";
-          "<leader>sm" = map "man_pages" "Search manpages";
+          "<leader>sd" = map "diagnostics" "Diagnostics";
         };
       };
 

@@ -22,7 +22,37 @@ let
   };
 
   common = {
-    programs.nixvim.lsp.inlayHints.enable = true;
+    programs.nixvim = {
+      lsp.inlayHints.enable = true;
+      # Buffer-local, posé sur LspAttach : n'existent que quand un serveur
+      # est attaché. Les grn/gra/gri/grt/gO sont natifs depuis Neovim 0.11.
+      lsp.keymaps = [
+        {
+          key = "gd";
+          mode = "n";
+          lspBufAction = "definition";
+          options.desc = "Go to definition";
+        }
+        {
+          key = "gD";
+          mode = "n";
+          lspBufAction = "declaration";
+          options.desc = "Go to declaration";
+        }
+        {
+          key = "K";
+          mode = "n";
+          lspBufAction = "hover";
+          options.desc = "Hover";
+        }
+        {
+          key = "<leader>cr";
+          mode = "n";
+          lspBufAction = "rename";
+          options.desc = "Rename symbol";
+        }
+      ];
+    };
   };
 
   bash = {

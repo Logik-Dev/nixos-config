@@ -11,6 +11,7 @@ let
       nui.enable = true;
       web-devicons.enable = true;
       web-devicons.autoLoad = true;
+      which-key.enable = true;
       neo-tree.enable = true;
       otter.enable = true;
       comment.enable = true;
