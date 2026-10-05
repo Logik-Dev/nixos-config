@@ -88,6 +88,13 @@ let
         )
         (normal "Organize imports" "<leader>co" organizeImports)
         (normal "Cargo fix (unused imports)" "<leader>cF" cargoFix)
+        (normal "Refactor (menu)" "<leader>cR" ''<Cmd>lua require("refactoring").select_refactor()<CR>'')
+        (visual "Refactor (selection)" "<leader>cR"
+          ''<Cmd>lua require("refactoring").select_refactor()<CR>''
+        )
+        (normal "Toggle split/join block" "<leader>cT" ''<Cmd>lua require("treesj").toggle()<CR>'')
+        (normal "Split block" "<leader>cS" ''<Cmd>lua require("treesj").split()<CR>'')
+        (normal "Join block" "<leader>cJ" ''<Cmd>lua require("treesj").join()<CR>'')
 
         # Paquets (crates.nvim)
         (normal "Crates: versions" "<leader>pv" (crates "show_versions_popup"))
@@ -125,6 +132,10 @@ let
           "<Cmd>lua vim.diagnostic.enable(not vim.diagnostic.is_enabled())<CR>"
         )
         (normal "Toggle format on save" "<leader>uf" ''<Cmd>lua require("config.format").toggle()<CR>'')
+
+        # Motions (flash)
+        (normal "Flash jump" "s" ''<Cmd>lua require("flash").jump()<CR>'')
+        (normal "Flash treesitter" "S" ''<Cmd>lua require("flash").treesitter()<CR>'')
 
         # Replis (nvim-ufo)
         (normal "Open all folds" "zR" ''<Cmd>lua require("ufo").openAllFolds()<CR>'')

@@ -121,6 +121,10 @@ let
         '';
       };
 
+      # Principe 2 : breadcrumbs (winbar) LSP/treesitter. Maigre en nix (les
+      # document symbols de nixd sont limités), utile en Rust/TS/nu.
+      barbecue.enable = true;
+
       # Principe 3 : l'arborescence est la configuration (`-` l'ouvre).
       oil.enable = true;
 
