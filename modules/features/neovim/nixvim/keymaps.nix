@@ -71,6 +71,16 @@ let
           ''<Cmd>lua require("telescope.builtin").find_files({ hidden = true, no_ignore = true })<CR>''
         )
 
+        # Jujutsu
+        (normal "Describe (buffer)" "<leader>jd" "<Cmd>J describe<CR>")
+        (normal "New change" "<leader>jn" "<Cmd>J new<CR>")
+        (normal "Squash" "<leader>js" "<Cmd>J squash<CR>")
+        (normal "Edit change" "<leader>je" "<Cmd>J edit<CR>")
+        (normal "Bookmark" "<leader>jb" "<Cmd>J bookmark<CR>")
+        (normal "Log" "<leader>jl" "<Cmd>J log<CR>")
+        (normal "Rebase" "<leader>jr" "<Cmd>J rebase<CR>")
+        (normal "Undo" "<leader>ju" "<Cmd>J undo<CR>")
+
         # Recherche-remplacement (grug-far)
         (normal "Search and replace (grug-far)" "<leader>sR" "<Cmd>GrugFar<CR>")
 

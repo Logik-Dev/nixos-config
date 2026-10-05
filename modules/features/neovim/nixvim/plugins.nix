@@ -33,6 +33,19 @@ let
         settings.input_buffer_type = "snacks";
       };
 
+      # Jujutsu : describe en buffer (à côté du diff), log, squash, undo…
+      # `codediff` est le backend de diff choisi ; `jujutsu` arrive par les
+      # dépendances du module.
+      jj = {
+        enable = true;
+        settings = {
+          picker.snacks = { };
+          diff.backend = "codediff";
+          cmd.describe.editor.type = "buffer";
+        };
+      };
+      codediff.enable = true;
+
       crates = {
         enable = true;
         settings = {
