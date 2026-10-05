@@ -47,6 +47,15 @@ let
         termguicolors = true;
         spell = false;
         wrap = false;
+
+        # Replis (nvim-ufo). `foldlevel`/`foldlevelstart` à 99 sont *requis* :
+        # au défaut 0, nvim ferme tous les replis à l'ouverture du fichier, ce
+        # qui se lit comme un ufo cassé. `foldcolumn = "0"` parce que
+        # snacks.statuscolumn dessine déjà la colonne de replis.
+        foldenable = true;
+        foldlevel = 99;
+        foldlevelstart = 99;
+        foldcolumn = "0";
       };
     };
 in

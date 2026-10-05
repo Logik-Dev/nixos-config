@@ -34,10 +34,16 @@ let
             graphql = [ "prettier" ];
           };
           formatters.nixfmt.command = lib.getExe pkgs.nixfmt;
-          format_on_save = {
-            lsp_format = "fallback";
-            timeout_ms = 500;
-          };
+          # Bascule par `<leader>uf` (`config.format.toggle`) : le flag global
+          # vit dans `vim.g.disable_autoformat`.
+          format_on_save = ''
+            function(bufnr)
+              if vim.g.disable_autoformat or vim.b[bufnr].disable_autoformat then
+                return
+              end
+              return { lsp_format = "fallback", timeout_ms = 500 }
+            end
+          '';
         };
       };
     };

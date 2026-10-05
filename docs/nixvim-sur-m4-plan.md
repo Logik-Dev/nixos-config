@@ -10,16 +10,16 @@ Sortir la config Neovim de m4 du régime impératif (NvChad + lazy.nvim + mason)
 
 ## Avancement
 
-Session du 2026-10-05 : **lots 0 et A faits**, non déployés — m4 reste sur NvChad jusqu'au lot C.
+Session du 2026-10-05 : **lots 0, A et B faits**, non déployés — m4 reste sur NvChad jusqu'au lot C.
 
 | Lot | Statut | Notes |
 | --- | --- | --- |
 | 0 — Le bac à sable | ✅ fait | `packages.nvim` (`nix run .#nvim`) ; partage des modules via la classe `generic.nixvim` |
 | A — Parité fonctionnelle | ✅ fait | serveurs LSP manquants + `nushell` + `lua_ls`, réglages fins, `crates`/`render-markdown`/`gitsigns`, formatters étendus, autocmds d'imports, grammaire `nu`, `pbcopy` |
-| B — L'interface | ⬜ à faire | |
+| B — L'interface | ✅ fait | tokyonight `night`, lualine sans branche, bufferline, snacks (dashboard/notifier/input/statuscolumn/indent+scope), nvim-ufo, transparent, oil, todo-comments, noice ; keymaps `u*`, buffers et replis |
 | C — La bascule sur m4 | ⬜ à faire | wrapper darwin et nixd class-aware déjà écrits et vérifiés (avancés du lot C) |
 | D — Profils par hôte | ⬜ à faire | |
-| E — Les nouveaux usages | ⬜ à faire | |
+| E — Les nouveaux usages | ⬜ à faire | barbecue (optionnel §03) et l'overseer du rebuild (principe 4) restent ici |
 
 **Architecture retenue** — les sous-modules écrivent des options nixvim *plates* dans `flake.modules.generic.nixvim` (classe `generic` de flake-parts : chargeable dans toute classe, import-tree continue de les découvrir). Le bac à sable (`makeNixvimWithModule`) les consomme directement ; les wrappers `nixos.neovim`/`darwin.neovim` les importent sous `programs.nixvim.imports`. `enable` et `nixpkgs.useGlobalPackages` restent côté wrapper (options absentes du mode standalone). Le module partagé lit `nixosConfig`/`darwinConfig` (args documentés du wrapper nixvim) ; le bac à sable fournit un stub `darwinConfig` par `extraSpecialArgs`.
 
@@ -30,8 +30,12 @@ Session du 2026-10-05 : **lots 0 et A faits**, non déployés — m4 reste sur N
 - `crates.nvim` 0.7.1 n'a plus de source blink (`completion.blink.enabled` a disparu) → popups/keymaps conservés, intégration completion abandonnée.
 - `nixd` class-aware (prévu lot C) implémenté au lot A : le bac à sable darwin en a besoin pour être fidèle.
 - Input nixvim bumpé (`41844750` → `1cdfef1`).
+- `snacks.dashboard` section `startup` **requiert `lazy.stats`** (lazy.nvim n'est pas installé) : erreur au rendu du dashboard, vérifiée en pty → section retirée. Le dashboard n'affiche donc pas le compteur de plugins lazy (sans objet ici).
+- Lot B : `noice` ajouté avec `settings.notify.enabled = false` — `snacks.notifier` reste le backend unique de `vim.notify` (le premier appel bascule `vim.notify` vers snacks, vérifié).
+- Lot B — `nvim-ufo`, trois pièges enchaînés. (1) Les plis exigent `foldenable`/`foldlevel = 99`/`foldlevelstart = 99` dans `opts` : au défaut `foldlevel = 0`, nvim ouvre chaque fichier **entièrement replié**, ce qui se lit comme un ufo cassé. (2) `provider_selector` n'accepte que **deux** fournisseurs — un couple {principal, repli} — et le repli doit être `indent`, le seul qui n'échoue jamais : avec `treesitter` en dernier, tout buffer sans parser (buffer vide du démarrage, dashboard) fait remonter une `UfoFallbackException` non rattrapée **au démarrage**. (3) `snacks.statuscolumn` a `folds.open = false` par défaut (`statuscolumn.lua:74`, « show open fold icons ») : combiné à `foldcolumn = "0"` — voulu, pour ne pas doubler la colonne — **rien n'indique qu'une région est pliable** avant de l'avoir pliée. Sélecteur retenu : `""` pour les buffers sans fichier, `{ treesitter, indent }` en `nu` (son LSP n'annonce pas `foldingRangeProvider`), `{ lsp, indent }` ailleurs.
+- L'option `setupLspCapabilities` de `plugins.nvim-ufo` écrit dans `plugins.lsp.capabilities`, dont le pont ne s'émet que si `plugins.lsp.enable` est vrai (`modules/lsp/servers/default.nix:184-186` côté nixvim) : **inopérante ici**, on utilise la nouvelle API `lsp.servers`. Sans conséquence — Neovim 0.12 annonce déjà `foldingRange.lineFoldingOnly` dans ses capacités client par défaut.
 
-**Vérifié** — `nix flake check` (+ `--all-systems --no-build`) ; `nix run .#nvim` : LSP attaché sur `.rs` (rust_analyzer), `.nu` (nushell), `.nix` (nil_ls + nixd) ; parser et queries `nu` OK ; wrapper darwin évalué en synthétique (`pbcopy`, nixd → `darwinConfigurations.m4`) ; formatters (stylua/rustfmt/prettier) sur le PATH.
+**Vérifié** — `nix flake check` (+ `--all-systems --no-build`) ; `nix run .#nvim` : LSP attaché sur `.rs` (rust_analyzer), `.nu` (nushell), `.nix` (nil_ls + nixd) ; parser et queries `nu` OK ; wrapper darwin évalué en synthétique (`pbcopy`, nixd → `darwinConfigurations.m4`) ; formatters (stylua/rustfmt/prettier) sur le PATH. Lot B : smoke tests sous pty (`script`) — dashboard ouvert et rendu, `statuscolumn` évalué sur un buffer normal, lualine/bufferline chargés, notifications snacks, `:map` sans doublon ; `nix run .#nvim` headless — colorscheme `tokyonight-night`, commandes `TransparentToggle`/`ZenMode`/`BufferLineCloseOthers`, keymaps `u*`/`st`/`bb`/`bo`/`zR`/`-`. Replis mesurés sur le binaire construit : `lsp.nix` 219/219 lignes pliables (nixd annonce `foldingRangeProvider = true`, 50 plages sur ce fichier), `score.rs` 60/64 (rust_analyzer, 13 plages), `restic-metrics.nu` 45/63 (repli treesitter) ; icônes rendues via `nvim_eval_statusline` (`U+F47C` ouvert, `U+F460` fermé) ; `zc` ferme bien L19-64 sur `score.rs` ; démarrage à vide sans aucun message. Les plis n'apparaissent qu'après la réponse `foldingRange` du serveur — ~2 à 4 s, en nix comme en rust.
 
 ## État des lieux vérifié
 

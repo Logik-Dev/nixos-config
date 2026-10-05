@@ -95,7 +95,38 @@ let
         (normal "Nix rebuild" "<leader>rr" rebuild)
 
         # Buffers
+        (normal "Other buffer" "<leader>bb" "<Cmd>b#<CR>")
         (normal "Delete buffer" "<leader>bd" "<Cmd>bdelete<CR>")
+        (normal "Close other buffers" "<leader>bo" "<Cmd>BufferLineCloseOthers<CR>")
+        (normal "Next buffer" "<Tab>" "<Cmd>BufferLineCycleNext<CR>")
+        (normal "Previous buffer" "<S-Tab>" "<Cmd>BufferLineCyclePrev<CR>")
+
+        # UI (lot B)
+        (normal "Toggle transparency" "<leader>ut" "<Cmd>TransparentToggle<CR>")
+        (normal "Colorschemes" "<leader>uC"
+          ''<Cmd>lua require("telescope.builtin").colorscheme({ enable_preview = true })<CR>''
+        )
+        (normal "Toggle line numbers" "<leader>un" "<Cmd>lua vim.wo.number = not vim.wo.number<CR>")
+        (normal "Toggle relative numbers" "<leader>ur"
+          "<Cmd>lua vim.wo.relativenumber = not vim.wo.relativenumber<CR>"
+        )
+        (normal "Toggle wrap" "<leader>uw" "<Cmd>lua vim.wo.wrap = not vim.wo.wrap<CR>")
+        (normal "Toggle spell" "<leader>us" "<Cmd>lua vim.wo.spell = not vim.wo.spell<CR>")
+        (normal "Toggle zen mode" "<leader>uz" "<Cmd>ZenMode<CR>")
+        (normal "Toggle diagnostics" "<leader>ud"
+          "<Cmd>lua vim.diagnostic.enable(not vim.diagnostic.is_enabled())<CR>"
+        )
+        (normal "Toggle format on save" "<leader>uf" ''<Cmd>lua require("config.format").toggle()<CR>'')
+
+        # Replis (nvim-ufo)
+        (normal "Open all folds" "zR" ''<Cmd>lua require("ufo").openAllFolds()<CR>'')
+        (normal "Close all folds" "zM" ''<Cmd>lua require("ufo").closeAllFolds()<CR>'')
+        (normal "Peek fold" "zK"
+          ''<Cmd>lua if not require("ufo").peekFoldedLinesUnderCursor() then vim.lsp.buf.hover() end<CR>''
+        )
+
+        # Explorateur (oil)
+        (normal "Parent directory (oil)" "-" ''<Cmd>lua require("oil").open()<CR>'')
 
         # Diagnostics
         (normal "Next diagnostic" "]d" "<Cmd>lua vim.diagnostic.jump({ count = 1, float = true })<CR>")

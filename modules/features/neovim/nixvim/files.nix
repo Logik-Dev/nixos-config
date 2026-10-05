@@ -10,6 +10,7 @@ let
       "lua/config/imports.lua".source = ./lua/config/imports.lua;
       "lua/config/cargo-fix.lua".source = ./lua/config/cargo-fix.lua;
       "lua/config/rebuild.lua".source = ./lua/config/rebuild.lua;
+      "lua/config/format.lua".source = ./lua/config/format.lua;
     };
   };
 
