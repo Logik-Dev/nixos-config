@@ -30,7 +30,7 @@ let
       mqtt
       mqtt-clients
       n8n
-      neovim
+      neovim-lite
       gpu
       hardening
       homelab-tools

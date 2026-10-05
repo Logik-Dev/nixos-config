@@ -20,7 +20,10 @@ in
         inherit pkgs;
         extraSpecialArgs = { inherit darwinConfig; };
         module = {
-          imports = [ inputs.self.modules.generic.nixvim ];
+          imports = [
+            inputs.self.modules.generic.nixvim
+            inputs.self.modules.generic.nixvim-full
+          ];
         };
       };
     };

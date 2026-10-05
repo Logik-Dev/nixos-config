@@ -8,7 +8,7 @@ let
     gmail-cleanup
     hetznerStoragebox
     logikdev
-    neovim
+    neovim-full
     ollama
     tailscale
   ];

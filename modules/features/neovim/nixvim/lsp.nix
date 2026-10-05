@@ -1,35 +1,18 @@
 _:
 let
+  # Profil « lite » (serveurs) : nix, nushell, bash, yaml, plus le socle
+  # commun (keymaps LSP, inlay hints). Les serveurs web/TS, `lua_ls` et
+  # `rust_analyzer` vivent dans `lsp-full.nix` (`generic.nixvim-full`),
+  # importé par le wrapper `neovim-full` (m4) — lot D.
   flake.modules.generic.nixvim.imports = lsp;
 
   lsp = [
-    #asm
-    angular
     bash
     common
-    css
-    emmet
-    eslint
-    html
-    json
-    lua
     nix
     nushell
-    rust
-    tailwind
-    ts
     yaml
   ];
-
-  angular = {
-    lsp.servers.angularls = {
-      enable = true;
-      config.root_markers = [
-        "angular.json"
-        "nx.json"
-      ];
-    };
-  };
 
   common = {
     lsp.inlayHints.enable = true;
@@ -67,106 +50,8 @@ let
     lsp.servers.bashls.enable = true;
   };
 
-  css = {
-    lsp.servers.cssls.enable = true;
-  };
-
-  emmet = {
-    lsp.servers.emmet_language_server = {
-      enable = true;
-      config.filetypes = [
-        "html"
-        "css"
-        "scss"
-        "sass"
-        "less"
-        "javascriptreact"
-        "typescriptreact"
-      ];
-    };
-  };
-
-  eslint = {
-    lsp.servers.eslint.enable = true;
-  };
-
-  html = {
-    lsp.servers.html.enable = true;
-  };
-
-  json = {
-    lsp.servers.jsonls.enable = true;
-  };
-
-  lua =
-    { lib, ... }:
-    {
-      lsp.servers.lua_ls = {
-        enable = true;
-        config.settings.Lua = {
-          runtime.version = "LuaJIT";
-          workspace.library = [ (lib.nixvim.mkRaw "vim.env.VIMRUNTIME") ];
-        };
-      };
-    };
-
   nushell = {
     lsp.servers.nushell.enable = true;
-  };
-
-  rust = {
-    lsp.servers.rust_analyzer = {
-      enable = true;
-      config.settings."rust-analyzer".check.command = "clippy";
-    };
-  };
-
-  tailwind = {
-    lsp.servers.tailwindcss = {
-      enable = true;
-      config.filetypes = [
-        "html"
-        "css"
-        "scss"
-        "javascript"
-        "javascriptreact"
-        "typescript"
-        "typescriptreact"
-        "vue"
-        "svelte"
-      ];
-    };
-  };
-
-  ts = {
-    lsp.servers.ts_ls = {
-      enable = true;
-      config.settings = {
-        typescript = {
-          suggest.autoImports = true;
-          preferences = {
-            preferTypeOnlyAutoImports = true;
-            includeCompletionsForModuleExports = true;
-          };
-          inlayHints = {
-            includeInlayParameterNameHints = "all";
-            includeInlayFunctionLikeReturnTypeHints = true;
-            includeInlayVariableTypeHints = true;
-          };
-        };
-        javascript = {
-          suggest.autoImports = true;
-          preferences = {
-            preferTypeOnlyAutoImports = true;
-            includeCompletionsForModuleExports = true;
-          };
-          inlayHints = {
-            includeInlayParameterNameHints = "all";
-            includeInlayFunctionLikeReturnTypeHints = true;
-          };
-        };
-      };
-    };
   };
 
   yaml = {

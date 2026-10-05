@@ -11,7 +11,7 @@ let
       gnome
       kvm-intel
       logikdev
-      neovim
+      neovim-lite
       network
       tailscale
       yubikey
