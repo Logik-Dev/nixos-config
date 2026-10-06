@@ -12,10 +12,12 @@ use lab_core::search;
 use tiny_http::{Header, Response, Server, StatusCode};
 
 use crate::pages;
+use crate::secrets;
 use crate::status;
 
 struct Config {
     docs: PathBuf,
+    repo: Option<PathBuf>,
     facts: Option<Facts>,
     assets: Option<PathBuf>,
     nav: md::Nav,
@@ -43,8 +45,10 @@ pub fn run(
             .map_or_else(|| "<aucun>".to_string(), |p| p.display().to_string()),
     );
 
+    let repo = docs.parent().map(Path::to_path_buf);
     let cfg = Arc::new(Config {
         docs,
+        repo,
         facts,
         assets,
         nav,
@@ -93,7 +97,25 @@ fn handle(cfg: &Config, url: &str) -> Resp {
                 pages::services_page(cfg.facts.as_ref(), &statuses, &cfg.nav),
             )
         }
-        "/secrets" => html(200, pages::secrets_page(cfg.facts.as_ref(), &cfg.nav)),
+        "/secrets" => {
+            let infos = cfg
+                .facts
+                .as_ref()
+                .map(|facts| secrets::collect(cfg.repo.as_deref(), &facts.secrets))
+                .unwrap_or_default();
+            html(
+                200,
+                pages::secrets_page(cfg.facts.as_ref(), &infos, &cfg.nav),
+            )
+        }
+        "/alerts" => html(200, pages::alerts_page(cfg.facts.as_ref(), &cfg.nav)),
+        _ if path.starts_with("/alerts/") => {
+            let name = percent_decode(&path["/alerts/".len()..]);
+            match pages::alert_page(cfg.facts.as_ref(), &cfg.nav, &name) {
+                Some(page) => html(200, page),
+                None => html(404, pages::not_found(&cfg.nav)),
+            }
+        }
         "/hosts" => {
             let host = cfg.facts.as_ref().map_or("", |f| f.host.as_str());
             match pages::host_page(cfg.facts.as_ref(), &cfg.nav, host) {

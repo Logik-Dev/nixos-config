@@ -2,6 +2,7 @@
 
 pub mod pages;
 pub mod render;
+pub mod secrets;
 pub mod server;
 pub mod status;
 

@@ -12,6 +12,20 @@ _: {
         # one backup unit stopped running entirely — the per-repository staleness
         # alert cannot see a metric that was never written.
         expectedResticMetrics = 2 * (lib.length (lib.attrNames config.backups.sources));
+
+        # Chaque règle pointe vers sa page `lab-doc` (clic ntfy) : l'URL est
+        # dérivée du nom, donc impossible d'ajouter une alerte sans runbook
+        # (cf. phase 5 de docs/lab-doc-plan.md). `docs-coverage` vérifie que
+        # toute règle sérialisée porte bien un `runbook_url` du bon préfixe.
+        labBase = "https://lab.${config.networking.hostName}.${config.constants.domain}";
+        withRunbook =
+          rule:
+          rule
+          // {
+            annotations = (rule.annotations or { }) // {
+              runbook_url = "${labBase}/alerts/${rule.alert}";
+            };
+          };
       in
       {
         services.prometheus.rules = [
@@ -19,7 +33,7 @@ _: {
             groups = [
               {
                 name = "homelab";
-                rules = [
+                rules = map withRunbook [
                   {
                     alert = "ServiceDown";
                     expr = "up == 0";

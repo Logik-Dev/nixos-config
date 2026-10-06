@@ -120,14 +120,6 @@
           map (chunk: builtins.head (lib.splitString ")" chunk)) (lib.tail (lib.splitString "](" text))
         );
 
-      # Mention « mot entier » : tokenise sur tout sauf [A-Za-z0-9_.-] et
-      # compare le token exact.
-      isMentioned =
-        name:
-        lib.any (
-          text: lib.elem name (builtins.filter builtins.isString (builtins.split "[^A-Za-z0-9_.-]+" text))
-        ) (lib.attrValues docsTexts);
-
       summaryTargets = map stripAnchor (linkTargets (readDoc "SUMMARY.md"));
       summaryMissing = builtins.filter (t: !(builtins.pathExists (docsDir + "/${t}"))) summaryTargets;
       summaryUnlisted = builtins.filter (
@@ -257,12 +249,10 @@
           ) services
         );
 
-      secretNames = lib.unique (
-        lib.attrNames inputs.self.nixosConfigurations.hyper.config.age.secrets
-        ++ lib.attrNames inputs.self.nixosConfigurations.sonicmaster.config.age.secrets
-        ++ lib.attrNames inputs.self.darwinConfigurations.m4.config.age.secrets
-      );
-      uncoveredSecrets = builtins.filter (s: !(isMentioned s)) secretNames;
+      # L'inventaire des secrets est désormais **dérivé** (page /secrets de
+      # lab-doc : chemin, owner, mode, consommateurs, rekey) : la règle
+      # « mentionné dans docs/ » de la phase 3 n'a plus d'objet (même bascule
+      # que le `doc` explicite pour les services).
 
       parsedRules = lib.concatMap (
         chunk:
@@ -271,8 +261,14 @@
         in
         lib.concatMap (g: g.rules or [ ]) (doc.groups or [ ])
       ) hyperConfig.services.prometheus.rules;
+      # Chaque règle doit porter le runbook lab-doc dérivé de son nom
+      # (`prometheus-alerts.nix` le pose automatiquement ; ce check attrape
+      # une règle ajoutée hors de ce chemin).
+      labAlertsBase = "https://lab.${hyperConfig.networking.hostName}.${hyperConfig.constants.domain}/alerts/";
       rulesWithoutRunbook = lib.unique (
-        map (r: r.alert) (builtins.filter (r: (r.annotations.runbook_url or "") == "") parsedRules)
+        map (r: r.alert) (
+          builtins.filter (r: !(lib.hasPrefix labAlertsBase (r.annotations.runbook_url or ""))) parsedRules
+        )
       );
 
       optionNamespaces = [
@@ -307,9 +303,7 @@
           ++ servicesWithBadHealth;
         ports = map (p: "port dupliqué : ${p}") duplicatePorts ++ reservedPortGaps;
         options = map (o: "option maison sans description : ${o}") emptyOptionDescriptions;
-        # Listes connues, en avertissement jusqu'à extinction (phase 5).
-        secrets = map (s: "age.secrets.${s} sans mention dans docs/") uncoveredSecrets;
-        runbooks = map (a: "règle Prometheus sans annotations.runbook_url : ${a}") rulesWithoutRunbook;
+        runbooks = map (a: "règle Prometheus sans runbook lab-doc : ${a}") rulesWithoutRunbook;
       };
 
       strictCategories = [
@@ -318,11 +312,9 @@
         "services"
         "ports"
         "options"
-      ];
-      warnCategories = [
-        "secrets"
         "runbooks"
       ];
+      warnCategories = [ ];
       mkGapLines = cats: lib.concatMap (c: map (g: "[${c}] ${g}") docsGaps.${c}) cats;
       strictGaps = mkGapLines strictCategories;
       warnGaps = mkGapLines warnCategories;

@@ -46,6 +46,8 @@ blockquote { border-left:3px solid var(--accent); margin:1rem 0; padding:.2rem 1
 .dot.ok { color:#4ade80; }
 .dot.ko { color:#f87171; }
 .dot.unknown { color:#8b95a7; }
+.warn { background:#3a1d1d; border:1px solid #7f1d1d; border-radius:8px; padding:.6rem .9rem; margin:1rem 0; }
+.warn strong { color:#f87171; }
 "#;
 
 pub fn style_css() -> &'static str {
@@ -115,6 +117,7 @@ fn stats_cards(facts: Option<&Facts>) -> Markup {
                 div.card { div.n { (f.timers.len()) } div.l { "timers systemd" } }
                 div.card { div.n { (f.secrets.len()) } div.l { "secrets agenix" } }
                 div.card { div.n { (f.mounts.len()) } div.l { "systèmes de fichiers" } }
+                div.card { div.n { (f.alerts.len()) } div.l { "règles d'alerte" } }
             }
         }
     }
@@ -126,6 +129,13 @@ pub fn index(docs: &Path, nav: &Nav, facts: Option<&Facts>) -> String {
     let heading = facts.map_or("Accueil".to_string(), |f| format!("Accueil — {}", f.host));
     let content = html! {
         (stats_cards(facts))
+        @if facts.is_some() {
+            p {
+                a href="/services" { "Services" } " · "
+                a href="/secrets" { "Secrets" } " · "
+                a href="/alerts" { "Alertes & runbooks" }
+            }
+        }
         (PreEscaped(body))
     };
     layout(&heading, nav, None, content)
@@ -142,7 +152,7 @@ pub fn doc_page(docs: &Path, nav: &Nav, rel: &str, facts: Option<&Facts>) -> Str
             p style="color:var(--muted);font-size:.85rem" {
                 "Faits de " (f.host)
                 @if let Some(v) = f.os_version() { " (" (v) ")" }
-                " — " a href="/services" { "services" } " · " a href="/secrets" { "secrets" }
+                " — " a href="/services" { "services" } " · " a href="/secrets" { "secrets" } " · " a href="/alerts" { "alertes" }
             }
         }
     };
@@ -242,14 +252,32 @@ fn services_table(facts: &Facts, statuses: &BTreeMap<String, ServiceStatus>) -> 
     }
 }
 
-pub fn secrets_page(facts: Option<&Facts>, nav: &Nav) -> String {
+pub fn secrets_page(
+    facts: Option<&Facts>,
+    infos: &BTreeMap<String, crate::secrets::SecretInfo>,
+    nav: &Nav,
+) -> String {
     let content = match facts {
         None => html! { p { "Aucun fichier de faits chargé." } },
         Some(f) => html! {
             h1 { "Secrets agenix — " (f.host) }
-            p { "Inventaire sans les valeurs : chemin, propriétaire, mode, source chiffrée." }
+            div.warn {
+                strong { "⚠ " } "La clé maîtresse de secours " code { "keys.txt" }
+                " n'a pas de copie offsite (SEC-15, " a href="/doc/audit-2026-09" { "audit 2026-09" } ") : si m4 et le YubiKey disparaissent, les secrets sont perdus."
+            }
+            p { "Inventaire sans les valeurs : chemin, propriétaire, mode, source chiffrée, unités consommatrices et date du dernier rekey." }
             table {
-                thead { tr { th { "Nom" } th { "Chemin runtime" } th { "Owner" } th { "Mode" } th { "Fichier .age" } } }
+                thead {
+                    tr {
+                        th { "Nom" }
+                        th { "Chemin runtime" }
+                        th { "Owner" }
+                        th { "Mode" }
+                        th { "Consommé par" }
+                        th { "Rekey" }
+                        th { "Fichier .age" }
+                    }
+                }
                 tbody {
                     @for (name, secret) in &f.secrets {
                         tr {
@@ -257,6 +285,22 @@ pub fn secrets_page(facts: Option<&Facts>, nav: &Nav) -> String {
                             td { code { (secret.path) } }
                             td { (secret.owner.as_deref().unwrap_or("—")) }
                             td { code { (secret.mode.as_deref().unwrap_or("—")) } }
+                            td {
+                                @match infos.get(name) {
+                                    Some(info) if !info.consumers.is_empty() => {
+                                        @for unit in &info.consumers {
+                                            code { (unit) } " "
+                                        }
+                                    }
+                                    _ => { "—" }
+                                }
+                            }
+                            td {
+                                @match infos.get(name).and_then(|info| info.rekey.as_deref()) {
+                                    Some(date) => (date),
+                                    None => "—",
+                                }
+                            }
                             td { code { (secret.rekey_file.as_deref().unwrap_or("—")) } }
                         }
                     }
@@ -265,6 +309,71 @@ pub fn secrets_page(facts: Option<&Facts>, nav: &Nav) -> String {
         },
     };
     layout("Secrets", nav, None, content)
+}
+
+pub fn alerts_page(facts: Option<&Facts>, nav: &Nav) -> String {
+    let content = match facts {
+        None => html! { p { "Aucun fichier de faits chargé." } },
+        Some(f) => html! {
+            h1 { "Alertes Prometheus — " (f.host) }
+            p {
+                "Une page par règle, extraite de " code { "config.services.prometheus.rules" }
+                " ; le clic des notifications ntfy pointe ici (" code { "runbook_url" } ")."
+            }
+            table {
+                thead { tr { th { "Alerte" } th { "Sévérité" } th { "Résumé" } } }
+                tbody {
+                    @for alert in &f.alerts {
+                        tr {
+                            td { a href=(format!("/alerts/{}", alert.alert)) { code { (alert.alert) } } }
+                            td { (alert.labels.get("severity").map(String::as_str).unwrap_or("—")) }
+                            td { (alert.annotations.get("summary").map(String::as_str).unwrap_or("—")) }
+                        }
+                    }
+                }
+            }
+        },
+    };
+    layout("Alertes", nav, None, content)
+}
+
+pub fn alert_page(facts: Option<&Facts>, nav: &Nav, name: &str) -> Option<String> {
+    let f = facts?;
+    let alert = f.alerts.iter().find(|alert| alert.alert == name)?;
+    let content = html! {
+        h1 { code { (alert.alert) } }
+        p {
+            "Sévérité : " (alert.labels.get("severity").map(String::as_str).unwrap_or("—"))
+            @if let Some(duration) = &alert.for_seconds { " · pendant " code { (duration) } }
+        }
+        h2 { "Expression" }
+        pre { code { (alert.expr) } }
+        @if !alert.labels.is_empty() {
+            h2 { "Labels" }
+            table {
+                tbody {
+                    @for (key, value) in &alert.labels {
+                        tr { td { code { (key) } } td { (value) } }
+                    }
+                }
+            }
+        }
+        h2 { "Annotations" }
+        table {
+            tbody {
+                @for (key, value) in &alert.annotations {
+                    tr {
+                        td { code { (key) } }
+                        td {
+                            @if key == "runbook_url" { a href=(value) { (value) } } @else { (value) }
+                        }
+                    }
+                }
+            }
+        }
+        p { "Contexte : " a href="/doc/monitoring#alertes" { "monitoring.md — Alertes" } }
+    };
+    Some(layout(&alert.alert, nav, None, content))
 }
 
 pub fn host_page(facts: Option<&Facts>, nav: &Nav, requested: &str) -> Option<String> {

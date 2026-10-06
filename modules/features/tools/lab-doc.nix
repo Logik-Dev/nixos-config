@@ -89,6 +89,7 @@ in
           Environment = [
             "LAB_DOC_SYSTEMCTL=${pkgs.systemd}/bin/systemctl"
             "LAB_DOC_PROMETHEUS_URL=http://127.0.0.1:9090"
+            "LAB_DOC_GIT=${pkgs.git}/bin/git"
           ];
           Restart = "always";
           RestartSec = 5;

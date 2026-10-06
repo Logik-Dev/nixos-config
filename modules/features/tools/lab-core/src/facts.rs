@@ -27,6 +27,9 @@ pub struct Facts {
     pub nix_version: Option<String>,
     #[serde(default)]
     pub timers: BTreeMap<String, Timer>,
+    /// Règles Prometheus aplaties (pages d'alerte de lab-doc).
+    #[serde(default)]
+    pub alerts: Vec<Alert>,
     #[serde(default)]
     pub secrets: BTreeMap<String, Secret>,
     #[serde(default)]
@@ -84,6 +87,19 @@ pub struct Timer {
     pub on_calendar: Option<serde_json::Value>,
     #[serde(default)]
     pub unit: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Alert {
+    pub alert: String,
+    #[serde(default)]
+    pub expr: String,
+    #[serde(default, rename = "for")]
+    pub for_seconds: Option<String>,
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+    #[serde(default)]
+    pub annotations: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

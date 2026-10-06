@@ -41,6 +41,16 @@ in
           unit = t.wantedBy;
         }) config.systemd.timers;
 
+        # Règles Prometheus aplaties (JSON → objets), pour les pages d'alerte
+        # de lab-doc. Vide sur les hôtes sans Prometheus.
+        alerts = lib.concatMap (
+          chunk:
+          let
+            doc = builtins.fromJSON chunk;
+          in
+          lib.concatMap (g: g.rules or [ ]) (doc.groups or [ ])
+        ) (config.services.prometheus.rules or [ ]);
+
         secrets = mkSecrets lib config.age.secrets;
 
         mounts = map (f: {

@@ -39,7 +39,20 @@ pub fn render_site(
         &pages::services_page(facts, &std::collections::BTreeMap::new(), &nav),
         0,
     )?;
-    write_page(out, "secrets.html", &pages::secrets_page(facts, &nav), 0)?;
+    write_page(
+        out,
+        "secrets.html",
+        &pages::secrets_page(facts, &std::collections::BTreeMap::new(), &nav),
+        0,
+    )?;
+    write_page(out, "alerts.html", &pages::alerts_page(facts, &nav), 0)?;
+    if let Some(f) = facts {
+        for alert in &f.alerts {
+            if let Some(page) = pages::alert_page(facts, &nav, &alert.alert) {
+                write_page(out, &format!("alerts/{}.html", alert.alert), &page, 1)?;
+            }
+        }
+    }
     let host = facts.map_or("", |f| f.host.as_str());
     if let Some(page) = pages::host_page(facts, &nav, host) {
         write_page(out, "hosts.html", &page, 0)?;
@@ -133,12 +146,16 @@ fn map_url(url: &str, prefix: &str) -> String {
     if let Some(rest) = url.strip_prefix("/assets/") {
         return format!("{prefix}assets/{rest}");
     }
+    if let Some(rest) = url.strip_prefix("/alerts/") {
+        return format!("{prefix}alerts/{rest}.html");
+    }
     if let Some(rest) = url.strip_prefix("/hosts/") {
         return format!("{prefix}hosts-{rest}.html");
     }
     for (route, file) in [
         ("/services", "services.html"),
         ("/secrets", "secrets.html"),
+        ("/alerts", "alerts.html"),
         ("/hosts", "hosts.html"),
         ("/search", "search.html"),
     ] {
