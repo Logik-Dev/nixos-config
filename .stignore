@@ -13,3 +13,6 @@ result-*
 // dir itself, at any depth. `(?d)` lets Syncthing delete it if it blocks
 // deletion of a parent.
 (?d)target
+
+// mdBook build output — rebuilt per machine (hyper builds in /var/lib/mdbook-docs)
+(?d)book
