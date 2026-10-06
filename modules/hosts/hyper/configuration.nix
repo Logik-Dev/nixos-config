@@ -22,6 +22,7 @@ let
       music-assistant
       io-scheduler
       kvm-intel
+      lab-facts
       logikdev
       blackbox
       alertmanager
