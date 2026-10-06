@@ -6,8 +6,8 @@
   flake.modules.homeManager.cli =
     { config, pkgs, ... }:
     let
-      linuxPackages = if pkgs.stdenv.isLinux then [ pkgs.wl-clipboard ] else [ ];
-      darwinPackages = if pkgs.stdenv.isDarwin then [ pkgs.brave ] else [ ];
+      linuxPackages = if pkgs.stdenv.hostPlatform.isLinux then [ pkgs.wl-clipboard ] else [ ];
+      darwinPackages = if pkgs.stdenv.hostPlatform.isDarwin then [ pkgs.brave ] else [ ];
     in
     {
       imports = [ inputs.self.modules.homeManager.homelab-deploy ];
@@ -39,7 +39,7 @@
         enable = true;
         enableFishIntegration = true;
         defaultCommand = "fd --type f";
-        changeDirWidgetCommand = "fd --type d";
+        changeDirWidget.command = "fd --type d";
         defaultOptions = [
           "--color=fg:#f8f8f2,bg:#282a36,hl:#bd93f9 --color=fg+:#f8f8f2,bg+:#44475a,hl+:#bd93f9 --color=info:#ffb86c,prompt:#50fa7b,pointer:#ff79c6 --color=marker:#ff79c6,spinner:#ffb86c,header:#6272a4"
         ];

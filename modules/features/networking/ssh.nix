@@ -26,7 +26,7 @@ let
           };
         };
       }
-      (lib.mkIf pkgs.stdenv.isDarwin {
+      (lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         home.file.".ssh/controlmasters/.keep".text = "";
         programs.ssh.settings = {
           "*" = {

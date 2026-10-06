@@ -20,7 +20,7 @@ _: {
             blur = true;
             decorations = "Buttonless";
           }
-          // lib.optionalAttrs pkgs.stdenv.isDarwin { option_as_alt = "OnlyLeft"; };
+          // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin { option_as_alt = "OnlyLeft"; };
         };
       };
     };

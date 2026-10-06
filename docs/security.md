@@ -206,7 +206,11 @@ USB-C. Décision assumée, compensée par SSH clé-only + fail2ban.
 
 - **agenix** + agenix-rekey (`storageMode = "local"`), secrets `.age` dans
   `secrets/hosts/<host>/`, auto-découverts par `security/secrets.nix`.
-- Master identity : YubiKey + `~/.config/age/keys.txt` de secours.
+- Master identity : YubiKey + `~/.config/age/keys.txt` de secours. L'identité
+  YubiKey (stub matériel, clé privée sur la carte) vit **hors du dépôt et du
+  store**, dans `~/.config/age/age-yubikey-identity.identity` (déplacée le
+  2026-10-06 pour supprimer le warning agenix-rekey) ; régénérable via
+  `age-plugin-yubikey --identity`.
 - Au runtime, les secrets sont montés dans `/run/agenix/<nom>`.
 - **Rotation** : copie dans Vaultwarden (restic/pgBackRest), `age` identité sur
   YubiKey. Un `.conf` AirVPN contient la clé privée → ne jamais le committer.

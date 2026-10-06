@@ -9,7 +9,7 @@
       }:
 
       let
-        homeRoot = if pkgs.stdenv.isLinux then "/home" else "/Users";
+        homeRoot = if pkgs.stdenv.hostPlatform.isLinux then "/home" else "/Users";
       in
       {
         options.constants = lib.mkOption {

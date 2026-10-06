@@ -3,7 +3,7 @@
     { config, pkgs, ... }:
     let
       key =
-        if pkgs.stdenv.isDarwin then
+        if pkgs.stdenv.hostPlatform.isDarwin then
           config.constants.users.logikdev.sshKeyMac
         else
           config.constants.users.logikdev.sshKey;

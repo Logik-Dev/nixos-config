@@ -16,7 +16,7 @@ let
     sonicmaster = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIKWq7Zig25N+JdghtVp/T4V1gr1VKNG9egaQjWU4adb";
   };
 
-  yubikeyIdentity = "${inputs.self}/secrets/age-yubikey-identity.identity";
+  yubikeyIdentity = "/Users/logikdev/.config/age/age-yubikey-identity.identity";
 
   linux =
     { config, lib, ... }:

@@ -40,7 +40,7 @@ Always run `nix flake check` before committing.
 
 - agenix + agenix-rekey with `storageMode = "local"`.
 - Encrypted `.age` files live in `secrets/hosts/<hostname>/`.
-- Master identity: Yubikey + age key at `~/.config/age/keys.txt`.
+- Master identity: Yubikey (`~/.config/age/age-yubikey-identity.identity`, hors dépôt/store) + age key at `~/.config/age/keys.txt`.
 - `AGENIX_REKEY_PRIMARY_IDENTITY` exported in `.envrc` (direnv).
 - `.sops.yaml` splits encryption keys per host regex pattern.
 - To add a secret: create `<hostname>/<name>.age` and rekey.

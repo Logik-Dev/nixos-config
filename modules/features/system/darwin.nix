@@ -9,7 +9,7 @@ _:
     }:
     {
 
-      home.activation = lib.mkIf pkgs.stdenv.isDarwin {
+      home.activation = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         aliasApplications = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
           app_folder="$HOME/Applications/Home Manager Apps"
           echo "Setting up $app_folder..." >&2
