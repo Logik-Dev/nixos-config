@@ -12,6 +12,7 @@ let
       cross-seed
       disableNetworkManager
       ddns
+      docs
       fail2ban
       freeleech-farmer
       gmail-cleanup
