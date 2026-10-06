@@ -1,9 +1,11 @@
-{ inputs, ... }:
+{ inputs, lib, ... }:
+let
+  ws = import ../_workspace.nix { inherit lib; };
+in
 {
   perSystem =
     {
       pkgs,
-      lib,
       self',
       ...
     }:
@@ -11,19 +13,14 @@
       packages.homelab-tools = pkgs.rustPlatform.buildRustPackage {
         pname = "homelab-tools";
         version = "0.1.0";
-        # Scope le src au seul crate : sinon toute modif d'un .nix du repo
-        # change le hash et relance une compilation complète. `tests` est
-        # inclus, sinon `cargo test` (doCheck) ne verrait aucun test.
-        src = lib.fileset.toSource {
-          root = ./.;
-          fileset = lib.fileset.unions [
-            ./Cargo.toml
-            ./Cargo.lock
-            ./src
-            ./tests
-          ];
-        };
-        cargoLock.lockFile = ./Cargo.lock;
+        # `src` scope au crate + aux manifestes du workspace (cf. _workspace.nix).
+        src = ws.mkSrc [ "homelab-tools" ];
+        cargoLock.lockFile = ../Cargo.lock;
+        buildAndTestSubdir = "homelab-tools";
+        postPatch = ws.stubMembers [
+          "lab-core"
+          "lab-doc"
+        ];
       };
 
       # `nix flake check` ne construit que `checks`, jamais `packages` :

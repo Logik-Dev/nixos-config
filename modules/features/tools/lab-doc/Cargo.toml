@@ -1,0 +1,11 @@
+[package]
+name = "lab-doc"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+lab-core = { path = "../lab-core" }
+maud = "0.27"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+tiny_http = "0.12"

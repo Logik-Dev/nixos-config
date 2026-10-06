@@ -1,0 +1,63 @@
+//! `lab-doc` — documentation dérivée du flake (cf. `docs/lab-doc-plan.md`).
+//!
+//! Le markdown de `docs/` reste la source de vérité de la prose : le serveur
+//! ne fait que le rendre, croisé avec les faits (`/etc/homelab/facts.json`)
+//! produits par Nix.
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Debug, Parser)]
+#[command(name = "lab-doc", version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Sert le site localement (htmx, fragments, recherche).
+    Serve {
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 3010)]
+        port: u16,
+        /// Racine du dépôt ou de son dossier docs (env : `LAB_DOC_DOCS_DIR`).
+        #[arg(long, env = "LAB_DOC_DOCS_DIR")]
+        docs_dir: PathBuf,
+        /// Fichier de faits à croiser (env : `LAB_DOC_FACTS`).
+        #[arg(long, env = "LAB_DOC_FACTS")]
+        facts: Option<PathBuf>,
+    },
+    /// Exporte le site en statique dans un dossier (« bundle » hors ligne).
+    Render {
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, env = "LAB_DOC_DOCS_DIR")]
+        docs_dir: PathBuf,
+        #[arg(long, env = "LAB_DOC_FACTS")]
+        facts: Option<PathBuf>,
+    },
+}
+
+fn main() {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Serve {
+            host,
+            port,
+            docs_dir,
+            facts,
+        } => {
+            if let Err(err) = lab_doc::serve(&host, port, &docs_dir, facts.as_deref()) {
+                eprintln!("lab-doc: {err}");
+                std::process::exit(1);
+            }
+        }
+        Command::Render { out, .. } => {
+            eprintln!("lab-doc render: pas encore implémenté (sortie demandée : {out:?})");
+            std::process::exit(2);
+        }
+    }
+}

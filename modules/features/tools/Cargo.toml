@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = [
+  "homelab-tools",
+  "lab-core",
+  "lab-doc",
+]
