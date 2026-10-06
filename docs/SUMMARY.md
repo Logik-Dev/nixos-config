@@ -1,0 +1,40 @@
+# Summary
+
+[Accueil](index.md)
+
+# Architecture
+
+- [Le pattern modulaire (dendritique)](modules-pattern.md)
+- [Architecture réseau (hôte hyper)](networking.md)
+- [Sécurité du homelab](security.md)
+- [Stack applicative (hôte hyper)](services.md)
+- [Architecture des backups (hôte hyper)](backups.md)
+- [Architecture de supervision (hôte hyper)](monitoring.md)
+
+# Stacks
+
+- [Torrent + VPN (qBittorrent / AirVPN) — hôte hyper](torrent-vpn.md)
+- [Plan — bibliothèque musicale locale (Lidarr, Soulseek, beets, Navidrome)](music-library-plan.md)
+- [Musique maison — Spotify Famille, Alexa, Sonos, Music Assistant](music-home.md)
+- [gmail-cleanup — runbook](gmail-cleanup-plan.md)
+
+# Runbooks
+
+- [Restore drill — vérification & restauration des backups](restore-drill.md)
+- [Ajouter un hôte](add-host.md)
+- [ACL Tailscale — versionner et appliquer](tailscale-acl.md)
+
+# Plans & historique
+
+- [Audit du homelab — septembre 2026](audit-2026-09.md)
+- [Plan — isoler le trafic VPN dans un network namespace dédié](vpn-netns-plan.md)
+- [Dossier — Home Assistant vers une approche nix déclarative](home-assistant-nix-plan.md)
+- [Plan — FLAC 16 bits uniquement (Lidarr + slskd)](lidarr-flac16-plan.md)
+- [multi-agent-plan — protocole de mesure tokens/coût](multi-agent-plan.md)
+- [Plan — refonte des notifications sur hyper](notifications-plan.md)
+- [Plan — maîtrise des ressources sur hyper](resource-control-plan.md)
+- [Nixvim sur m4 — le plan](nixvim-sur-m4-plan.md)
+- [Chantier homelab-tools](homelab-tools-plan.md)
+- [Plan — documentation moderne (mdBook + Obsidian + accès 1 clic)](documentation-plan.md)
+- [Plan — `lab-doc` : la documentation dérivée du flake](lab-doc-plan.md)
+- [Archive — `/config` de l'ancienne VM HAOS](legacy-haos/README.md)
