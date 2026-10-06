@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ inputs, lib, ... }:
 let
   ws = import ./_workspace.nix { inherit lib; };
 in
@@ -9,6 +9,18 @@ in
       self',
       ...
     }:
+    let
+      # htmx vendoré par `fetchurl` dans la dérivation, jamais servi par un CDN
+      # (cf. lab-doc-plan §2.8). Version épinglée + hash vérifié.
+      htmx = pkgs.fetchurl {
+        url = "https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js";
+        hash = "sha256-1v3HXyBOa976mbab8ebUrGm4o2T3eSn0XBNHa0AA9xc=";
+      };
+      assets = pkgs.runCommand "lab-doc-assets" { } ''
+        mkdir -p $out
+        cp ${htmx} $out/htmx.min.js
+      '';
+    in
     {
       packages.lab-doc = pkgs.rustPlatform.buildRustPackage {
         pname = "lab-doc";
@@ -20,10 +32,54 @@ in
         cargoLock.lockFile = ./Cargo.lock;
         buildAndTestSubdir = "lab-doc";
         postPatch = ws.stubMembers [ "homelab-tools" ];
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        # Le serveur lit les assets au runtime (pas d'embed) : le wrapper fixe
+        # LAB_DOC_ASSETS pour `nix run .#lab-doc` comme pour le service.
+        postInstall = ''
+          wrapProgram $out/bin/lab-doc --set LAB_DOC_ASSETS ${assets}
+        '';
       };
 
       # Même leçon que `checks.homelab-tools` : sans alias, les `cargo test`
       # du serveur ne partiraient qu'au déploiement.
       checks.lab-doc = self'.packages.lab-doc;
+    };
+
+  flake.modules.nixos.lab-doc =
+    { pkgs, ... }:
+    {
+      systemd.services.lab-doc = {
+        description = "lab-doc — documentation dérivée du flake";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "network.target" ];
+        serviceConfig = {
+          User = "logikdev";
+          WorkingDirectory = "/home/logikdev/Homelab/Nixos";
+          # Docs lus par chemin (Syncthing → pas de rebuild), faits produits par
+          # lab-facts. Strictement lecture seule : aucun StateDirectory.
+          ExecStart =
+            "${inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.lab-doc}/bin/lab-doc "
+            + "serve --port 3010 --docs-dir /home/logikdev/Homelab/Nixos/docs --facts /etc/homelab/facts.json";
+          Restart = "always";
+          RestartSec = 5;
+          PrivateTmp = true;
+          ProtectSystem = "strict";
+          ProtectHome = "read-only";
+          NoNewPrivileges = true;
+        };
+      };
+
+      traefik.services.lab = {
+        port = 3010;
+        enableAuthelia = true;
+        category = "Supervision";
+        icon = "mdi:book-open-page-variant";
+        doc = {
+          path = "lab-doc-plan.md";
+          anchor = "lab-doc";
+        };
+      };
+
+      notify.services = [ "lab-doc" ];
     };
 }

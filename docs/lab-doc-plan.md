@@ -1,4 +1,4 @@
-# Plan — `lab-doc` : la documentation dérivée du flake
+# Plan — `lab-doc` : la documentation dérivée du flake {#lab-doc}
 
 > Statut : **phases 0, 1 et 3 terminées (2026-10-06) ; phase 2 (serveur) non commencée**.
 > Date : 2026-10-06.

@@ -215,6 +215,7 @@
         grafana = 3002;
         home = 3004; # glance
         docs = 3005; # mdBook hyper
+        lab = 3010; # lab-doc (phase 2)
       };
       reservedPortGaps =
         lib.concatMap (
