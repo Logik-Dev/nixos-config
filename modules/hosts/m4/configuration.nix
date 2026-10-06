@@ -7,6 +7,7 @@ let
     common
     gmail-cleanup
     hetznerStoragebox
+    lab-facts
     logikdev
     neovim-full
     ollama
