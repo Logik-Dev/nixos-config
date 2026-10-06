@@ -18,6 +18,7 @@ def main [
   --skip-check        # sauter le `nix flake check` préalable
   --nom               # garder nix-output-monitor (TTY interactif seulement)
   --dry               # afficher la commande `nh` sans rien exécuter
+  --force             # passer outre un build déjà en cours sur la cible
 ] {
     let local = (local-host)
     let host = $host | default $local
@@ -28,9 +29,22 @@ def main [
 
     let cmd = (nh-command $host $local $nom)
 
-    # Résolu avant la sortie `--dry` : une mauvaise configuration doit échouer
-    # tout de suite, et cela rend le chemin testable — `--dry` l'exerce.
+    # Résolus avant la sortie `--dry` : une mauvaise configuration doit échouer
+    # tout de suite, et cela rend ces chemins testables — `--dry` les exerce.
     let flake = (flake-dir)
+
+    if $host != $local and not $force {
+        let busy = (remote-builds $host)
+        if $busy != null and ($busy | is-not-empty) {
+            print -e $"($host) construit déjà sa configuration :"
+            for b in $busy { print -e $"  PID ($b.pid), depuis ($b.age) s" }
+            print -e ""
+            print -e "Interrompre `nh` localement NE tue pas le build distant : relancer"
+            print -e "attendrait en silence les verrous du précédent, sans rien afficher."
+            print -e $"Tuer : ssh ($host) 'sudo kill <PID>'. Ou --force pour passer outre."
+            exit 1
+        }
+    }
 
     if $dry {
         print ($cmd | str join " ")
@@ -59,6 +73,41 @@ def main [
         }
         exit 1
     }
+}
+
+# Builds de la configuration de `host` déjà en cours SUR la cible. Rend `null`
+# quand la sonde est indisponible (pas de réseau, ssh en échec) : la garde est
+# une aide, pas un verrou sur la connectivité — `nh` échouera de lui-même avec
+# un message plus clair.
+#
+# Pourquoi une sonde distante et pas un simple verrou local : le cas qui mord
+# est l'orphelin. Un `nh --target-host` interrompu localement laisse le
+# `nix build` vivre sur la cible, et le prochain essai attend ses verrous sans
+# rien afficher. Seule la cible sait.
+#
+# `HOMELAB_PS_FIXTURE` est un seam de test : il évite tout réseau dans les
+# checks, qui seraient sinon non déterministes — les builds darwin ne tournent
+# pas en sandbox et joindraient réellement l'hôte.
+def remote-builds [host: string] {
+    let fixture = $env | get -o HOMELAB_PS_FIXTURE | default ""
+    let raw = (if ($fixture | is-not-empty) {
+        open --raw $fixture
+    } else {
+        # `complete` est licite ici : sortie minuscule, rien à streamer.
+        let probe = (^ssh -o BatchMode=yes -o ConnectTimeout=5 $host ps -eo "pid=,etimes=,args=" | complete)
+        if $probe.exit_code != 0 { return null }
+        $probe.stdout
+    })
+
+    $raw
+    | lines
+    | each {|l| $l | str trim }
+    | where ($it | str contains $"nixos-system-($host)")
+    | where ($it | str contains "build")
+    | each { |l|
+        let f = $l | split row --regex '\s+'
+        { pid: $f.0, age: ($f.1 | into int) }
+      }
 }
 
 # Racine du dépôt. `nix flake check` résout son argument depuis le répertoire

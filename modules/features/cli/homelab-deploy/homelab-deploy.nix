@@ -71,6 +71,18 @@ in
             touch "$TMPDIR/flake/flake.nix"
             export NH_OS_FLAKE="$TMPDIR/flake"
 
+            # La garde anti-build-concurrent est elle aussi résolue sous `--dry`.
+            # Sans fixture elle ferait un vrai ssh : les builds darwin ne
+            # tournant pas en sandbox, le check joindrait l'hôte et deviendrait
+            # non déterministe. On la force donc partout, au repos par défaut.
+            printf '%s\n' '     84715  604800 nix-daemon --daemon' > "$TMPDIR/ps-idle"
+            {
+              printf '%s\n' "   1825679    3666 fish -c nix build /nix/store/aaa-nixos-system-hyper-26.11.drv^* --verbose"
+              printf '%s\n' "   1825693    3666 nix build /nix/store/aaa-nixos-system-hyper-26.11.drv^* --verbose"
+              printf '%s\n' '     84715  604800 nix-daemon --daemon'
+            } > "$TMPDIR/ps-busy"
+            export HOMELAB_PS_FIXTURE="$TMPDIR/ps-idle"
+
             fail=0
 
             assert() { # <description> <attendu> <obtenu>
@@ -142,6 +154,35 @@ in
             assert "hyper depuis un cwd hors dépôt" \
               "nh os switch --target-host hyper --build-host hyper -e passwordless --show-activation-logs --no-nom -L" \
               "$(cd / && HOMELAB_LOCAL_HOST=m4 homelab-deploy hyper --dry)"
+
+            # Un build déjà en cours sur la cible doit être refusé en le nommant,
+            # pas attendu en silence : un `nh --target-host` interrompu
+            # localement laisse le `nix build` vivre sur la cible, et le prochain
+            # essai patiente derrière ses verrous sans rien afficher.
+            refuse "un build deja en cours sur la cible" \
+              env HOMELAB_LOCAL_HOST=m4 HOMELAB_PS_FIXTURE="$TMPDIR/ps-busy" \
+              homelab-deploy hyper --dry
+
+            # Le message doit nommer les PID, sinon il n'aide pas à débloquer.
+            # NB : surtout pas une variable nommée `out` — elle écraserait le
+            # `$out` de la dérivation, et le `touch $out` final recevrait ce
+            # message découpé en arguments.
+            refus=$(env HOMELAB_LOCAL_HOST=m4 HOMELAB_PS_FIXTURE="$TMPDIR/ps-busy" \
+              homelab-deploy hyper --dry 2>&1 || true)
+            case "$refus" in
+              *1825693*) ;;
+              *) echo "échec : le refus ne nomme pas les PID en cause" >&2; fail=1 ;;
+            esac
+
+            # `--force` passe outre délibérément.
+            assert "--force passe outre un build en cours" \
+              "nh os switch --target-host hyper --build-host hyper -e passwordless --show-activation-logs --no-nom -L" \
+              "$(env HOMELAB_LOCAL_HOST=m4 HOMELAB_PS_FIXTURE="$TMPDIR/ps-busy" homelab-deploy hyper --dry --force)"
+
+            # La garde ne s'applique pas à un déploiement local : rien à sonder.
+            assert "garde inapplicable en local" \
+              "nh darwin switch --no-nom -L" \
+              "$(env HOMELAB_LOCAL_HOST=m4 HOMELAB_PS_FIXTURE="$TMPDIR/ps-busy" homelab-deploy m4 --dry)"
 
             # Garde de non-régression : aucun openssh ne doit entrer dans le
             # PATH du wrapper. Celui de nixpkgs ignore `UseKeychain`, propre à
