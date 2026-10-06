@@ -1,29 +1,16 @@
-{ inputs, ... }:
-{
+_: {
   flake.modules.nixos.ddns =
     {
       config,
       ...
     }:
     {
-      imports = [
-        inputs.cf-ddns.nixosModules.x86_64-linux.default
-      ];
-
-      services.cf-ddns = {
+      services.cloudflare-dyndns = {
         enable = true;
-        environmentFile = config.age.secrets."ddns.env".path;
+        apiTokenFile = config.age.secrets."cloudflare-token".path;
+        domains = [ config.constants.domain ];
       };
 
-      notify.services = [ "cf-ddns" ];
-
-      systemd.timers."cf-ddns" = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnBootSec = "5m";
-          OnUnitActiveSec = "5m";
-          Unit = "cf-ddns.service";
-        };
-      };
+      notify.services = [ "cloudflare-dyndns" ];
     };
 }

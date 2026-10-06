@@ -107,8 +107,10 @@ Sauvegarde via les `.unf` auto (copie live, contrôleur non arrêté).
 
 ## DDNS (Cloudflare)
 
-`networking/ddns.nix` — `cf-ddns` (input `Logik-Dev/cf-ddns`), timer toutes les
-5 min, secret `ddns.env`. Maintient l'enregistrement DNS public de l'IP WAN.
+`networking/ddns.nix` — module nixpkgs `services.cloudflare-dyndns` (plus
+d'input externe), timer toutes les 5 min, secret `cloudflare-token` (token API
+seul, monté par `LoadCredential`). Maintient l'enregistrement A `logikdev.fr`
+(DNS-only) sur l'IP WAN.
 
 ## Tailscale (VPN mesh)
 
