@@ -1,6 +1,6 @@
 # Plan — `lab-doc` : la documentation dérivée du flake
 
-> Statut : **phases 0 et 1 terminées (2026-10-06), point de décision atteint**.
+> Statut : **phases 0, 1 et 3 terminées (2026-10-06) ; phase 2 (serveur) non commencée**.
 > Date : 2026-10-06.
 > Portée : nouveau workspace Rust (`modules/features/tools/`), nouveau module
 > `lab-facts` (nixos + darwin, 3 hôtes), `checks.docs-coverage`, route Traefik
@@ -469,3 +469,4 @@ l'output du serveur.
 | 2026-10-06 | 1 | Phase 1 terminée : `modules/features/tools/lab-facts.nix` (nixos + darwin) → `/etc/homelab/facts.json`. Hyper : 29 services, 53 timers, 31 secrets, 10 mounts (17 ko, runtime vérifié). m4 : 1 agent launchd, 12 casks, 6 secrets (2,5 ko, runtime vérifié). sonicmaster : eval seulement (hôte hors ligne ; 4 timers, 2 secrets). **Point de décision atteint.** |
 | 2026-10-06 | — | Constat phase 0 : `monitoring.md` ne contient **pas** de mermaid (diagramme ASCII) — la mention de §5.2 est fausse ; `mdbook-mermaid`/`mdbook-admonish` ne sont donc pas câblés (aucun contenu ne les utilise), à reprendre en phase 5 si le graphe d'architecture est généré. |
 | 2026-10-06 | 3 | `checks.docs-coverage` en place (`modules/flake/checks.nix`, **pur eval**, dans les deux systèmes — `nix flake check --all-systems --no-build` OK). **Strict dès maintenant** (règles déjà vertes) : complétude et cibles du `SUMMARY.md`, liens relatifs, couverture `traefik.services` (tokenisation stricte), ports dupliqués + registre réservés 3000-3010, descriptions non vides des namespaces maison (`musique.autoImport` corrigé au passage). **Avertissement** pour les listes connues, à vider en phase 5 : 18 `age.secrets` sans mention, 42 règles Prometheus sans `annotations.runbook_url`. Restent de la phase 3 : option `traefik.services.<x>.doc` (endgame du grep) et la convention explicite `` `service:foo` `` (direction inverse, non adoptée pour l'instant). |
+| 2026-10-06 | 3 | Endgame du grep fait : option `traefik.services.<x>.doc` (`traefik/options.nix`) = chemin relatif à `docs/` + ancre explicite `{#id}` ; les **29 services** l'ont (28 fichiers, `doc` visible dans `facts.json` runtime hyper). 16 chapitres de docs ont reçu une ancre `{#…}`. `docs-coverage` vérifie désormais l'existence du fichier **et** de l'ancre (échec testé) au lieu d'une mention textuelle ; la tokenisation ne sert plus qu'aux secrets (avertissement). Reste non adoptée : la convention `` `service:foo` `` (direction inverse). |
