@@ -1,6 +1,6 @@
 # Plan — `lab-doc` : la documentation dérivée du flake
 
-> Statut : **plan rédigé, aucune phase commencée**.
+> Statut : **phases 0 et 1 terminées (2026-10-06), point de décision atteint**.
 > Date : 2026-10-06.
 > Portée : nouveau workspace Rust (`modules/features/tools/`), nouveau module
 > `lab-facts` (nixos + darwin, 3 hôtes), `checks.docs-coverage`, route Traefik
@@ -465,3 +465,6 @@ l'output du serveur.
 |---|---|---|
 | 2026-10-06 | — | Plan rédigé et enregistré ; aucune phase commencée. Analyse de faisabilité menée sur le repo (crate Rust existant, `traefik.services`, `constants`, stack Prometheus, `checks.nix`). |
 | 2026-10-06 | — | Revue de faisabilité : vérifs `nix eval` sur le config darwin (ni `systemd`, ni `traefik`, ni `fileSystems`), câblage `rust-overlay` inexistant, gating des checks par système. Corrections intégrées (§0, §1, phases 1–6, §4–§7) et cas d'usage 1–7 ajoutés aux phases 3–5. |
+| 2026-10-06 | 0 | Phase 0 terminée : mdBook local (`book.toml`, `docs/index.md`, `SUMMARY.md` couvrant les 25 `.md`), `packages.docs` + `apps.docs` (`modules/flake/docs.nix`), service hyper `mdbook-docs` (port 3005) + `traefik.services.docs` (Authelia). Vérifié : `docs.hyper.logikdev.fr` → 302 Authelia, `curl 127.0.0.1:3005` → 200. `book/` est ignoré (git + Syncthing). |
+| 2026-10-06 | 1 | Phase 1 terminée : `modules/features/tools/lab-facts.nix` (nixos + darwin) → `/etc/homelab/facts.json`. Hyper : 29 services, 53 timers, 31 secrets, 10 mounts (17 ko, runtime vérifié). m4 : 1 agent launchd, 12 casks, 6 secrets (2,5 ko, runtime vérifié). sonicmaster : eval seulement (hôte hors ligne ; 4 timers, 2 secrets). **Point de décision atteint.** |
+| 2026-10-06 | — | Constat phase 0 : `monitoring.md` ne contient **pas** de mermaid (diagramme ASCII) — la mention de §5.2 est fausse ; `mdbook-mermaid`/`mdbook-admonish` ne sont donc pas câblés (aucun contenu ne les utilise), à reprendre en phase 5 si le graphe d'architecture est généré. |
