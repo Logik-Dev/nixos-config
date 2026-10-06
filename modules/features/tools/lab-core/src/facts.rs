@@ -61,6 +61,14 @@ pub struct Service {
     /// Référence documentaire (obligatoire côté config depuis la phase 3).
     #[serde(default)]
     pub doc: Option<Doc>,
+    /// Unité systemd qui porte le service (phase 4, état vivant).
+    #[serde(default)]
+    pub health: Option<Health>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Health {
+    pub unit: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

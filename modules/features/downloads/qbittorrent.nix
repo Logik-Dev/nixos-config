@@ -29,6 +29,9 @@ _: {
           path = "torrent-vpn.md";
           anchor = "qbittorrent";
         };
+        health = {
+          unit = "qbittorrent.service";
+        };
       };
 
       notify.services = lib.mkIf vpnCfg.enable (

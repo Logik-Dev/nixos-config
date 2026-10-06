@@ -76,6 +76,9 @@ _: {
           path = "monitoring.md";
           anchor = "grafana";
         };
+        health = {
+          unit = "grafana.service";
+        };
       };
 
       notify.services = [ "grafana" ];

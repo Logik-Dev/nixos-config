@@ -10,6 +10,9 @@ _: {
         path = "services.md";
         anchor = "services-exposes";
       };
+      health = {
+        unit = "seerr.service";
+      };
     };
 
     services.seerr.enable = true;

@@ -34,6 +34,9 @@
           path = "documentation-plan.md";
           anchor = "docs";
         };
+        health = {
+          unit = "mdbook-docs.service";
+        };
       };
 
       notify.services = [ "mdbook-docs" ];

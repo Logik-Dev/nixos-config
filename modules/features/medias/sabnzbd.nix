@@ -13,6 +13,9 @@ _: {
           path = "services.md";
           anchor = "services-exposes";
         };
+        health = {
+          unit = "sabnzbd.service";
+        };
       };
 
       age.secrets."sabnzbd-credentials.ini" = {

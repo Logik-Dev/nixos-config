@@ -24,6 +24,9 @@ _: {
           path = "music-library-plan.md";
           anchor = "lidarr";
         };
+        health = {
+          unit = "lidarr.service";
+        };
       };
 
       services.lidarr = {

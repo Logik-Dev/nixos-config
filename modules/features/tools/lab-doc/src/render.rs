@@ -33,7 +33,12 @@ pub fn render_site(
     }
 
     write_page(out, "index.html", &pages::index(&docs, &nav, facts), 0)?;
-    write_page(out, "services.html", &pages::services_page(facts, &nav), 0)?;
+    write_page(
+        out,
+        "services.html",
+        &pages::services_page(facts, &std::collections::BTreeMap::new(), &nav),
+        0,
+    )?;
     write_page(out, "secrets.html", &pages::secrets_page(facts, &nav), 0)?;
     let host = facts.map_or("", |f| f.host.as_str());
     if let Some(page) = pages::host_page(facts, &nav, host) {

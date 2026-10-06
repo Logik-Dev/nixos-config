@@ -99,6 +99,25 @@ let
                 );
                 default = null;
               };
+
+              health = lib.mkOption {
+                description = ''
+                  Sonde de l'état vivant (phase 4 de `docs/lab-doc-plan.md`) :
+                  unité systemd qui porte le service. Sérialisée dans
+                  `facts.json`, interrogée par `lab-doc` (`systemctl is-active`).
+                  `checks.docs-coverage` exige que l'unité existe dans le
+                  système.
+                '';
+                type = lib.types.nullOr (
+                  lib.types.submodule {
+                    options.unit = lib.mkOption {
+                      description = "Nom complet de l'unité systemd (ex. `seerr.service`).";
+                      type = lib.types.str;
+                    };
+                  }
+                );
+                default = null;
+              };
             };
           }
         );

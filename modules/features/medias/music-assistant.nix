@@ -19,6 +19,9 @@ _: {
         path = "music-home.md";
         anchor = "music-assistant";
       };
+      health = {
+        unit = "music-assistant.service";
+      };
     };
 
     # Ouverture **scopée à `br-iot`**, volontairement pas via

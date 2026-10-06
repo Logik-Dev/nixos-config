@@ -59,6 +59,9 @@ _: {
           path = "music-library-plan.md";
           anchor = "slskd";
         };
+        health = {
+          unit = "slskd.service";
+        };
       };
       notify.services = lib.mkIf vpnCfg.enable [ "slskd" ];
 

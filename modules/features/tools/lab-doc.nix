@@ -84,6 +84,12 @@ in
           ExecStart =
             "${inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.lab-doc}/bin/lab-doc "
             + "serve --port 3010 --docs-dir /home/logikdev/Homelab/Nixos/docs --facts /etc/homelab/facts.json";
+          # État vivant : systemctl par chemin absolu (le PATH de l'unité ne
+          # contient pas /run/current-system/sw/bin) et Prometheus local.
+          Environment = [
+            "LAB_DOC_SYSTEMCTL=${pkgs.systemd}/bin/systemctl"
+            "LAB_DOC_PROMETHEUS_URL=http://127.0.0.1:9090"
+          ];
           Restart = "always";
           RestartSec = 5;
           PrivateTmp = true;
@@ -101,6 +107,9 @@ in
         doc = {
           path = "lab-doc-plan.md";
           anchor = "lab-doc";
+        };
+        health = {
+          unit = "lab-doc.service";
         };
       };
 

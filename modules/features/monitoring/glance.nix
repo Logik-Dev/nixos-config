@@ -130,6 +130,9 @@
           path = "monitoring.md";
           anchor = "glance";
         };
+        health = {
+          unit = "glance.service";
+        };
       };
 
       notify.services = [ "glance" ];

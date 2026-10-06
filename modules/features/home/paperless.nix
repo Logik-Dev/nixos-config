@@ -19,6 +19,9 @@ _: {
           path = "services.md";
           anchor = "services-exposes";
         };
+        health = {
+          unit = "paperless-web.service";
+        };
       };
 
       services.paperless = {

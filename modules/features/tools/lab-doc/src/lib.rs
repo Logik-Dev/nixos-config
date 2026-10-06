@@ -3,5 +3,6 @@
 pub mod pages;
 pub mod render;
 pub mod server;
+pub mod status;
 
 pub use server::run as serve;

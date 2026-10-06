@@ -63,6 +63,9 @@ _: {
           path = "services.md";
           anchor = "services-exposes";
         };
+        health = {
+          unit = "podman-bindery.service";
+        };
       };
 
       notify.services = [ "podman-bindery" ];

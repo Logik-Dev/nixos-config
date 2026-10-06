@@ -28,6 +28,9 @@ in
             path = "services.md";
             anchor = "services-exposes";
           };
+          health = {
+            unit = "syncthing.service";
+          };
         };
         networking.firewall.allowedTCPPorts = [ 22000 ];
         networking.firewall.allowedUDPPorts = [ 22000 ];

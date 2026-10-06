@@ -13,6 +13,9 @@ _: {
           path = "networking.md";
           anchor = "dns";
         };
+        health = {
+          unit = "adguardhome.service";
+        };
       };
 
       # resolved conflicts with adguard port

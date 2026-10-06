@@ -10,6 +10,9 @@ _: {
           path = "services.md";
           anchor = "services-exposes";
         };
+        health = {
+          unit = "immich-server.service";
+        };
         # No Authelia on purpose: the mobile/desktop apps talk to the API
         # directly and cannot complete a forward-auth redirect. Immich has its
         # own auth (and the container binds loopback otherwise).

@@ -29,6 +29,9 @@ _: {
           path = "torrent-vpn.md";
           anchor = "prowlarr";
         };
+        health = {
+          unit = "prowlarr.service";
+        };
       };
 
       # Keep the module's default dataDir (/var/lib/prowlarr). A custom one

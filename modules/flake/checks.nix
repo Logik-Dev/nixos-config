@@ -195,6 +195,22 @@
           ) "traefik.services.${k} : ancre '{#${doc.anchor}}' absente de docs/${doc.path}"
       ) serviceNames;
 
+      # Phase 4 : chaque service déclare l'unité qui le porte, et l'unité
+      # doit exister dans le système (les faits la portent pour lab-doc).
+      servicesWithoutHealth = builtins.filter (k: services.${k}.health == null) serviceNames;
+      servicesWithBadHealth = lib.concatMap (
+        k:
+        let
+          health = services.${k}.health;
+        in
+        if health == null then
+          [ ]
+        else
+          lib.optional (
+            !(lib.hasAttr (lib.removeSuffix ".service" health.unit) hyperConfig.systemd.services)
+          ) "traefik.services.${k} : health.unit '${health.unit}' ne correspond à aucune unité systemd"
+      ) serviceNames;
+
       servicePorts = builtins.filter (x: x.port != null) (
         lib.mapAttrsToList (k: v: {
           name = k;
@@ -286,7 +302,9 @@
         links = map (l: "lien cassé : ${l}") brokenLinks;
         services =
           map (s: "traefik.services.${s} sans doc (option doc absente)") servicesWithoutDoc
-          ++ servicesWithBadDoc;
+          ++ servicesWithBadDoc
+          ++ map (s: "traefik.services.${s} sans health.unit") servicesWithoutHealth
+          ++ servicesWithBadHealth;
         ports = map (p: "port dupliqué : ${p}") duplicatePorts ++ reservedPortGaps;
         options = map (o: "option maison sans description : ${o}") emptyOptionDescriptions;
         # Listes connues, en avertissement jusqu'à extinction (phase 5).

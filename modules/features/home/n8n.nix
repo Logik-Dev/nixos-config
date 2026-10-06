@@ -38,6 +38,9 @@ _: {
           path = "services.md";
           anchor = "services-exposes";
         };
+        health = {
+          unit = "n8n.service";
+        };
       };
 
       notify.services = [ "n8n" ];

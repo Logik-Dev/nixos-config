@@ -16,6 +16,9 @@
           path = "services.md";
           anchor = "services-exposes";
         };
+        health = {
+          unit = "jellyfin.service";
+        };
         # No Authelia on purpose: Jellyfin native clients (apps, TVs) need
         # direct access; the service has its own user system.
       };

@@ -12,6 +12,7 @@ use lab_core::search;
 use tiny_http::{Header, Response, Server, StatusCode};
 
 use crate::pages;
+use crate::status;
 
 struct Config {
     docs: PathBuf,
@@ -85,7 +86,13 @@ fn handle(cfg: &Config, url: &str) -> Resp {
 
     match path {
         "/" => html(200, pages::index(&cfg.docs, &cfg.nav, cfg.facts.as_ref())),
-        "/services" => html(200, pages::services_page(cfg.facts.as_ref(), &cfg.nav)),
+        "/services" => {
+            let statuses = cfg.facts.as_ref().map(status::collect).unwrap_or_default();
+            html(
+                200,
+                pages::services_page(cfg.facts.as_ref(), &statuses, &cfg.nav),
+            )
+        }
         "/secrets" => html(200, pages::secrets_page(cfg.facts.as_ref(), &cfg.nav)),
         "/hosts" => {
             let host = cfg.facts.as_ref().map_or("", |f| f.host.as_str());
@@ -104,10 +111,13 @@ fn handle(cfg: &Config, url: &str) -> Resp {
             let hits = search::search(&cfg.docs, &q);
             html(200, pages::search_fragment(&hits, &q).into_string())
         }
-        "/fragments/services" => html(
-            200,
-            pages::services_fragment(cfg.facts.as_ref()).into_string(),
-        ),
+        "/fragments/services" => {
+            let statuses = cfg.facts.as_ref().map(status::collect).unwrap_or_default();
+            html(
+                200,
+                pages::services_fragment(cfg.facts.as_ref(), &statuses).into_string(),
+            )
+        }
         "/assets/style.css" => asset(pages::style_css().as_bytes().to_vec(), "text/css"),
         "/assets/htmx.min.js" => match cfg.assets.as_ref().map(|dir| dir.join("htmx.min.js")) {
             Some(file) => match fs::read(file) {

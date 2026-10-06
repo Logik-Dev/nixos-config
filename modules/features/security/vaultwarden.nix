@@ -22,6 +22,9 @@
           path = "services.md";
           anchor = "services-exposes";
         };
+        health = {
+          unit = "vaultwarden.service";
+        };
       };
 
       notify.services = [ "vaultwarden" ];

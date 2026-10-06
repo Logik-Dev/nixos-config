@@ -32,6 +32,9 @@ _: {
         path = "music-library-plan.md";
         anchor = "navidrome";
       };
+      health = {
+        unit = "navidrome.service";
+      };
     };
 
     notify.services = [ "navidrome" ];

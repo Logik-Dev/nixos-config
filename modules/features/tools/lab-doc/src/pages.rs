@@ -5,7 +5,10 @@ use lab_core::facts::{Facts, Service};
 use lab_core::markdown::{self, Nav};
 use lab_core::search::Hit;
 use maud::{DOCTYPE, Markup, PreEscaped, html};
+use std::collections::BTreeMap;
 use std::path::Path;
+
+use crate::status::ServiceStatus;
 
 const STYLE: &str = r#"
 :root { color-scheme: dark; --bg:#11141a; --panel:#171b23; --fg:#dce3ee; --muted:#8b95a7; --accent:#6ea8fe; --border:#2a3140; }
@@ -39,6 +42,10 @@ blockquote { border-left:3px solid var(--accent); margin:1rem 0; padding:.2rem 1
 .card .l { color:var(--muted); font-size:.85rem; }
 .search-hit { border-bottom:1px solid var(--border); padding:.5rem 0; }
 .search-hit .snippet { color:var(--muted); font-size:.92rem; }
+.dot { font-size:.8rem; }
+.dot.ok { color:#4ade80; }
+.dot.ko { color:#f87171; }
+.dot.unknown { color:#8b95a7; }
 "#;
 
 pub fn style_css() -> &'static str {
@@ -142,27 +149,63 @@ pub fn doc_page(docs: &Path, nav: &Nav, rel: &str, facts: Option<&Facts>) -> Str
     layout(&title, nav, Some(rel), content)
 }
 
-pub fn services_page(facts: Option<&Facts>, nav: &Nav) -> String {
+pub fn services_page(
+    facts: Option<&Facts>,
+    statuses: &BTreeMap<String, ServiceStatus>,
+    nav: &Nav,
+) -> String {
     let content = match facts {
         None => html! { p { "Aucun fichier de faits chargé (lancer avec --facts)." } },
-        Some(f) => services_table(f),
+        Some(_) => services_fragment(facts, statuses),
     };
     layout("Services", nav, None, content)
 }
 
-pub fn services_fragment(facts: Option<&Facts>) -> Markup {
-    match facts {
-        None => html! { p { "Aucun fait chargé." } },
-        Some(f) => services_table(f),
+/// Fragment rafraîchi par htmx (`hx-trigger="every 10s"`) : le `<div>` porte
+/// l'id et les attributs, pour que `outerHTML` remplace tout le bloc.
+pub fn services_fragment(
+    facts: Option<&Facts>,
+    statuses: &BTreeMap<String, ServiceStatus>,
+) -> Markup {
+    html! {
+        div id="services-status"
+            hx-get="/fragments/services"
+            hx-trigger="every 10s"
+            hx-swap="outerHTML" {
+            @match facts {
+                None => p { "Aucun fait chargé." },
+                Some(f) => (services_table(f, statuses)),
+            }
+        }
     }
 }
 
-fn services_table(facts: &Facts) -> Markup {
+fn state_dot(state: Option<bool>) -> Markup {
+    let (class, label) = match state {
+        Some(true) => ("ok", "actif"),
+        Some(false) => ("ko", "inactif"),
+        None => ("unknown", "inconnu"),
+    };
+    html! { span class=(format!("dot {class}")) title=(label) { "●" } }
+}
+
+fn services_table(facts: &Facts, statuses: &BTreeMap<String, ServiceStatus>) -> Markup {
     html! {
         h1 { "Services exposés — " (facts.host) }
-        p { "Dérivé de " code { "traefik.services" } " via facts.json ; les liens pointent vers la doc déclarée par chaque service." }
+        p { "Dérivé de " code { "traefik.services" } " via facts.json ; les liens pointent vers la doc déclarée par chaque service. Colonnes d'état : unité systemd (phase 4) et sonde blackbox " code { "probe_success{service=…}" } " (rafraîchies toutes les 10 s)." }
         table {
-            thead { tr { th { "Service" } th { "Port" } th { "Catégorie" } th { "Authelia" } th { "URL" } th { "Doc" } } }
+            thead {
+                tr {
+                    th { "Service" }
+                    th { "Port" }
+                    th { "Catégorie" }
+                    th { "Authelia" }
+                    th { "Système" }
+                    th { "Sonde" }
+                    th { "URL" }
+                    th { "Doc" }
+                }
+            }
             tbody {
                 @for (name, service) in &facts.services {
                     tr {
@@ -170,6 +213,18 @@ fn services_table(facts: &Facts) -> Markup {
                         td { (service.port.map_or("—".to_string(), |p| p.to_string())) }
                         td { (service.category.as_deref().unwrap_or("—")) }
                         td { (if service.enable_authelia { "oui" } else { "non" }) }
+                        td {
+                            @match statuses.get(name) {
+                                Some(status) => (state_dot(status.systemd_active)),
+                                None => (state_dot(None)),
+                            }
+                        }
+                        td {
+                            @match statuses.get(name) {
+                                Some(status) => (state_dot(status.probe_success)),
+                                None => (state_dot(None)),
+                            }
+                        }
                         td {
                             @if let Some(url) = service_url(facts, name) {
                                 a href=(url) { (url.trim_start_matches("https://")) }
@@ -221,6 +276,14 @@ pub fn host_page(facts: Option<&Facts>, nav: &Nav, requested: &str) -> Option<St
         h1 { "Hôte " (f.host) }
         @if let Some(rev) = &f.flake_rev { p { "flake : " code { (rev) } } }
         @if let Some(v) = f.os_version() { p { "OS : " code { (v) } } }
+
+        @if let Some(domain) = f.constants.get("domain").and_then(|v| v.as_str()) {
+            h2 { "Séries temporelles" }
+            p {
+                "Les graphes restent dans Grafana (l'en-tête Traefik " code { "X-Frame-Options: SAMEORIGIN" } " interdit l'iframe) : "
+                a href=(format!("https://grafana.{}.{domain}/d/homelab/homelab?from=now-24h&to=now&kiosk", f.host)) { "tableau de bord Homelab" }
+            }
+        }
 
         h2 { "Timers" }
         table {

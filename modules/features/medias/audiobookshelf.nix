@@ -26,6 +26,9 @@ _: {
           path = "services.md";
           anchor = "services-exposes";
         };
+        health = {
+          unit = "audiobookshelf.service";
+        };
       };
 
       notify.services = [ "audiobookshelf" ];

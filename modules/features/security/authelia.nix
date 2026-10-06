@@ -36,6 +36,9 @@ in
           path = "security.md";
           anchor = "authelia";
         };
+        health = {
+          unit = "authelia-main.service";
+        };
       };
 
       notify.services = [ "authelia-main" ];

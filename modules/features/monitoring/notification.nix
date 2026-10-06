@@ -54,6 +54,9 @@
             path = "monitoring.md";
             anchor = "notifications";
           };
+          health = {
+            unit = "ntfy-sh.service";
+          };
         };
 
         services.ntfy-sh = {

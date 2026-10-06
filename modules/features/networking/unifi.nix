@@ -32,6 +32,9 @@
           path = "networking.md";
           anchor = "unifi";
         };
+        health = {
+          unit = "unifi.service";
+        };
       };
     };
 }
