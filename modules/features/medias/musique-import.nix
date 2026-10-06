@@ -121,6 +121,11 @@
       options.musique.autoImport = lib.mkOption {
         type = lib.types.bool;
         default = false; # activer après mesure du taux de match (cf. §2.3 du plan)
+        description = ''
+          Import full auto des albums préparés (sans `musique` interactif).
+          Désactivé par défaut : l'autotag beets s'apparie mal sur le classique,
+          un match fort erroné doit être annulé à la main (cf. AGENTS.md).
+        '';
       };
 
       # Gate : le VPN, pas slskd (I9). La passe torrents classique et

@@ -96,6 +96,223 @@
 
             touch $out
           '';
+
+      # --- docs-coverage ---------------------------------------------------
+      # La dérive devient une erreur de build (phase 3 de docs/lab-doc-plan.md).
+      # Pur eval : lit les configs hôtes et l'arbre docs/ (jamais un toplevel),
+      # et vit dans les deux systèmes (checks.x86_64-linux *et*
+      # checks.aarch64-darwin) car `nix flake check` sur m4 n'évalue que m4.
+      docsDir = ../../docs;
+      docsPrefix = toString docsDir;
+
+      mdFiles = lib.filter (lib.hasSuffix ".md") (lib.filesystem.listFilesRecursive docsDir);
+      mdRel = map (f: lib.removePrefix "${docsPrefix}/" (toString f)) mdFiles;
+      readDoc = rel: builtins.readFile (docsDir + "/${rel}");
+      docsTexts = lib.genAttrs mdRel readDoc;
+
+      stripAnchor = t: builtins.head (lib.splitString "#" t);
+
+      # `builtins.split` ne digère pas les échappements `]`/`(` en ERE :
+      # extraction par découpage sur `](`.
+      linkTargets =
+        text:
+        builtins.filter (t: t != "") (
+          map (chunk: builtins.head (lib.splitString ")" chunk)) (lib.tail (lib.splitString "](" text))
+        );
+
+      # Mention « mot entier » : tokenise sur tout sauf [A-Za-z0-9_.-] et
+      # compare le token exact.
+      isMentioned =
+        name:
+        lib.any (
+          text: lib.elem name (builtins.filter builtins.isString (builtins.split "[^A-Za-z0-9_.-]+" text))
+        ) (lib.attrValues docsTexts);
+
+      summaryTargets = map stripAnchor (linkTargets (readDoc "SUMMARY.md"));
+      summaryMissing = builtins.filter (t: !(builtins.pathExists (docsDir + "/${t}"))) summaryTargets;
+      summaryUnlisted = builtins.filter (
+        rel: rel != "SUMMARY.md" && !(lib.elem rel summaryTargets)
+      ) mdRel;
+
+      resolveLink =
+        from: target:
+        let
+          parts = lib.splitString "/" "${builtins.dirOf from}/${target}";
+          step =
+            acc: p:
+            if p == "" || p == "." then
+              acc
+            else if p == ".." then
+              (if acc == [ ] then [ ".." ] else lib.init acc)
+            else
+              acc ++ [ p ];
+        in
+        builtins.concatStringsSep "/" (lib.foldl' step [ ] parts);
+
+      relativeLinks =
+        text:
+        map stripAnchor (
+          builtins.filter (
+            t:
+            !(lib.hasPrefix "#" t)
+            && !(lib.hasPrefix "http://" t)
+            && !(lib.hasPrefix "https://" t)
+            && !(lib.hasPrefix "mailto:" t)
+          ) (linkTargets text)
+        );
+
+      brokenLinks = lib.concatMap (
+        rel:
+        map (t: "${rel} -> ${t}") (
+          builtins.filter (t: !(builtins.pathExists (docsDir + "/${resolveLink rel t}"))) (
+            relativeLinks docsTexts.${rel}
+          )
+        )
+      ) mdRel;
+
+      hyperConfig = inputs.self.nixosConfigurations.hyper.config;
+      services = hyperConfig.traefik.services;
+      uncoveredServices = builtins.filter (k: !(isMentioned k)) (builtins.attrNames services);
+
+      servicePorts = builtins.filter (x: x.port != null) (
+        lib.mapAttrsToList (k: v: {
+          name = k;
+          inherit (v) port;
+        }) services
+      );
+      portsToNames = lib.foldl' (
+        acc: x: acc // { ${toString x.port} = (acc.${toString x.port} or [ ]) ++ [ x.name ]; }
+      ) { } servicePorts;
+      duplicatePorts = lib.mapAttrsToList (p: names: "${p} : ${lib.concatStringsSep ", " names}") (
+        lib.filterAttrs (_: names: lib.length names > 1) portsToNames
+      );
+
+      # Registre des ports réservés (documentation-plan + glance/grafana) :
+      # tout changement doit être conscient.
+      reservedPorts = {
+        dns = 3000; # mdBook local m4
+        grafana = 3002;
+        home = 3004; # glance
+        docs = 3005; # mdBook hyper
+      };
+      reservedPortGaps =
+        lib.concatMap (
+          k:
+          if !(lib.hasAttr k services) then
+            [ "${k} : service réservé absent de traefik.services" ]
+          else if services.${k}.port != reservedPorts.${k} then
+            [ "${k} : port ${toString services.${k}.port} ≠ ${toString reservedPorts.${k}} (réservé)" ]
+          else
+            [ ]
+        ) (builtins.attrNames reservedPorts)
+        ++ builtins.filter (g: g != null) (
+          lib.mapAttrsToList (
+            k: v:
+            if
+              v.port != null
+              && lib.elem v.port (builtins.genList (i: 3000 + i) 11)
+              && !(lib.hasAttr k reservedPorts)
+            then
+              "${k} : port ${toString v.port} dans la plage réservée 3000-3010"
+            else
+              null
+          ) services
+        );
+
+      secretNames = lib.unique (
+        lib.attrNames inputs.self.nixosConfigurations.hyper.config.age.secrets
+        ++ lib.attrNames inputs.self.nixosConfigurations.sonicmaster.config.age.secrets
+        ++ lib.attrNames inputs.self.darwinConfigurations.m4.config.age.secrets
+      );
+      uncoveredSecrets = builtins.filter (s: !(isMentioned s)) secretNames;
+
+      parsedRules = lib.concatMap (
+        chunk:
+        let
+          doc = builtins.fromJSON chunk;
+        in
+        lib.concatMap (g: g.rules or [ ]) (doc.groups or [ ])
+      ) hyperConfig.services.prometheus.rules;
+      rulesWithoutRunbook = lib.unique (
+        map (r: r.alert) (builtins.filter (r: (r.annotations.runbook_url or "") == "") parsedRules)
+      );
+
+      optionNamespaces = [
+        "traefik"
+        "musique"
+        "gmail-cleanup"
+        "backups"
+        "notify"
+        "vpn"
+      ];
+      walkOptions =
+        path: v:
+        if !(builtins.isAttrs v) then
+          [ ]
+        else if v ? _type && v._type == "option" then
+          (if (v.description or "") == "" then [ (builtins.concatStringsSep "." path) ] else [ ])
+        else
+          lib.concatMap (n: walkOptions (path ++ [ n ]) v.${n}) (builtins.attrNames v);
+      emptyOptionDescriptions = lib.concatMap (
+        ns: walkOptions [ ns ] inputs.self.nixosConfigurations.hyper.options.${ns}
+      ) optionNamespaces;
+
+      docsGaps = {
+        summary =
+          map (t: "SUMMARY.md référence un fichier absent : ${t}") summaryMissing
+          ++ map (r: "fichier absent du SUMMARY.md : docs/${r}") summaryUnlisted;
+        links = map (l: "lien cassé : ${l}") brokenLinks;
+        services = map (s: "traefik.services.${s} sans mention dans docs/") uncoveredServices;
+        ports = map (p: "port dupliqué : ${p}") duplicatePorts ++ reservedPortGaps;
+        options = map (o: "option maison sans description : ${o}") emptyOptionDescriptions;
+        # Listes connues, en avertissement jusqu'à extinction (phase 5).
+        secrets = map (s: "age.secrets.${s} sans mention dans docs/") uncoveredSecrets;
+        runbooks = map (a: "règle Prometheus sans annotations.runbook_url : ${a}") rulesWithoutRunbook;
+      };
+
+      strictCategories = [
+        "summary"
+        "links"
+        "services"
+        "ports"
+        "options"
+      ];
+      warnCategories = [
+        "secrets"
+        "runbooks"
+      ];
+      mkGapLines = cats: lib.concatMap (c: map (g: "[${c}] ${g}") docsGaps.${c}) cats;
+      strictGaps = mkGapLines strictCategories;
+      warnGaps = mkGapLines warnCategories;
+
+      docsCoverage =
+        pkgs.runCommand "docs-coverage"
+          {
+            passAsFile = [
+              "strictGapLines"
+              "warnGapLines"
+            ];
+            strictGapLines = lib.concatStringsSep "\n" strictGaps;
+            warnGapLines = lib.concatStringsSep "\n" warnGaps;
+          }
+          ''
+            {
+              echo "docs-coverage — ${toString (lib.length strictGaps)} écart(s) bloquant(s), ${toString (lib.length warnGaps)} avertissement(s) connu(s)"
+              echo
+              echo "== Bloquants"
+              cat "$strictGapLinesPath"
+              echo
+              echo "== Avertissements (mode permissif, cf. docs/lab-doc-plan.md phase 3)"
+              cat "$warnGapLinesPath"
+            } | tee $out
+            if [ -s "$strictGapLinesPath" ]; then
+              echo "docs-coverage: écart(s) bloquant(s) — la doc dérive du config" >&2
+              exit 1
+            fi
+            if [ -s "$warnGapLinesPath" ]; then
+              echo "docs-coverage: avertissements ci-dessus (non bloquants pour l'instant)" >&2
+            fi
+          '';
     in
     {
       checks =
@@ -104,6 +321,7 @@
         // {
           nu-check = nuCheck;
           restic-metrics-golden = resticMetricsGoldenCheck;
+          docs-coverage = docsCoverage;
         };
     };
 }
