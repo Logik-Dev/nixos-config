@@ -30,7 +30,13 @@ in
       users.groups.authelia = { };
       systemd.services.authelia-main.serviceConfig.SupplementaryGroups = [ "authelia" ];
 
-      traefik.services.auth.port = 9091;
+      traefik.services.auth = {
+        port = 9091;
+        doc = {
+          path = "security.md";
+          anchor = "authelia";
+        };
+      };
 
       notify.services = [ "authelia-main" ];
 

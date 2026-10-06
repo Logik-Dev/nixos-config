@@ -24,6 +24,10 @@ in
           enableAuthelia = true;
           category = "Réseau & Stockage";
           icon = "di:syncthing";
+          doc = {
+            path = "services.md";
+            anchor = "services-exposes";
+          };
         };
         networking.firewall.allowedTCPPorts = [ 22000 ];
         networking.firewall.allowedUDPPorts = [ 22000 ];

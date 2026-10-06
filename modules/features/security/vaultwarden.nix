@@ -18,6 +18,10 @@
         port = 8082;
         category = "Maison";
         icon = "di:vaultwarden";
+        doc = {
+          path = "services.md";
+          anchor = "services-exposes";
+        };
       };
 
       notify.services = [ "vaultwarden" ];

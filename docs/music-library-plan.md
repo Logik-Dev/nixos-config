@@ -137,7 +137,7 @@ par tag/dossier, pas par bibliothèque).
 
 ## 5. Chantiers
 
-### M1 — Lidarr (mainstream)
+### M1 — Lidarr (mainstream) {#lidarr}
 
 Calque exact de `radarr.nix` : le module nixpkgs est un **servarr**
 (`services/misc/servarr/lidarr.nix`, partage `settings-options.nix` avec
@@ -219,7 +219,7 @@ active, ce qui désarme le timer).
 Porte de sortie : ajout d'artiste et recherche de release group fonctionnels
 avec le réseau vers `api.lidarr.audio` coupé.
 
-### M3 — slskd (Soulseek) dans le netns
+### M3 — slskd (Soulseek) dans le netns {#slskd}
 
 `slskd` 0.26.0 (AGPL-3.0-or-later) est packagé **et** a un module NixOS
 (`services/web-apps/slskd.nix`). Nouveau `modules/features/downloads/slskd.nix` :
@@ -411,7 +411,7 @@ Porte de sortie : un coffret `image+.cue` découpé, importé, avec
 `beet-classique ls -f '$album — $parentwork — $parent_composer'`), et une sauvegarde
 restic de la source `beets` qui passe.
 
-### M5 — Navidrome + Music Assistant
+### M5 — Navidrome + Music Assistant {#navidrome}
 
 `navidrome` 0.63.2, module `services/audio/navidrome.nix`. Les tags
 multi-valués et les **rôles** (compositeur, chef, interprète, ingénieur) sont

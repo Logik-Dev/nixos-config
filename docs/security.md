@@ -3,7 +3,7 @@
 Document de référence (audit 2026-09, DOC-8). Décrit le modèle d'authentification,
 la surface réseau réelle, la gestion des secrets et les risques assumés.
 
-## Authentification web (Authelia)
+## Authentification web (Authelia) {#authelia}
 
 Authelia tourne sur **hyper** (`modules/features/security/authelia.nix`), protège
 tous les vhosts `*.logikdev.fr` via le forwardAuth Traefik, et s'appuie sur

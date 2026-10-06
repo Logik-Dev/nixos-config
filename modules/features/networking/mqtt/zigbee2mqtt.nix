@@ -17,6 +17,10 @@ let
         category = "Maison";
         icon = "di:zigbee2mqtt";
         title = "Zigbee2MQTT";
+        doc = {
+          path = "monitoring.md";
+          anchor = "clients-mqtt";
+        };
       };
 
       services.zigbee2mqtt = {

@@ -145,7 +145,7 @@ diagnostiquer un vrai problème au moment de sa mise en place (voir Pièges).
 | cross-seed / freeleech-farmer → qBittorrent | `127.0.0.1:8090` — **inchangé**, même namespace |
 | Prowlarr → PostgreSQL | socket Unix `/var/run/postgresql` — **inchangé**, indifférent au réseau |
 
-## qBittorrent
+## qBittorrent {#qbittorrent}
 
 - Service natif (`services.qbittorrent`), `user = qbittorrent`,
   `group = media`, `UMask = 0002`.
@@ -304,7 +304,7 @@ item (`FARMER_FRESH_WEIGHT=2.0`, `FARMER_FRESH_HALFLIFE_H=6`) :
 > `-leechers`, le farmer classait par **taille totale d'essaim** et allait
 > chercher les plus encombrés — l'inverse exact du but. Corrigé dans
 > `leechers_of()` : `leechers = peers - seeders` à défaut d'attribut explicite.
-## Prowlarr (DynamicUser) — un non-problème désormais
+## Prowlarr (DynamicUser) — un non-problème désormais {#prowlarr}
 
 `services.prowlarr` tourne en **DynamicUser** : son UID n'existe qu'à partir du
 démarrage de l'unité. C'était la faiblesse centrale de l'ancienne isolation par

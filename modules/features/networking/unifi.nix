@@ -28,6 +28,10 @@
         enableAuthelia = true;
         category = "Réseau & Stockage";
         icon = "di:unifi";
+        doc = {
+          path = "networking.md";
+          anchor = "unifi";
+        };
       };
     };
 }

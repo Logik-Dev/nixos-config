@@ -34,6 +34,10 @@ _: {
         enableAuthelia = true;
         category = "Automatisation";
         icon = "di:n8n";
+        doc = {
+          path = "services.md";
+          anchor = "services-exposes";
+        };
       };
 
       notify.services = [ "n8n" ];

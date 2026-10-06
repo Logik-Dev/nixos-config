@@ -20,6 +20,10 @@ _: {
         enableAuthelia = true;
         category = "Médias";
         icon = "di:lidarr";
+        doc = {
+          path = "music-library-plan.md";
+          anchor = "lidarr";
+        };
       };
 
       services.lidarr = {

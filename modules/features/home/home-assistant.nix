@@ -147,6 +147,10 @@
         category = "Maison";
         icon = "di:home-assistant";
         title = "Home Assistant (natif)";
+        doc = {
+          path = "home-assistant-nix-plan.md";
+          anchor = "ha";
+        };
       };
 
       # Le module nixpkgs ne crée pas les fichiers que l'UI écrit, et un

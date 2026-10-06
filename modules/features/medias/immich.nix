@@ -6,6 +6,10 @@ _: {
         port = 2283;
         category = "Médias";
         icon = "di:immich";
+        doc = {
+          path = "services.md";
+          anchor = "services-exposes";
+        };
         # No Authelia on purpose: the mobile/desktop apps talk to the API
         # directly and cannot complete a forward-auth redirect. Immich has its
         # own auth (and the container binds loopback otherwise).

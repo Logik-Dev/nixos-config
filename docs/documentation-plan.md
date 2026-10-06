@@ -1,4 +1,4 @@
-# Plan — documentation moderne (mdBook + Obsidian + accès 1 clic)
+# Plan — documentation moderne (mdBook + Obsidian + accès 1 clic) {#docs}
 
 > Statut : **plan validé, aucune phase commencée**.
 > Date : 2026-10-03.

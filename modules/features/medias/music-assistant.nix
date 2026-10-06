@@ -15,6 +15,10 @@ _: {
       enableAuthelia = false; # auth propre MA, comme HA/Jellyfin/Navidrome
       category = "Médias";
       icon = "di:music-assistant";
+      doc = {
+        path = "music-home.md";
+        anchor = "music-assistant";
+      };
     };
 
     # Ouverture **scopée à `br-iot`**, volontairement pas via

@@ -63,7 +63,7 @@ Hors Authelia (auth applicative, clients natifs) : **Immich, Jellyfin,
 Music Assistant, Vaultwarden, Home Assistant, ntfy**. Détails :
 [security.md](security.md#authentification-web-authelia).
 
-## AdGuard Home (DNS)
+## AdGuard Home (DNS) {#dns}
 
 `networking/adguard.nix` — port 3000 (traefik `dns`)
 
@@ -99,7 +99,7 @@ exposées à Prometheus (exporter `fail2ban`, port 9191).
   Si un objet devait un jour publier en direct, **le bind est le premier endroit
   à rouvrir** — et il faudrait alors reprendre SEC-3b pour de bon.
 
-## UniFi
+## UniFi {#unifi}
 
 `networking/unifi.nix` — contrôleur UniFi + MongoDB-ce. Firewall 8080 + UDP
 10001/3478. Backend Traefik en HTTPS self-signed (`insecureSkipVerify`).

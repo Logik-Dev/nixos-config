@@ -74,6 +74,31 @@ let
                 type = lib.types.nullOr lib.types.str;
                 default = null;
               };
+
+              doc = lib.mkOption {
+                description = ''
+                  Référence documentaire du service : chemin relatif à `docs/`
+                  et ancre explicite (`{#id}` posée sur un chapitre), sans `#`.
+                  `checks.docs-coverage` exige que le chemin et l'ancre
+                  existent réellement ; c'est l'endgame du grep de phase 3
+                  (cf. `docs/lab-doc-plan.md`).
+                '';
+                type = lib.types.nullOr (
+                  lib.types.submodule {
+                    options = {
+                      path = lib.mkOption {
+                        description = "Fichier markdown relatif à docs/ (ex. `services.md`).";
+                        type = lib.types.str;
+                      };
+                      anchor = lib.mkOption {
+                        description = "Ancre explicite du chapitre cible, sans `#` (ex. `services-exposes`).";
+                        type = lib.types.str;
+                      };
+                    };
+                  }
+                );
+                default = null;
+              };
             };
           }
         );

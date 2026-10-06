@@ -1,4 +1,4 @@
-# Dossier — Home Assistant vers une approche nix déclarative
+# Dossier — Home Assistant vers une approche nix déclarative {#ha}
 
 > Statut : **inventaire terminé**, décision à prendre. Aucune modification appliquée.
 > Date : 2026-09-28 — **révisé le 2026-09-29** (§3.2 réécrit : la question du VLAN

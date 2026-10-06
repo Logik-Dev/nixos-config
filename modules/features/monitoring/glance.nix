@@ -126,6 +126,10 @@
       traefik.services.home = {
         port = 3004;
         enableAuthelia = true;
+        doc = {
+          path = "monitoring.md";
+          anchor = "glance";
+        };
       };
 
       notify.services = [ "glance" ];

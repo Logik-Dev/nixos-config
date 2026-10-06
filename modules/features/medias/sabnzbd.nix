@@ -9,6 +9,10 @@ _: {
         enableAuthelia = true;
         category = "Médias";
         icon = "di:sabnzbd";
+        doc = {
+          path = "services.md";
+          anchor = "services-exposes";
+        };
       };
 
       age.secrets."sabnzbd-credentials.ini" = {

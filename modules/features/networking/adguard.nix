@@ -9,6 +9,10 @@ _: {
         category = "Réseau & Stockage";
         icon = "di:adguard-home";
         title = "AdGuard Home";
+        doc = {
+          path = "networking.md";
+          anchor = "dns";
+        };
       };
 
       # resolved conflicts with adguard port

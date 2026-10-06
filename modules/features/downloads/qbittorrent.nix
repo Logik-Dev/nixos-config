@@ -25,6 +25,10 @@ _: {
         enableAuthelia = true;
         category = "Médias";
         icon = "di:qbittorrent";
+        doc = {
+          path = "torrent-vpn.md";
+          anchor = "qbittorrent";
+        };
       };
 
       notify.services = lib.mkIf vpnCfg.enable (

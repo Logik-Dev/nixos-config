@@ -2,7 +2,7 @@
 
 Stack complète : collecte → stockage → visualisation → alerting.
 
-## Vue d'ensemble
+## Vue d'ensemble {#grafana}
 
 ```
 exporters → Prometheus (9090) → Grafana (3002)
@@ -66,7 +66,7 @@ Alertmanager → ntfy :
   `ResticRepoEmpty`, `ResticMetricsMissing` (dead-man des métriques push), `DrillStale` (dead-man des drills).
 - **MQTT (MON-11)** : `MqttClientDisconnected`, `MqttMonitorMissing` (dead-man).
 
-### Clients MQTT (`monitoring/mqtt-clients.nix`)
+### Clients MQTT (`monitoring/mqtt-clients.nix`) {#clients-mqtt}
 
 L'angle mort que ces deux règles ferment : `notify.services` surveille l'*unité*
 mosquitto, qui peut rester parfaitement verte pendant qu'un **client** disparaît.
@@ -95,7 +95,7 @@ Vérifié par test négatif le 2026-09-29 (arrêt bref de rankoder) : la jauge t
 bien à 0 pour le client coupé **et reste à 1 pour l'autre** — la règle discrimine
 au lieu d'échouer en bloc.
 
-## Notification (`notify.services`)
+## Notification (`notify.services`) {#notifications}
 
 `monitoring/notification.nix` expose l'option `notify.services` (listOf str).
 Chaque service voulant une notif on-failure s'y ajoute ; un template
@@ -122,7 +122,7 @@ est construit par **union** de motifs larges et de `config.notify.services` :
 la liste écrite à la main avait dérivé et laissait 15 unités notifiées hors de
 portée de `SystemdUnitFailed` (§2.4 du même plan).
 
-## Glance dashboard
+## Glance dashboard {#glance}
 
 `monitoring/glance.nix` auto-génère ses widgets monitor depuis
 `config.traefik.services` filtré par `category` : chaque service avec une

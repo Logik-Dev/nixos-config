@@ -4,7 +4,7 @@ Inventaire des services applicatifs : URL publique, port interne, authentificati
 et dépendances. Les ports sont ceux de `config.traefik.services` (backend loopback
 par défaut). URL = `https://<nom>.hyper.logikdev.fr`.
 
-## Services exposés (via Traefik)
+## Services exposés (via Traefik) {#services-exposes}
 
 | Service | Port | Catégorie Glance | Authelia | Dépendances / notes |
 |---|---|---|---|---|

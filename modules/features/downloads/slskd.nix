@@ -55,6 +55,10 @@ _: {
         enableAuthelia = true;
         category = "Médias";
         icon = "di:soulseek";
+        doc = {
+          path = "music-library-plan.md";
+          anchor = "slskd";
+        };
       };
       notify.services = lib.mkIf vpnCfg.enable [ "slskd" ];
 

@@ -19,7 +19,7 @@ enfant (< 13 ans) ne peuvent de toute façon **pas** lier Spotify.
 Un premier contournement existait : de petits scripts Home Assistant exposés en
 routines Alexa. Cette doc décrit la version fiabilisée + multi-comptes.
 
-## Architecture
+## Architecture {#music-assistant}
 
 ```
 Spotify Family (comptes par personne)

@@ -59,6 +59,10 @@ _: {
         category = "Médias";
         icon = "di:bindery";
         title = "Bindery";
+        doc = {
+          path = "services.md";
+          anchor = "services-exposes";
+        };
       };
 
       notify.services = [ "podman-bindery" ];

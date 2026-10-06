@@ -12,6 +12,10 @@
         port = 8096;
         category = "Médias";
         icon = "di:jellyfin";
+        doc = {
+          path = "services.md";
+          anchor = "services-exposes";
+        };
         # No Authelia on purpose: Jellyfin native clients (apps, TVs) need
         # direct access; the service has its own user system.
       };

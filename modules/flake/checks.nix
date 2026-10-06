@@ -172,7 +172,28 @@
 
       hyperConfig = inputs.self.nixosConfigurations.hyper.config;
       services = hyperConfig.traefik.services;
-      uncoveredServices = builtins.filter (k: !(isMentioned k)) (builtins.attrNames services);
+
+      # Endgame du grep : chaque service déclare explicitement sa doc
+      # (`traefik.services.<x>.doc`), et le chemin + l'ancre `{#id}` doivent
+      # exister réellement dans docs/.
+      serviceNames = builtins.attrNames services;
+      servicesWithoutDoc = builtins.filter (k: services.${k}.doc == null) serviceNames;
+      servicesWithBadDoc = lib.concatMap (
+        k:
+        let
+          doc = services.${k}.doc;
+        in
+        if doc == null then
+          [ ]
+        else
+          lib.optional (
+            !(builtins.pathExists (docsDir + "/${doc.path}"))
+          ) "traefik.services.${k} : doc.path '${doc.path}' introuvable dans docs/"
+          ++ lib.optional (
+            builtins.pathExists (docsDir + "/${doc.path}")
+            && !(lib.hasInfix "{#${doc.anchor}}" (readDoc doc.path))
+          ) "traefik.services.${k} : ancre '{#${doc.anchor}}' absente de docs/${doc.path}"
+      ) serviceNames;
 
       servicePorts = builtins.filter (x: x.port != null) (
         lib.mapAttrsToList (k: v: {
@@ -262,7 +283,9 @@
           map (t: "SUMMARY.md référence un fichier absent : ${t}") summaryMissing
           ++ map (r: "fichier absent du SUMMARY.md : docs/${r}") summaryUnlisted;
         links = map (l: "lien cassé : ${l}") brokenLinks;
-        services = map (s: "traefik.services.${s} sans mention dans docs/") uncoveredServices;
+        services =
+          map (s: "traefik.services.${s} sans doc (option doc absente)") servicesWithoutDoc
+          ++ servicesWithBadDoc;
         ports = map (p: "port dupliqué : ${p}") duplicatePorts ++ reservedPortGaps;
         options = map (o: "option maison sans description : ${o}") emptyOptionDescriptions;
         # Listes connues, en avertissement jusqu'à extinction (phase 5).

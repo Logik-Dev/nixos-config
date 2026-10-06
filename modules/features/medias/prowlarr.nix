@@ -25,6 +25,10 @@ _: {
         enableAuthelia = true;
         category = "Médias";
         icon = "di:prowlarr";
+        doc = {
+          path = "torrent-vpn.md";
+          anchor = "prowlarr";
+        };
       };
 
       # Keep the module's default dataDir (/var/lib/prowlarr). A custom one

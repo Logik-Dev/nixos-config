@@ -50,6 +50,10 @@
             "HEAD"
             "OPTIONS"
           ];
+          doc = {
+            path = "monitoring.md";
+            anchor = "notifications";
+          };
         };
 
         services.ntfy-sh = {

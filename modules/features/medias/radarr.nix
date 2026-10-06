@@ -20,6 +20,10 @@ _: {
         enableAuthelia = true;
         category = "Médias";
         icon = "di:radarr";
+        doc = {
+          path = "services.md";
+          anchor = "services-exposes";
+        };
       };
 
       services.radarr = {
