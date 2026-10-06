@@ -51,7 +51,10 @@ pub fn run(
 
     let server = Server::http((host, port)).map_err(|err| format!("bind {host}:{port} : {err}"))?;
     for request in server.incoming_requests() {
-        let response = handle(&cfg, request.url());
+        let method = request.method().as_str().to_string();
+        let url = request.url().to_string();
+        let response = handle(&cfg, &url);
+        eprintln!("{method} {url} -> {}", response.status_code().0);
         let _ = request.respond(response);
     }
     Ok(())
