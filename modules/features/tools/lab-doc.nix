@@ -20,6 +20,17 @@ in
         mkdir -p $out
         cp ${htmx} $out/htmx.min.js
       '';
+
+      docsSource = lib.fileset.toSource {
+        root = ../../..;
+        fileset = ../../../docs;
+      };
+
+      # Les faits d'hyper pour le bundle statique : pur eval de l'attribut
+      # `environment.etc` (jamais le toplevel), cf. §5.1 du plan.
+      hyperFacts =
+        pkgs.writeText "lab-doc-facts-hyper.json"
+          inputs.self.nixosConfigurations.hyper.config.environment.etc."homelab/facts.json".text;
     in
     {
       packages.lab-doc = pkgs.rustPlatform.buildRustPackage {
@@ -39,6 +50,19 @@ in
           wrapProgram $out/bin/lab-doc --set LAB_DOC_ASSETS ${assets}
         '';
       };
+
+      # Bundle hors ligne (§5.2) : docs + faits en pur eval (jamais le
+      # toplevel), constructible depuis m4 comme depuis hyper.
+      packages.lab-doc-static =
+        pkgs.runCommand "lab-doc-static"
+          {
+            nativeBuildInputs = [ self'.packages.lab-doc ];
+          }
+          ''
+            lab-doc render --out $out \
+              --docs-dir ${docsSource} \
+              --facts ${hyperFacts}
+          '';
 
       # Même leçon que `checks.homelab-tools` : sans alias, les `cargo test`
       # du serveur ne partiraient qu'au déploiement.

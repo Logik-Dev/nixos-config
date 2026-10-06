@@ -1,6 +1,7 @@
 //! Serveur `lab-doc` : rendu du markdown de `docs/` croisé avec les faits.
 
 pub mod pages;
+pub mod render;
 pub mod server;
 
 pub use server::run as serve;

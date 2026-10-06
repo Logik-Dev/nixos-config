@@ -55,9 +55,15 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Command::Render { out, .. } => {
-            eprintln!("lab-doc render: pas encore implémenté (sortie demandée : {out:?})");
-            std::process::exit(2);
+        Command::Render {
+            out,
+            docs_dir,
+            facts,
+        } => {
+            if let Err(err) = lab_doc::render::render_site(&docs_dir, facts.as_deref(), &out) {
+                eprintln!("lab-doc render: {err}");
+                std::process::exit(1);
+            }
         }
     }
 }

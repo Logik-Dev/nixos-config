@@ -57,7 +57,7 @@ pub fn run(
     Ok(())
 }
 
-fn load_facts(path: Option<&Path>) -> Option<Facts> {
+pub(crate) fn load_facts(path: Option<&Path>) -> Option<Facts> {
     let path = path?;
     match fs::read_to_string(path) {
         Ok(text) => match Facts::from_json(&text) {
