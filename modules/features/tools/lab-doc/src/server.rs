@@ -1,0 +1,218 @@
+//! Serveur HTTP minimal (tiny_http, synchrone — un utilisateur derrière
+//! Traefik, l'async n'achète rien, cf. §5.6 du plan).
+
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use lab_core::facts::Facts;
+use lab_core::markdown as md;
+use lab_core::search;
+use tiny_http::{Header, Response, Server, StatusCode};
+
+use crate::pages;
+
+struct Config {
+    docs: PathBuf,
+    facts: Option<Facts>,
+    assets: Option<PathBuf>,
+    nav: md::Nav,
+}
+
+type Resp = Response<std::io::Cursor<Vec<u8>>>;
+
+pub fn run(
+    host: &str,
+    port: u16,
+    docs_dir: &Path,
+    facts_path: Option<&Path>,
+) -> Result<(), Box<dyn Error>> {
+    let docs = md::resolve_docs_dir(docs_dir);
+    let facts = load_facts(facts_path);
+    let nav = md::parse_summary(&docs);
+    let assets = std::env::var_os("LAB_DOC_ASSETS").map(PathBuf::from);
+
+    eprintln!(
+        "lab-doc: docs={} facts={} assets={} → http://{host}:{port}",
+        docs.display(),
+        facts_path.map_or_else(|| "<aucun>".to_string(), |p| p.display().to_string()),
+        assets
+            .as_deref()
+            .map_or_else(|| "<aucun>".to_string(), |p| p.display().to_string()),
+    );
+
+    let cfg = Arc::new(Config {
+        docs,
+        facts,
+        assets,
+        nav,
+    });
+
+    let server = Server::http((host, port)).map_err(|err| format!("bind {host}:{port} : {err}"))?;
+    for request in server.incoming_requests() {
+        let response = handle(&cfg, request.url());
+        let _ = request.respond(response);
+    }
+    Ok(())
+}
+
+fn load_facts(path: Option<&Path>) -> Option<Facts> {
+    let path = path?;
+    match fs::read_to_string(path) {
+        Ok(text) => match Facts::from_json(&text) {
+            Ok(facts) => Some(facts),
+            Err(err) => {
+                eprintln!("lab-doc: facts invalides ({}): {err}", path.display());
+                None
+            }
+        },
+        Err(err) => {
+            eprintln!("lab-doc: impossible de lire {} : {err}", path.display());
+            None
+        }
+    }
+}
+
+fn handle(cfg: &Config, url: &str) -> Resp {
+    let (path, query) = match url.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (url, None),
+    };
+
+    match path {
+        "/" => html(200, pages::index(&cfg.docs, &cfg.nav, cfg.facts.as_ref())),
+        "/services" => html(200, pages::services_page(cfg.facts.as_ref(), &cfg.nav)),
+        "/secrets" => html(200, pages::secrets_page(cfg.facts.as_ref(), &cfg.nav)),
+        "/hosts" => {
+            let host = cfg.facts.as_ref().map_or("", |f| f.host.as_str());
+            match pages::host_page(cfg.facts.as_ref(), &cfg.nav, host) {
+                Some(page) => html(200, page),
+                None => html(404, pages::not_found(&cfg.nav)),
+            }
+        }
+        "/search" => {
+            let q = query_param(query, "q");
+            let hits = search::search(&cfg.docs, &q);
+            html(200, pages::search_page(&hits, &q, &cfg.nav))
+        }
+        "/fragments/search" => {
+            let q = query_param(query, "q");
+            let hits = search::search(&cfg.docs, &q);
+            html(200, pages::search_fragment(&hits, &q).into_string())
+        }
+        "/fragments/services" => html(
+            200,
+            pages::services_fragment(cfg.facts.as_ref()).into_string(),
+        ),
+        "/assets/style.css" => asset(pages::style_css().as_bytes().to_vec(), "text/css"),
+        "/assets/htmx.min.js" => match cfg.assets.as_ref().map(|dir| dir.join("htmx.min.js")) {
+            Some(file) => match fs::read(file) {
+                Ok(bytes) => asset(bytes, "application/javascript"),
+                Err(_) => html(404, "asset htmx indisponible".to_string()),
+            },
+            None => html(404, "asset htmx non configuré (LAB_DOC_ASSETS)".to_string()),
+        },
+        _ if path.starts_with("/hosts/") => {
+            let host = percent_decode(&path["/hosts/".len()..]);
+            match pages::host_page(cfg.facts.as_ref(), &cfg.nav, &host) {
+                Some(page) => html(200, page),
+                None => html(404, pages::not_found(&cfg.nav)),
+            }
+        }
+        _ if path.starts_with("/doc/") => {
+            let slug = percent_decode(&path["/doc/".len()..]);
+            match md::canonical_slug(&cfg.docs, &slug) {
+                Some(rel) => html(
+                    200,
+                    pages::doc_page(&cfg.docs, &cfg.nav, &rel, cfg.facts.as_ref()),
+                ),
+                None => html(404, pages::not_found(&cfg.nav)),
+            }
+        }
+        _ => html(404, pages::not_found(&cfg.nav)),
+    }
+}
+
+fn html(status: u16, body: String) -> Resp {
+    let header = Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
+        .expect("en-tête statique valide");
+    Response::from_data(body.into_bytes())
+        .with_status_code(StatusCode(status))
+        .with_header(header)
+}
+
+fn asset(bytes: Vec<u8>, mime: &str) -> Resp {
+    let header = Header::from_bytes(&b"Content-Type"[..], mime.as_bytes().to_vec())
+        .expect("en-tête statique valide");
+    Response::from_data(bytes).with_header(header)
+}
+
+fn query_param(query: Option<&str>, key: &str) -> String {
+    let Some(query) = query else {
+        return String::new();
+    };
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == key
+        {
+            return percent_decode(v);
+        }
+    }
+    String::new()
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                    .ok()
+                    .and_then(|h| u8::from_str_radix(h, 16).ok());
+                match hex {
+                    Some(byte) => {
+                        out.push(byte);
+                        i += 3;
+                    }
+                    None => {
+                        out.push(bytes[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_decode_handles_utf8_and_spaces() {
+        assert_eq!(percent_decode("vpn%20torrent"), "vpn torrent");
+        assert_eq!(percent_decode("caf%C3%A9"), "café");
+        assert_eq!(percent_decode("a+b"), "a b");
+        assert_eq!(percent_decode("100%"), "100%");
+    }
+
+    #[test]
+    fn query_param_extracts_key() {
+        assert_eq!(query_param(Some("q=vpn&x=1"), "q"), "vpn");
+        assert_eq!(query_param(Some("x=1&q=restic"), "q"), "restic");
+        assert_eq!(query_param(Some("x=1"), "q"), "");
+        assert_eq!(query_param(None, "q"), "");
+    }
+}

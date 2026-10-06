@@ -6,3 +6,5 @@
 //! source de vérité de la prose ; ces types ne font que la refléter.
 
 pub mod facts;
+pub mod markdown;
+pub mod search;
