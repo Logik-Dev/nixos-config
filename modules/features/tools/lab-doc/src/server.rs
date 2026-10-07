@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -307,6 +308,7 @@ fn handle_post(cfg: &Config, path: &str, cookie: Option<&str>, csrf: Option<&str
     let name = percent_decode(name);
     // Le jeton d'abord : sans lui, pas d'énumération des noms d'actions.
     if !csrf_valid(cfg, cookie, csrf) {
+        audit(&name, "-", "csrf-refuse", "");
         return action_result(
             403,
             "ko",
@@ -317,12 +319,14 @@ fn handle_post(cfg: &Config, path: &str, cookie: Option<&str>, csrf: Option<&str
         return action_result(503, "ko", "faits indisponibles");
     };
     let Some(action) = facts.actions.get(&name) else {
+        audit(&name, "-", "inconnue", "");
         return action_result(404, "ko", &format!("action inconnue : {name}"));
     };
     if action.confirm {
         // Étape 6 : la confirmation (`hx-confirm` + paramètre) n'est pas encore
         // câblée ; en attendant le serveur refuse — l'allowlist n'est pas un
         // droit d'exécution à elle seule.
+        audit(&name, &action.unit, "confirmation-absente", "");
         return action_result(
             501,
             "unknown",
@@ -344,6 +348,7 @@ fn action_result(status: u16, kind: &str, message: &str) -> Resp {
 /// attendrait la fin, jusqu'à 6 h).
 fn run_action(cfg: &Config, name: &str, unit: &str) -> Resp {
     if let Some(wait) = cooldown_remaining(cfg, name) {
+        audit(name, unit, "cooldown", &format!("retry_dans={wait}s"));
         return action_result(
             429,
             "unknown",
@@ -351,29 +356,110 @@ fn run_action(cfg: &Config, name: &str, unit: &str) -> Resp {
         );
     }
     let systemctl = std::env::var("LAB_DOC_SYSTEMCTL").unwrap_or_else(|_| "systemctl".to_string());
-    match std::process::Command::new(&systemctl)
+    match Command::new(&systemctl)
         .args(["--no-ask-password", "--no-block", "start", unit])
         .output()
     {
-        Ok(output) if output.status.success() => action_result(
-            200,
-            "ok",
-            &format!("action '{name}' : démarrage de {unit} demandé (job systemd soumis)"),
-        ),
-        Ok(output) => action_result(
-            502,
-            "ko",
-            &format!(
-                "action '{name}' : systemctl a refusé — {}",
-                first_line(&String::from_utf8_lossy(&output.stderr))
-            ),
-        ),
-        Err(err) => action_result(
-            500,
-            "ko",
-            &format!("action '{name}' : impossible d'exécuter systemctl — {err}"),
-        ),
+        Ok(output) if output.status.success() => {
+            audit(name, unit, "job-soumis", "");
+            notify_action(name, unit, "démarrage demandé", "");
+            action_result(
+                200,
+                "ok",
+                &format!("action '{name}' : démarrage de {unit} demandé (job systemd soumis)"),
+            )
+        }
+        Ok(output) => {
+            let detail = first_line(&String::from_utf8_lossy(&output.stderr));
+            audit(name, unit, "systemctl-refuse", &detail);
+            notify_action(name, unit, "systemctl a refusé", &detail);
+            action_result(
+                502,
+                "ko",
+                &format!("action '{name}' : systemctl a refusé — {detail}"),
+            )
+        }
+        Err(err) => {
+            let detail = err.to_string();
+            audit(name, unit, "systemctl-erreur", &detail);
+            notify_action(name, unit, "erreur d'exécution", &detail);
+            action_result(
+                500,
+                "ko",
+                &format!("action '{name}' : impossible d'exécuter systemctl — {err}"),
+            )
+        }
     }
+}
+
+/// Trace d'audit append-only (journald est persistant, root-owned) : une ligne
+/// par tentative d'action, y compris refusée. Lecture :
+/// `journalctl -u lab-doc -g 'audit '`.
+fn audit(name: &str, unit: &str, result: &str, detail: &str) {
+    let detail = sanitize_field(detail);
+    let suffix = if detail.is_empty() {
+        String::new()
+    } else {
+        format!(" detail={detail}")
+    };
+    eprintln!(
+        "audit action={} unit={} result={}{suffix}",
+        sanitize_field(name),
+        sanitize_field(unit),
+        sanitize_field(result)
+    );
+}
+
+fn sanitize_field(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| {
+            if c.is_control() || c.is_whitespace() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .take(80)
+        .collect()
+}
+
+/// Notification ntfy best-effort (`homelab-tools ntfy publish`, phase 6) :
+/// jamais bloquante (publish peut prendre ~28 s) et silencieuse en l'absence
+/// de `LAB_DOC_NTFY` (exécution locale).
+fn notify_action(name: &str, unit: &str, outcome: &str, detail: &str) {
+    let Ok(ntfy) = std::env::var("LAB_DOC_NTFY") else {
+        return;
+    };
+    let title = format!("lab-doc action : {name}");
+    let mut body = format!("unité {unit}\nrésultat : {outcome}");
+    if !detail.is_empty() {
+        body.push_str(&format!("\n{detail}"));
+    }
+    std::thread::spawn(move || {
+        let Ok(mut child) = Command::new(ntfy)
+            .args([
+                "ntfy",
+                "publish",
+                "--topic",
+                "homelab-alerts",
+                "--title",
+                &title,
+                "--tags",
+                "robot",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return;
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(body.as_bytes());
+        }
+        let _ = child.wait();
+    });
 }
 
 /// Vrai si l'action est dans la fenêtre de cooldown ; dans ce cas renvoie les
@@ -624,5 +710,13 @@ mod tests {
     fn first_line_keeps_only_the_headline() {
         assert_eq!(first_line("refus\nsuite\n"), "refus");
         assert_eq!(first_line(""), "");
+    }
+
+    #[test]
+    fn sanitize_field_neutralizes_log_injection() {
+        assert_eq!(sanitize_field("musique-prepare"), "musique-prepare");
+        assert_eq!(sanitize_field("a b\nc=1"), "a_b_c=1");
+        assert_eq!(sanitize_field(""), "");
+        assert_eq!(sanitize_field(&"x".repeat(200)).len(), 80);
     }
 }

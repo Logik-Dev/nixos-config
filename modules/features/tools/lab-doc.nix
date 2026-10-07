@@ -174,11 +174,17 @@ in
             + "serve --port 3010 --docs-dir /home/logikdev/Homelab/Nixos/docs --facts /etc/homelab/facts.json";
           # État vivant : systemctl par chemin absolu (le PATH de l'unité ne
           # contient pas /run/current-system/sw/bin) et Prometheus local.
+          # `LAB_DOC_NTFY` : notification des actions (phase 6) ; le spool doit
+          # être inscriptible sous ProtectSystem=strict (sinon MESSAGE PERDU).
           Environment = [
             "LAB_DOC_SYSTEMCTL=${pkgs.systemd}/bin/systemctl"
             "LAB_DOC_PROMETHEUS_URL=http://127.0.0.1:9090"
             "LAB_DOC_GIT=${pkgs.git}/bin/git"
+            "LAB_DOC_NTFY=${
+              inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.homelab-tools
+            }/bin/homelab-tools"
           ];
+          ReadWritePaths = [ "-/var/lib/ntfy-spool" ];
           Restart = "always";
           RestartSec = 5;
           PrivateTmp = true;
