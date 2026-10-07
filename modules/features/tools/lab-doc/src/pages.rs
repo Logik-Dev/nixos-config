@@ -277,10 +277,12 @@ fn unit_state_badge(state: &UnitState) -> Markup {
 
 /// Page `/actions` — lecture seule pour l'instant : l'allowlist `lab.actions`
 /// (phase 6) est affichée avec l'état réel des unités ; le déclenchement
-/// arrive avec la règle polkit et le jeton CSRF.
+/// arrive avec la règle polkit. Le jeton CSRF est embarqué dans `hx-headers`
+/// quand le serveur en fournit un (le rendu statique n'en a pas).
 pub fn actions_page(
     facts: Option<&Facts>,
     states: &BTreeMap<String, UnitState>,
+    csrf_token: Option<&str>,
     nav: &Nav,
 ) -> String {
     let content = match facts {
@@ -295,37 +297,45 @@ pub fn actions_page(
             @if f.actions.is_empty() {
                 p { "Aucune action déclarée sur cet hôte." }
             } @else {
-                table {
-                    thead {
-                        tr {
-                            th { "Action" }
-                            th { "Unité" }
-                            th { "État" }
-                            th { "Confirmation" }
-                            th { "Description" }
-                        }
-                    }
-                    tbody {
-                        @for (name, action) in &f.actions {
-                            tr id=(format!("action-{name}")) {
-                                td { code { (name) } }
-                                td { code { (action.unit) } }
-                                td {
-                                    @match states.get(name) {
-                                        Some(state) => (unit_state_badge(state)),
-                                        None => (unit_state_badge(&UnitState::default())),
-                                    }
-                                }
-                                td { (if action.confirm { "requise" } else { "directe" }) }
-                                td { (action.description) }
-                            }
-                        }
-                    }
+                div hx-headers=[csrf_token.map(|token| format!("{{\"X-CSRF-Token\":\"{token}\"}}"))] {
+                    (actions_table(f, states))
                 }
             }
         },
     };
     layout("Actions", nav, None, content)
+}
+
+fn actions_table(f: &Facts, states: &BTreeMap<String, UnitState>) -> Markup {
+    html! {
+        table {
+            thead {
+                tr {
+                    th { "Action" }
+                    th { "Unité" }
+                    th { "État" }
+                    th { "Confirmation" }
+                    th { "Description" }
+                }
+            }
+            tbody {
+                @for (name, action) in &f.actions {
+                    tr id=(format!("action-{name}")) {
+                        td { code { (name) } }
+                        td { code { (action.unit) } }
+                        td {
+                            @match states.get(name) {
+                                Some(state) => (unit_state_badge(state)),
+                                None => (unit_state_badge(&UnitState::default())),
+                            }
+                        }
+                        td { (if action.confirm { "requise" } else { "directe" }) }
+                        td { (action.description) }
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub fn secrets_page(

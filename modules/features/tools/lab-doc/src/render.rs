@@ -54,7 +54,7 @@ pub fn render_site(
     write_page(
         out,
         "actions.html",
-        &pages::actions_page(facts, &std::collections::BTreeMap::new(), &nav),
+        &pages::actions_page(facts, &std::collections::BTreeMap::new(), None, &nav),
         0,
     )?;
     write_page(out, "alerts.html", &pages::alerts_page(facts, &nav), 0)?;

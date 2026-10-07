@@ -1,10 +1,12 @@
 //! Serveur HTTP minimal (tiny_http, synchrone — un utilisateur derrière
 //! Traefik, l'async n'achète rien, cf. §5.6 du plan).
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use lab_core::facts::Facts;
 use lab_core::markdown as md;
@@ -22,6 +24,9 @@ struct Config {
     facts: Option<Facts>,
     assets: Option<PathBuf>,
     nav: md::Nav,
+    /// `sid` (cookie) → jeton CSRF de session (phase 6, étape 3). En mémoire :
+    /// un restart invalide les sessions, l'utilisateur recharge la page.
+    sessions: Mutex<HashMap<String, String>>,
 }
 
 type Resp = Response<std::io::Cursor<Vec<u8>>>;
@@ -53,17 +58,27 @@ pub fn run(
         facts,
         assets,
         nav,
+        sessions: Mutex::new(HashMap::new()),
     });
 
     let server = Server::http((host, port)).map_err(|err| format!("bind {host}:{port} : {err}"))?;
     for request in server.incoming_requests() {
         let method = request.method().as_str().to_string();
         let url = request.url().to_string();
-        let response = handle(&cfg, &url);
+        let cookie = header_value(request.headers(), "Cookie");
+        let csrf = header_value(request.headers(), "X-CSRF-Token");
+        let response = handle(&cfg, &method, &url, cookie.as_deref(), csrf.as_deref());
         eprintln!("{method} {url} -> {}", response.status_code().0);
         let _ = request.respond(response);
     }
     Ok(())
+}
+
+fn header_value(headers: &[Header], name: &str) -> Option<String> {
+    headers
+        .iter()
+        .find(|header| header.field.to_string().eq_ignore_ascii_case(name))
+        .map(|header| header.value.as_str().to_string())
 }
 
 /// Avant-dernière génération NixOS qui porte un `facts.json`
@@ -106,11 +121,15 @@ pub fn load_facts(path: Option<&Path>) -> Option<Facts> {
     }
 }
 
-fn handle(cfg: &Config, url: &str) -> Resp {
+fn handle(cfg: &Config, method: &str, url: &str, cookie: Option<&str>, csrf: Option<&str>) -> Resp {
     let (path, query) = match url.split_once('?') {
         Some((path, query)) => (path, Some(query)),
         None => (url, None),
     };
+
+    if method == "POST" {
+        return handle_post(cfg, path, cookie, csrf);
+    }
 
     match path {
         "/" => html(200, pages::index(&cfg.docs, &cfg.nav, cfg.facts.as_ref())),
@@ -179,10 +198,14 @@ fn handle(cfg: &Config, url: &str) -> Resp {
                 .as_ref()
                 .map(status::collect_actions)
                 .unwrap_or_default();
-            html(
-                200,
-                pages::actions_page(cfg.facts.as_ref(), &states, &cfg.nav),
-            )
+            let (sid, token, is_new) = ensure_session(cfg, cookie);
+            let body = pages::actions_page(cfg.facts.as_ref(), &states, Some(&token), &cfg.nav);
+            let headers = if is_new {
+                vec![session_cookie(&sid)]
+            } else {
+                vec![]
+            };
+            html_headers(200, body, headers)
         }
         _ if path.starts_with("/alerts/") => {
             let name = percent_decode(&path["/alerts/".len()..]);
@@ -264,12 +287,124 @@ fn handle(cfg: &Config, url: &str) -> Resp {
     }
 }
 
+/// POST réservés aux actions (phase 6, étape 3) : la chaîne d'auth est
+/// éprouvée avant tout pouvoir — jeton de session valide, puis nom d'action
+/// dans l'allowlist. Le déclenchement réel arrive à l'étape suivante.
+fn handle_post(cfg: &Config, path: &str, cookie: Option<&str>, csrf: Option<&str>) -> Resp {
+    let Some(name) = path
+        .strip_prefix("/actions/")
+        .filter(|name| !name.is_empty())
+    else {
+        return html(405, "méthode non supportée".to_string());
+    };
+    let name = percent_decode(name);
+    // Le jeton d'abord : sans lui, pas d'énumération des noms d'actions.
+    if !csrf_valid(cfg, cookie, csrf) {
+        return html(
+            403,
+            "jeton CSRF invalide ou session absente — recharger la page /actions.".to_string(),
+        );
+    }
+    let Some(facts) = cfg.facts.as_ref() else {
+        return html(503, "faits indisponibles".to_string());
+    };
+    if !facts.actions.contains_key(&name) {
+        return html(404, format!("action inconnue : {name}"));
+    }
+    html(
+        501,
+        format!("action '{name}' : déclenchement pas encore activé (phase 6 en cours)"),
+    )
+}
+
+/// Session CSRF : le cookie `lab_doc_sid` porte un identifiant aléatoire, le
+/// jeton correspondant vit en mémoire. Un cookie inconnu (service redémarré,
+/// carte effacée) obtient une nouvelle session.
+fn ensure_session(cfg: &Config, cookie: Option<&str>) -> (String, String, bool) {
+    let mut sessions = cfg.sessions.lock().expect("verrou sessions");
+    if let Some(sid) = cookie.and_then(cookie_sid) {
+        if let Some(token) = sessions.get(sid) {
+            return (sid.to_string(), token.clone(), false);
+        }
+    }
+    let sid = random_hex(16);
+    let token = random_hex(32);
+    if sessions.len() >= 128 {
+        // Un utilisateur : au-delà, ce sont des sessions orphelines.
+        sessions.clear();
+    }
+    sessions.insert(sid.clone(), token.clone());
+    (sid, token, true)
+}
+
+fn csrf_valid(cfg: &Config, cookie: Option<&str>, csrf: Option<&str>) -> bool {
+    let sessions = cfg.sessions.lock().expect("verrou sessions");
+    token_matches(&sessions, cookie.and_then(cookie_sid), csrf)
+}
+
+fn token_matches(
+    sessions: &HashMap<String, String>,
+    sid: Option<&str>,
+    token: Option<&str>,
+) -> bool {
+    let (Some(sid), Some(token)) = (sid, token) else {
+        return false;
+    };
+    !token.is_empty() && sessions.get(sid).is_some_and(|expected| expected == token)
+}
+
+fn cookie_sid(cookie: &str) -> Option<&str> {
+    cookie.split(';').find_map(|part| {
+        let (key, value) = part.trim().split_once('=')?;
+        (key == "lab_doc_sid" && !value.is_empty()).then_some(value)
+    })
+}
+
+fn session_cookie(sid: &str) -> Header {
+    Header::from_bytes(
+        &b"Set-Cookie"[..],
+        format!("lab_doc_sid={sid}; Path=/; HttpOnly; Secure; SameSite=Strict"),
+    )
+    .expect("cookie statique valide")
+}
+
+/// 128 bits d'urandom (jamais devinable) ; repli xorshift horloge+pid si
+/// `/dev/urandom` est inaccessible — le pire cas reste un identifiant aléatoire.
+fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    let ok = fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut buf))
+        .is_ok();
+    if !ok {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let mut x = nanos ^ u128::from(std::process::id());
+        for byte in &mut buf {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *byte = x as u8;
+        }
+    }
+    buf.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn html(status: u16, body: String) -> Resp {
-    let header = Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
+    html_headers(status, body, vec![])
+}
+
+fn html_headers(status: u16, body: String, extra: Vec<Header>) -> Resp {
+    let content_type = Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
         .expect("en-tête statique valide");
-    Response::from_data(body.into_bytes())
+    let mut response = Response::from_data(body.into_bytes())
         .with_status_code(StatusCode(status))
-        .with_header(header)
+        .with_header(content_type);
+    for header in extra {
+        response.add_header(header);
+    }
+    response
 }
 
 fn asset(bytes: Vec<u8>, mime: &str) -> Resp {
@@ -360,5 +495,34 @@ mod tests {
         assert_eq!(mime_for("htmx.min.js"), "application/javascript");
         assert_eq!(mime_for("style.css"), "text/css");
         assert_eq!(mime_for("data.bin"), "application/octet-stream");
+    }
+
+    #[test]
+    fn cookie_sid_requires_the_right_cookie() {
+        assert_eq!(
+            cookie_sid("a=b; lab_doc_sid=deadbeef; c=d"),
+            Some("deadbeef")
+        );
+        assert_eq!(cookie_sid("lab_doc_sid="), None);
+        assert_eq!(cookie_sid("other=1"), None);
+    }
+
+    #[test]
+    fn token_matches_requires_known_session_and_equal_token() {
+        let mut sessions = HashMap::new();
+        sessions.insert("sid1".to_string(), "tok1".to_string());
+        assert!(token_matches(&sessions, Some("sid1"), Some("tok1")));
+        assert!(!token_matches(&sessions, Some("sid1"), Some("tok2")));
+        assert!(!token_matches(&sessions, Some("sid2"), Some("tok1")));
+        assert!(!token_matches(&sessions, None, Some("tok1")));
+        assert!(!token_matches(&sessions, Some("sid1"), None));
+        assert!(!token_matches(&sessions, Some("sid1"), Some("")));
+    }
+
+    #[test]
+    fn random_hex_is_hex_of_the_requested_size() {
+        let token = random_hex(16);
+        assert_eq!(token.len(), 32);
+        assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
     }
 }
