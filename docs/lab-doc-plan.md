@@ -1,6 +1,6 @@
 # Plan — `lab-doc` : la documentation dérivée du flake {#lab-doc}
 
-> Statut : **phases 0–5 terminées (2026-10-07) ; phase 6 (`lab.actions`, contrôle) non commencée — à ne pas avancer sans revue dédiée**.
+> Statut : **phases 0–5 terminées (2026-10-07) ; phase 6 (`lab.actions`, contrôle) : revue dédiée faite le 2026-10-07, implémentation par étapes (un commit par étape)**.
 > Date : 2026-10-06.
 > Portée : nouveau workspace Rust (`modules/features/tools/`), nouveau module
 > `lab-facts` (nixos + darwin, 3 hôtes), `checks.docs-coverage`, route Traefik
@@ -293,15 +293,17 @@ qui « remplace les docs » — pas le rendu HTML.
     restauration ne doit pas mourir avec la machine qu'il restaure (§5.2), ni
     dormir sur le portable qu'on n'a pas sous la main.
 
-### Phase 6 — contrôle (à ne pas avancer)
+### Phase 6 — contrôle (revue faite le 2026-10-07)
 
-29. **`lab.actions`** — option Nix, allowlist nommée :
+29. **`lab.actions`** — option Nix, allowlist nommée (exemple corrigé par la
+    revue : `restic-backups-usb.service` n'existe pas, les unités restic sont
+    par source) :
 
     ```nix
     lab.actions = {
-      restic-usb-now  = { unit = "restic-backups-usb.service"; confirm = false; };
-      gmail-cleanup   = { unit = "gmail-cleanup.service";      confirm = true;  };
-      musique-prepare = { unit = "musique-prepare.service";    confirm = false; };
+      restic-traefik  = { unit = "restic-backups-traefik.service"; confirm = true;  };
+      gmail-cleanup   = { unit = "gmail-cleanup.service";          confirm = true;  };
+      musique-prepare = { unit = "musique-prepare.service";        confirm = false; };
     };
     ```
 
@@ -324,6 +326,83 @@ paramètre arbitraire, pas d'endpoint générique `POST /exec`, et **pas de
 (`homelab-deploy`) et un rebuild qui échoue pendant l'activation est le cas
 piégeux connu (nvidia : `nh` ne persiste pas la génération).
 
+### Phase 6 — revue dédiée (2026-10-07)
+
+Préalable exigé par ce plan, mené **avant toute ligne de code**. Vérifications
+faites sur hyper (runtime) et par éval ; décisions figées ci-dessous.
+
+**Vérifié**
+
+- polkit est actif et *enforcing* : test négatif en `logikdev` —
+  `systemctl start musique-prepare.service` → `Access denied … requires
+  interactive authentication`, aucune unité démarrée. C'est exactement le verrou
+  que la règle polkit de l'étape 4 ouvrira.
+- `lab-doc` tourne déjà un subprocess `systemctl is-active` (chemin store via
+  `LAB_DOC_SYSTEMCTL`) sous `ProtectSystem=strict`/`NoNewPrivileges` : l'accès
+  D-Bus est prouvé en production ; `start` passera par le même canal.
+- `/etc/polkit-1/rules.d/10-nixos.rules` (généré) ne contient aucune règle
+  `org.freedesktop.systemd1.manage-units` : rien à contourner,
+  `security.polkit.extraConfig` est le bon canal.
+- Les trois unités visées sont `RefuseManualStart=no`, `Type=oneshot` ; aucune
+  unité du repo ne pose `RefuseManualStart` (le check refusera une action si ça
+  change).
+- **`systemctl start` bloque jusqu'à la fin d'une unité `oneshot`** (jusqu'à
+  `TimeoutStartSec`, 6 h pour `musique-prepare`/`gmail-cleanup`) et le serveur
+  `tiny_http` est **mono-thread** : `--no-block` est obligatoire, sinon une
+  action gèle tout le site. Le retour est donc « job soumis », l'état réel
+  s'affiche via la pastille rafraîchie.
+- journald : `Storage=persistent`, 4 Go, `Audit=keep` → destination
+  append-only, root-owned, sans nouvel état à sauvegarder.
+- Schéma `facts.json` tolérant (`#[serde(default)]` partout) → l'ajout de
+  `actions` est additif ; les anciennes générations lues par `/diff` restent
+  valides.
+- `homelab-tools ntfy publish` : best-effort (sort toujours 0), spool par défaut
+  `/var/lib/ntfy-spool`, ntfy local `:2586` → aucun paramètre nouveau.
+
+**Corrigé**
+
+- L'exemple de l'item 29 (`restic-usb-now` → `restic-backups-usb.service`)
+  n'existe pas : les unités restic sont **par source**
+  (`restic-backups-<source>.service` ; 29 sources sur hyper, chacune pousse usb
+  **puis** hetzner). L'action devient `restic-traefik` →
+  `restic-backups-traefik.service` : source minuscule (acme.json) et
+  `manageService = false` (pas d'arrêt de Traefik, contrairement au défaut).
+- Le déclenchement ne change pas l'utilisateur d'exécution : `musique-prepare`
+  reste `User=beets`, `gmail-cleanup` reste `User=gmail-cleanup` ; polkit
+  n'autorise que le *démarrage* de l'unité.
+
+**Décisions figées**
+
+| Sujet | Décision |
+|---|---|
+| Allowlist initiale | `musique-prepare` (confirm=false), `restic-traefik` (confirm=true), `gmail-cleanup` (confirm=true — conserve son garde-fou `check_mutation_allowed`) |
+| Mécanisme | `systemctl --no-ask-password --no-block start <unité>` en subprocess (chemin store) ; règle polkit **générée depuis `lab.actions`** : `org.freedesktop.systemd1.manage-units`, `verb == "start"`, `unit ∈ allowlist`, `subject.user == "logikdev"` → `YES` |
+| CSRF | Cookie `lab_doc_sid` (32 o urandom, `HttpOnly; Secure; SameSite=Strict`) → jeton par session en mémoire, embarqué dans `hx-headers` ; POST sans `X-CSRF-Token` valide → 403 ; restart = refresh de la page |
+| Audit | journald uniquement : ligne `audit action=… unit=… result=…` sur stderr (`journalctl -u lab-doc -g 'audit '`), append-only par construction |
+| ntfy | `homelab-tools ntfy publish` (env `LAB_DOC_NTFY`), `ReadWritePaths += "-/var/lib/ntfy-spool"` (sinon `MESSAGE PERDU`), jamais bloquant |
+| Cooldown | 60 s par action en mémoire → 429 |
+| Reliquat phase 3 | convention `` `service:foo` `` : **close, non adoptée** (le `doc` explicite + l'inventaire dérivé couvrent le besoin) |
+| Interdits | confirmés : aucun paramètre, aucun endpoint générique, aucun rebuild/`nh` depuis le web |
+
+**Découpage d'implémentation** (un commit par étape, `nix flake check` avant) :
+
+0. `docs/lab-doc.md` — méta-doc du dispositif, prévue au §4 mais jamais créée
+   (reliquat relevé par la revue) : architecture, routes, check, phase 6. À
+   écrire **avant** l'étape 1 pour servir de référence à la doc du pouvoir.
+1. `lab.actions` — nouveau module `modules/features/tools/lab-actions.nix`
+   (import hyper uniquement) + `facts.json` + checks : unité existe,
+   `description` non vide, refus d'une unité `RefuseManualStart`, namespace
+   `lab` dans `lab-options`/`checks.nix`. **Aucun pouvoir.**
+2. Page `/actions` en lecture seule : unité, état (`ActiveState` brut, y
+   compris `activating`), `confirm`, ancre de doc.
+3. Jeton CSRF + POST neutralisé (sans jeton → 403, inconnu → 404, valide →
+   501) — la chaîne d'auth est prouvée avant le pouvoir.
+4. polkit + premier `start` réel (`musique-prepare`) + cooldown.
+5. Audit journald + ntfy.
+6. `restic-traefik` et `gmail-cleanup` (`confirm`) + page « pouvoir exposé » +
+   `nixosOptionsDoc`.
+7. Tests négatifs en production (jeton, nom inconnu, cooldown) et clôture.
+
 ## 4. Fichiers créés / modifiés
 
 | Fichier | Action | Phase |
@@ -336,6 +415,7 @@ piégeux connu (nvidia : `nh` ne persiste pas la génération).
 | `modules/features/tools/lab-core/` | créer (types des faits, markdown) | 2 |
 | `modules/features/tools/lab-doc/` | créer (serveur, templates maud, assets vendorés) | 2 |
 | `modules/features/tools/lab-doc.nix` | créer (`packages.lab-doc`, `packages.lab-doc-static`, module nixos + systemd + `traefik.services.lab` + timer bundle) | 2, 5 |
+| `modules/features/tools/lab-actions.nix` | créer (option `lab.actions` + règle polkit générée depuis l'allowlist) | 6 |
 | `modules/features/networking/traefik/options.nix` | option `doc` par service (fin de phase 3) | 3 |
 | `modules/features/monitoring/prometheus-alerts.nix` | `annotations.runbook_url` par règle | 3 |
 | `modules/flake/checks.nix` | ajouter `docs-coverage` (pur eval, dans les deux systèmes) | 3 |
@@ -480,3 +560,4 @@ l'output du serveur.
 | 2026-10-06 | 5 | Item 28 : **bundle d'urgence hors ligne** — service+timer `lab-doc-bundle` sur hyper (04:30, `Persistent`, `RandomizedDelaySec=10m`) : rend `lab-doc render` **au runtime** (docs Syncthing + `/etc/homelab/facts.json`), ajoute le build mdBook (`packages.docs`), les sources markdown brutes et un README daté, puis `scp` le tar.gz (4,3 Mo) + `sha256` vers `storagebox:/home/restic/`. Vérifié de bout en bout depuis m4 : hash identique, 189 entrées. Écueil : embarquer `lab-doc-static` dans le script re-créait une **récursion d'éval** (le paquet dépend du config d'hyper, qui référence le script) → rendu au runtime à la place. |
 | 2026-10-07 | 5 | Items 24 + 25 : **diff de générations** — `lab-core::diff` compare deux `facts.json` (services avec port/catégorie/authelia/unité/ancre, timers, secrets, alertes, mounts, bases, netns), CLI `lab-doc diff <ancien> <nouveau>` et page `/diff` qui prend l'avant-dernière génération (`/nix/var/nix/profiles/system-<n>-link/etc/homelab/facts.json`). **Tableau de risque** `/risques` : 96 IDs de l'audit parsés (87 faits / 1 en cours / 6 à faire + rejetés/reportés), filtre `?statut=`, fraîcheur des documents (dernier commit git + statut déclaré) avec marquage « périmé » = plan déclaré non commencé et non touché depuis > 90 j. |
 | 2026-10-07 | 5 | Item 20 : **référence des options maison** — `packages.lab-options` = `nixosOptionsDoc` sur `traefik`, `musique`, `gmail-cleanup`, `backups`, `notify`, `vpn` (1057 lignes, sous-options expansées : `traefik.services.<name>.doc.anchor`, `.health.unit`…). Construite **hors clôture d'hyper** (elle dépend de son éval d'options → la référencer dans le service serait une récursion) et injectée dans `packages.lab-doc-static` via `LAB_DOC_OPTIONS_MD` (`options.html`) ; le service live sert une note qui pointe vers le bundle hors ligne. **Phase 5 terminée.** |
+| 2026-10-07 | 6 | **Revue dédiée faite** (préalable exigé par le plan). Vérifié sur hyper : polkit actif + *enforcing* (test négatif en `logikdev` : `systemctl start musique-prepare` → `Access denied … requires interactive authentication`, rien démarré), `10-nixos.rules` sans règle `manage-units`, `RefuseManualStart=no` sur les 3 unités, journald persistant (`Storage=persistent`, `Audit=keep`), schéma `facts.json` tolérant (ajout `actions` additif), ntfy best-effort (spool `/var/lib/ntfy-spool`, `:2586`). **Piège trouvé** : `systemctl start` bloque jusqu'à la fin d'une unité `oneshot` (jusqu'à 6 h) et `tiny_http` est mono-thread → `--no-block` obligatoire. **Correction du plan** : `restic-backups-usb.service` n'existe pas (unités restic par source) → action `restic-traefik` → `restic-backups-traefik.service` (`manageService=false`). Décisions figées : règle polkit générée depuis `lab.actions`, CSRF par session (cookie + `X-CSRF-Token`), audit journald, cooldown 60 s, reliquat `service:foo` clos. Reliquat relevé : `docs/lab-doc.md` (méta-doc prévue au §4) jamais créée → étape 0. Implémentation : étapes 0–7, un commit par étape. |
