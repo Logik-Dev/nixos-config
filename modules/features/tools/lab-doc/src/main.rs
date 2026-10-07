@@ -50,6 +50,8 @@ enum Command {
         /// Termes de recherche (joints par des espaces).
         query: Vec<String>,
     },
+    /// Compare deux facts.json (changelog de génération).
+    Diff { old: PathBuf, new: PathBuf },
 }
 
 fn main() {
@@ -86,6 +88,12 @@ fn main() {
                 lab_doc::find::run(&docs_dir, facts.as_deref(), &query.join(" "), limit)
             {
                 eprintln!("lab-doc find: {err}");
+                std::process::exit(1);
+            }
+        }
+        Command::Diff { old, new } => {
+            if let Err(err) = lab_doc::diffcmd::run(&old, &new) {
+                eprintln!("lab-doc diff: {err}");
                 std::process::exit(1);
             }
         }

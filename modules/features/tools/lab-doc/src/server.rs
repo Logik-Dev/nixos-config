@@ -65,6 +65,29 @@ pub fn run(
     Ok(())
 }
 
+/// Avant-dernière génération NixOS qui porte un `facts.json`
+/// (`/nix/var/nix/profiles/system-<n>-link/etc/homelab/facts.json`).
+fn previous_generation_facts() -> Option<(String, PathBuf)> {
+    let entries = fs::read_dir("/nix/var/nix/profiles").ok()?;
+    let mut generations: Vec<(u64, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if let Some(number) = name
+            .strip_prefix("system-")
+            .and_then(|rest| rest.strip_suffix("-link"))
+            .and_then(|number| number.parse::<u64>().ok())
+        {
+            let facts = entry.path().join("etc/homelab/facts.json");
+            if facts.is_file() {
+                generations.push((number, facts));
+            }
+        }
+    }
+    generations.sort_by_key(|(number, _)| *number);
+    let (number, path) = generations.iter().rev().nth(1)?;
+    Some((format!("system-{number}"), path.clone()))
+}
+
 pub fn load_facts(path: Option<&Path>) -> Option<Facts> {
     let path = path?;
     match fs::read_to_string(path) {
@@ -111,6 +134,26 @@ fn handle(cfg: &Config, url: &str) -> Resp {
         "/alerts" => html(200, pages::alerts_page(cfg.facts.as_ref(), &cfg.nav)),
         "/backups" => html(200, pages::backups_page(cfg.facts.as_ref(), &cfg.nav)),
         "/graph" => html(200, pages::graph_page(cfg.facts.as_ref(), &cfg.nav)),
+        "/diff" => {
+            let (label, previous) = match previous_generation_facts() {
+                Some((label, path)) => (
+                    Some(label),
+                    fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|text| Facts::from_json(&text).ok()),
+                ),
+                None => (None, None),
+            };
+            html(
+                200,
+                pages::diff_page(
+                    cfg.facts.as_ref(),
+                    previous.as_ref(),
+                    label.as_deref(),
+                    &cfg.nav,
+                ),
+            )
+        }
         _ if path.starts_with("/alerts/") => {
             let name = percent_decode(&path["/alerts/".len()..]);
             match pages::alert_page(cfg.facts.as_ref(), &cfg.nav, &name) {

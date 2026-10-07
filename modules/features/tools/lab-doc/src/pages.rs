@@ -137,7 +137,8 @@ pub fn index(docs: &Path, nav: &Nav, facts: Option<&Facts>) -> String {
                 a href="/secrets" { "Secrets" } " · "
                 a href="/alerts" { "Alertes & runbooks" } " · "
                 a href="/backups" { "Couverture backup" } " · "
-                a href="/graph" { "Graphe" }
+                a href="/graph" { "Graphe" } " · "
+                a href="/diff" { "Diff générations" }
             }
         }
         (PreEscaped(body))
@@ -386,6 +387,41 @@ fn coverage_badge(status: &str) -> Markup {
         "partial" => html! { span class="dot unknown" { "◐ partiel" } },
         _ => html! { span class="dot ko" { "○ non couvert" } },
     }
+}
+
+pub fn diff_page(
+    current: Option<&Facts>,
+    previous: Option<&Facts>,
+    previous_label: Option<&str>,
+    nav: &Nav,
+) -> String {
+    let content = match (current, previous) {
+        (Some(current), Some(previous)) => {
+            let facts_diff = lab_core::diff::diff(previous, current);
+            html! {
+                h1 { "Diff de générations" }
+                p {
+                    "Changements de config entre " code { (previous_label.unwrap_or("la génération précédente")) }
+                    " et la génération active (" code { "facts.json" } ") — ce que " code { "nix store diff-closures" }
+                    " ne voit pas."
+                }
+                @if facts_diff.is_empty() {
+                    p { "Aucun changement de config entre les deux générations." }
+                } @else {
+                    ul {
+                        @for line in facts_diff.lines() {
+                            li { code { (line) } }
+                        }
+                    }
+                }
+            }
+        }
+        _ => html! {
+            h1 { "Diff de générations" }
+            p { "Indisponible ici : pas de générations NixOS (ou pas de facts.json dans la précédente)." }
+        },
+    };
+    layout("Diff", nav, None, content)
 }
 
 pub fn graph_page(facts: Option<&Facts>, nav: &Nav) -> String {

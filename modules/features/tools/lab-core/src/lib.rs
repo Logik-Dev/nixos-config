@@ -5,6 +5,7 @@
 //! Règle du plan `docs/lab-doc-plan.md` : le markdown de `docs/` reste la
 //! source de vérité de la prose ; ces types ne font que la refléter.
 
+pub mod diff;
 pub mod facts;
 pub mod markdown;
 pub mod search;
