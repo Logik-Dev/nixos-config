@@ -533,6 +533,67 @@
   updateTimes();
   window.setInterval(updateTimes, 1000);
 
+  /* ---------- Confirmation stylée des actions (htmx:confirm) ---------- */
+  const confirmDialog = $("#confirm-dialog");
+  let confirmResolve = null;
+
+  const settleConfirm = (accepted) => {
+    if (confirmDialog?.open) {
+      confirmDialog.close();
+    }
+    const resolve = confirmResolve;
+    confirmResolve = null;
+    if (resolve) {
+      resolve(accepted);
+    }
+  };
+
+  const askConfirm = (message) =>
+    new Promise((resolve) => {
+      if (!confirmDialog || typeof confirmDialog.showModal !== "function") {
+        resolve(window.confirm(message));
+        return;
+      }
+      confirmResolve = resolve;
+      const messageNode = $("#confirm-message");
+      if (messageNode) {
+        messageNode.textContent = message;
+      }
+      const okButton = $("#confirm-ok");
+      if (okButton) {
+        okButton.textContent = /^Démarrer/.test(message)
+          ? "Démarrer"
+          : "Confirmer";
+      }
+      confirmDialog.showModal();
+      okButton?.focus();
+    });
+
+  $("#confirm-ok")?.addEventListener("click", () => settleConfirm(true));
+  $("#confirm-cancel")?.addEventListener("click", () => settleConfirm(false));
+  confirmDialog?.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    settleConfirm(false);
+  });
+  confirmDialog?.addEventListener("click", (event) => {
+    if (event.target === confirmDialog) {
+      settleConfirm(false);
+    }
+  });
+
+  document.body.addEventListener("htmx:confirm", (event) => {
+    const question = event.detail?.question;
+    if (!question) {
+      return;
+    }
+    event.preventDefault();
+    askConfirm(question).then((accepted) => {
+      if (accepted) {
+        event.detail.issueRequest(true);
+      }
+    });
+  });
+
   /* ---------- htmx ---------- */
   document.body.addEventListener("htmx:afterSwap", updateTimes);
   document.body.addEventListener("htmx:responseError", (event) => {

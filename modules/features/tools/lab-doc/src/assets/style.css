@@ -1239,6 +1239,11 @@ mark {
   font-size: var(--fs-sm);
 }
 
+.search-page-input {
+  flex: 1 1 18rem;
+  min-width: 12rem;
+}
+
 /* ---------- TOC ---------- */
 .toc {
   position: sticky;
@@ -1455,6 +1460,41 @@ mark {
   margin-right: 0.2rem;
 }
 
+/* ---------- Confirmation ---------- */
+.confirm-dialog {
+  width: min(28rem, calc(100vw - 2rem));
+  margin: auto;
+  padding: 1.2rem 1.3rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-elev);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.confirm-dialog::backdrop {
+  background: rgb(5 8 14 / 0.55);
+  backdrop-filter: blur(3px);
+}
+
+.confirm-title {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.confirm-message {
+  margin: 0 0 1.1rem;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+}
+
 /* ---------- Pied de page / retour haut ---------- */
 .footer {
   display: flex;
@@ -1525,6 +1565,32 @@ mark {
 }
 
 /* ---------- Motion ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+
+  ::view-transition-old(root) {
+    animation: lab-doc-fade-out var(--dur) var(--ease);
+  }
+
+  ::view-transition-new(root) {
+    animation: lab-doc-fade-in var(--dur) var(--ease);
+  }
+
+  @keyframes lab-doc-fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes lab-doc-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

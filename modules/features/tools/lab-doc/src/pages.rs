@@ -361,6 +361,14 @@ pub fn layout(page: Page<'_>, nav: &Nav, content: Markup) -> String {
                         span { kbd.kbd { "Ctrl K" } " fermer" }
                     }
                 }
+                dialog #confirm-dialog.confirm-dialog aria-labelledby="confirm-title" {
+                    h2 #confirm-title.confirm-title { "Confirmer l'action" }
+                    p #confirm-message.confirm-message {}
+                    div.confirm-actions {
+                        button #confirm-cancel.btn type="button" { "Annuler" }
+                        button #confirm-ok.btn.btn-primary type="button" { "Confirmer" }
+                    }
+                }
                 button #to-top.to-top type="button" aria-label="Revenir en haut" { (icon("arrow-up")) }
             }
         }
@@ -1290,8 +1298,42 @@ fn format_oncalendar(value: Option<&serde_json::Value>) -> String {
     }
 }
 
+/// Surligne les tokens de la requête dans un texte (repli casse/accents).
+/// Le découpage reste sur des frontières de mots et chaque morceau passe par
+/// maud (échappement garanti) : aucune injection possible depuis la requête.
+fn highlight(text: &str, tokens: &[String]) -> Markup {
+    if tokens.is_empty() {
+        return html! { (text) };
+    }
+    let mut parts: Vec<Markup> = Vec::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, parts: &mut Vec<Markup>| {
+        if word.is_empty() {
+            return;
+        }
+        let folded = lab_core::search::fold(word);
+        if tokens.iter().any(|token| folded.contains(token.as_str())) {
+            parts.push(html! { mark { (word.as_str()) } });
+        } else {
+            parts.push(html! { (word.as_str()) });
+        }
+        word.clear();
+    };
+    for ch in text.chars() {
+        if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+            word.push(ch);
+        } else {
+            flush(&mut word, &mut parts);
+            parts.push(html! { (ch) });
+        }
+    }
+    flush(&mut word, &mut parts);
+    html! { @for part in &parts { (part) } }
+}
+
 fn search_results_markup(hits: &[Hit], fact_hits: &[FactHit], query: &str) -> Markup {
     let total = hits.len() + fact_hits.len();
+    let tokens = lab_core::search::tokenize(query);
     html! {
         @if query.trim().is_empty() {
             div.empty-state {
@@ -1309,8 +1351,8 @@ fn search_results_markup(hits: &[Hit], fact_hits: &[FactHit], query: &str) -> Ma
                 @for hit in fact_hits {
                     div.search-hit {
                         span.hit-kind { (hit.kind) }
-                        a.hit-title href=(hit.href) { (hit.title) }
-                        @if !hit.detail.is_empty() { div.hit-detail { (hit.detail) } }
+                        a.hit-title href=(hit.href) { (highlight(&hit.title, &tokens)) }
+                        @if !hit.detail.is_empty() { div.hit-detail { (highlight(&hit.detail, &tokens)) } }
                     }
                 }
             }
@@ -1318,8 +1360,8 @@ fn search_results_markup(hits: &[Hit], fact_hits: &[FactHit], query: &str) -> Ma
                 h2 { "Documentation" }
                 @for hit in hits {
                     div.search-hit {
-                        a.hit-title href=(format!("/doc/{}", hit.slug)) { (hit.title) }
-                        div.snippet { (hit.snippet) }
+                        a.hit-title href=(format!("/doc/{}", hit.slug)) { (highlight(&hit.title, &tokens)) }
+                        div.snippet { (highlight(&hit.snippet, &tokens)) }
                     }
                 }
             }
@@ -1342,7 +1384,7 @@ pub fn search_page(
         h1.page-title { "Recherche" }
         p.page-sub { "Recherche unifiée : prose de " code { "docs/" } " et faits dérivés (services, timers, secrets, alertes, mounts, bases, netns)." }
         form.filter-bar action="/search" method="get" {
-            input type="search" name="q" value=(query) aria-label="Requête" style="min-width:20rem";
+            input.search-page-input type="search" name="q" value=(query) aria-label="Requête";
             button.btn.btn-primary type="submit" { "Chercher" }
         }
         div #results
@@ -1486,6 +1528,38 @@ mod tests {
         assert!(live.contains("hx-get=\"/fragments/search\""));
         let offline = search_page(&[], &[], "vpn", false, &Nav::default());
         assert!(!offline.contains("hx-get"));
+    }
+
+    #[test]
+    fn highlight_marks_tokens_without_injection() {
+        let tokens = vec!["vpn".to_string(), "mediatheque".to_string()];
+        let out = highlight("Le VPN de la Médiathèque <script>", &tokens).into_string();
+        assert!(out.contains("<mark>VPN</mark>"));
+        assert!(out.contains("<mark>Médiathèque</mark>"));
+        assert!(out.contains("&lt;script&gt;"));
+        assert!(!out.contains("<script>"));
+        assert_eq!(highlight("rien", &[]).into_string(), "rien");
+    }
+
+    #[test]
+    fn search_fragment_highlights_matches() {
+        let hits = vec![Hit {
+            slug: "vpn-netns-plan".to_string(),
+            title: "Plan VPN".to_string(),
+            snippet: "Le tunnel wg0 du netns".to_string(),
+            score: 5,
+        }];
+        let out = search_fragment(&hits, &[], "vpn").into_string();
+        assert!(out.contains("<mark>VPN</mark>"));
+        assert!(out.contains("href=\"/doc/vpn-netns-plan\""));
+    }
+
+    #[test]
+    fn layout_has_styled_confirm_dialog() {
+        let page = layout(Page::new("Test"), &Nav::default(), html! {});
+        assert!(page.contains("id=\"confirm-dialog\""));
+        assert!(page.contains("id=\"confirm-ok\""));
+        assert!(page.contains("id=\"confirm-cancel\""));
     }
 
     #[test]
