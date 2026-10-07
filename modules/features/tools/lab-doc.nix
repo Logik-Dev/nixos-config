@@ -71,6 +71,56 @@ in
               --facts ${hyperFacts}
           '';
 
+      # Bundle d'urgence hors ligne (item 28) : tous les chemins sont dans le
+      # store, le travail du timer est le tar + le push vers le storageBox —
+      # hors hyper et hors m4 (cf. §5.2 du plan).
+      packages.lab-doc-bundle = pkgs.writeShellApplication {
+        name = "lab-doc-bundle";
+        runtimeInputs = with pkgs; [
+          coreutils
+          openssh
+          gnutar
+          gzip
+        ];
+        text = ''
+          set -euo pipefail
+          staging="$(mktemp -d)"
+          trap 'rm -rf "$staging"' EXIT
+
+          mkdir -p "$staging/lab-doc" "$staging/mdbook" "$staging/markdown"
+          # Rendu au runtime (pas de `lab-doc-static` embarqué : il dépend du
+          # config d'hyper, qui référence ce script → récursion d'éval). Le
+          # binaire est déjà dans la clôture, les docs viennent de Syncthing et
+          # les faits de /etc : le bundle est frais à chaque run.
+          ${self'.packages.lab-doc}/bin/lab-doc render --out "$staging/lab-doc" \
+            --docs-dir /home/logikdev/Homelab/Nixos/docs \
+            --facts /etc/homelab/facts.json
+          cp -r ${self'.packages.docs}/. "$staging/mdbook/"
+          cp -r ${docsSource}/docs/. "$staging/markdown/"
+          cp /etc/homelab/facts.json "$staging/facts.json"
+
+          cat > "$staging/README.txt" <<'EOF'
+          Bundle d'urgence hors ligne du homelab — construit sur hyper, poussé
+          hors hyper/m4 (storageBox). Contenu :
+            lab-doc/   site dérivé complet (ouvrir index.html) : docs + faits
+            mdbook/    rendu mdBook de docs/ (ouvrir index.html)
+            markdown/  sources brutes (glow markdown/restore-drill.md)
+            facts.json état figé d'hyper au moment du build
+          Restauration : docs/restore-drill.md ; sauvegardes : docs/backups.md.
+          EOF
+          date -u '+construit le %Y-%m-%dT%H:%M:%SZ' >> "$staging/README.txt"
+
+          tar -C "$staging" -czf "$staging/lab-doc-bundle.tar.gz" \
+            lab-doc mdbook markdown facts.json README.txt
+          sha256sum "$staging/lab-doc-bundle.tar.gz" | cut -d ' ' -f1 \
+            > "$staging/lab-doc-bundle.sha256"
+
+          scp -q "$staging/lab-doc-bundle.tar.gz" storagebox:/home/restic/lab-doc-bundle.tar.gz
+          scp -q "$staging/lab-doc-bundle.sha256" storagebox:/home/restic/lab-doc-bundle.sha256
+          echo "bundle poussé : $(wc -c < "$staging/lab-doc-bundle.tar.gz") octets"
+        '';
+      };
+
       # Même leçon que `checks.homelab-tools` : sans alias, les `cargo test`
       # du serveur ne partiraient qu'au déploiement.
       checks.lab-doc = self'.packages.lab-doc;
@@ -121,6 +171,36 @@ in
         };
       };
 
-      notify.services = [ "lab-doc" ];
+      # Bundle d'urgence hors ligne (item 28) : tourne en root car la clé SSH      # du storageBox (`hetzner-storagebox`, 0400 root) n'est lisible que là ;
+      # le script ne fait que tar + scp (chemins store), aucun état.
+      systemd.services.lab-doc-bundle = {
+        description = "lab-doc — bundle d'urgence hors ligne vers le storageBox";
+        wants = [ "network-online.target" ];
+        after = [ "network-online.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${
+            inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.lab-doc-bundle
+          }/bin/lab-doc-bundle";
+          PrivateTmp = true;
+          ProtectSystem = "strict";
+          ProtectHome = "read-only";
+          NoNewPrivileges = true;
+        };
+      };
+
+      systemd.timers.lab-doc-bundle = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "04:30";
+          Persistent = true;
+          RandomizedDelaySec = "10m";
+        };
+      };
+
+      notify.services = [
+        "lab-doc"
+        "lab-doc-bundle"
+      ];
     };
 }
