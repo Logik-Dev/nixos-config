@@ -2,10 +2,14 @@
   # Phase 6 de docs/lab-doc-plan.md — allowlist des unités que l'interface
   # lab-doc a le droit de démarrer (`/actions`). L'invariante : le pouvoir de
   # l'UI est exactement cet ensemble déclaré en Nix ; ni paramètre d'unité, ni
-  # endpoint générique. La règle polkit (étape 4) sera générée depuis cette
-  # même option, donc UI et polkit ne peuvent pas diverger.
+  # endpoint générique.
   flake.modules.nixos.lab-actions =
-    { lib, ... }:
+    { config, lib, ... }:
+    let
+      units = lib.concatMapStringsSep ", " (action: "\"${action.unit}\"") (
+        lib.attrValues config.lab.actions
+      );
+    in
     {
       options.lab.actions = lib.mkOption {
         description = ''
@@ -36,6 +40,26 @@
           }
         );
         default = { };
+      };
+
+      config = lib.mkIf (config.lab.actions != { }) {
+        # La règle polkit est générée depuis cette allowlist : même source que
+        # l'UI, donc même pouvoir — ni plus ni moins. « logikdev » est
+        # l'utilisateur du service lab-doc (`lab-doc.nix`).
+        security.polkit.enable = true;
+        security.polkit.extraConfig = ''
+          // Généré depuis `lab.actions` (phase 6, docs/lab-doc-plan.md) :
+          // autorise l'utilisateur de lab-doc à démarrer *uniquement* ces
+          // unités. Toute nouvelle action passe par cette liste, en git.
+          polkit.addRule(function(action, subject) {
+            if (action.id == "org.freedesktop.systemd1.manage-units" &&
+                subject.user == "logikdev" &&
+                action.lookup("verb") == "start" &&
+                [${units}].indexOf(action.lookup("unit")) >= 0) {
+              return polkit.Result.YES;
+            }
+          });
+        '';
       };
     };
 }

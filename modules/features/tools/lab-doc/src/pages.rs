@@ -275,10 +275,16 @@ fn unit_state_badge(state: &UnitState) -> Markup {
     html! { span class=(format!("dot {class}")) { "● " (state.active_state) " (" (state.sub_state) ")" } }
 }
 
-/// Page `/actions` — lecture seule pour l'instant : l'allowlist `lab.actions`
-/// (phase 6) est affichée avec l'état réel des unités ; le déclenchement
-/// arrive avec la règle polkit. Le jeton CSRF est embarqué dans `hx-headers`
-/// quand le serveur en fournit un (le rendu statique n'en a pas).
+/// Fragment de résultat d'une action, échangé par htmx dans `#result-<nom>`.
+pub fn action_result(kind: &str, message: &str) -> String {
+    html! { span class=(format!("dot {kind}")) { (message) } }.into_string()
+}
+
+/// Page `/actions` : l'allowlist `lab.actions` (phase 6) affiche l'état réel
+/// des unités et, pour les actions directes, un bouton qui déclenche le
+/// `systemctl start` autorisé par la règle polkit générée. Le jeton CSRF est
+/// embarqué dans `hx-headers` quand le serveur en fournit un (le rendu
+/// statique n'en a pas).
 pub fn actions_page(
     facts: Option<&Facts>,
     states: &BTreeMap<String, UnitState>,
@@ -291,14 +297,26 @@ pub fn actions_page(
             h1 { "Actions — " (f.host) }
             p {
                 "Allowlist " code { "lab.actions" } " : chaque action correspond exactement à une unité systemd, "
-                "déclarée en Nix et vérifiée par " code { "nix flake check" } ". Aucun bouton n'est encore actif "
-                "(phase 6 en cours)."
+                "déclarée en Nix et vérifiée par " code { "nix flake check" } ". Le démarrage est journalisé et "
+                "limité à un déclenchement par minute et par action."
             }
             @if f.actions.is_empty() {
                 p { "Aucune action déclarée sur cet hôte." }
             } @else {
                 div hx-headers=[csrf_token.map(|token| format!("{{\"X-CSRF-Token\":\"{token}\"}}"))] {
                     (actions_table(f, states))
+                }
+            }
+            @if csrf_token.is_some() {
+                script {
+                    // Les réponses 4xx/5xx (cooldown, CSRF) ne sont pas
+                    // échangées par défaut : on les affiche dans la cellule.
+                    "document.body.addEventListener('htmx:responseError', function (evt) {
+                        var target = evt.detail.target;
+                        if (target && target.id && target.id.indexOf('result-') === 0) {
+                            target.innerHTML = '<span class=\"dot ko\">' + evt.detail.xhr.status + ' — ' + evt.detail.xhr.responseText + '</span>';
+                        }
+                    });"
                 }
             }
         },
@@ -316,6 +334,7 @@ fn actions_table(f: &Facts, states: &BTreeMap<String, UnitState>) -> Markup {
                     th { "État" }
                     th { "Confirmation" }
                     th { "Description" }
+                    th { "Déclencher" }
                 }
             }
             tbody {
@@ -331,6 +350,16 @@ fn actions_table(f: &Facts, states: &BTreeMap<String, UnitState>) -> Markup {
                         }
                         td { (if action.confirm { "requise" } else { "directe" }) }
                         td { (action.description) }
+                        td {
+                            @if action.confirm {
+                                button disabled title="confirmation pas encore activée" { "Démarrer" }
+                            } @else {
+                                button hx-post=(format!("/actions/{name}"))
+                                       hx-target=(format!("#result-{name}"))
+                                       hx-swap="innerHTML" { "Démarrer" }
+                                span id=(format!("result-{name}")) {}
+                            }
+                        }
                     }
                 }
             }
@@ -871,4 +900,40 @@ pub fn not_found(nav: &Nav) -> String {
         None,
         html! { h1 { "404" } p { "Cette page n'existe pas." } },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts_with_actions() -> Facts {
+        Facts::from_json(
+            r#"{
+              "schema": 1,
+              "host": "hyper",
+              "actions": {
+                "musique-prepare": {"unit": "musique-prepare.service", "confirm": false, "description": "Prépare."},
+                "gmail-cleanup": {"unit": "gmail-cleanup.service", "confirm": true, "description": "Nettoie."}
+              }
+            }"#,
+        )
+        .expect("facts de test")
+    }
+
+    #[test]
+    fn action_result_escapes_messages() {
+        let out = action_result("ko", "<script>alert(1)</script>");
+        assert!(out.contains("&lt;script&gt;"));
+        assert!(!out.contains("<script>"));
+    }
+
+    #[test]
+    fn actions_page_offers_a_button_only_for_direct_actions() {
+        let facts = facts_with_actions();
+        let page = actions_page(Some(&facts), &BTreeMap::new(), Some("tok"), &Nav::default());
+        assert!(page.contains("hx-post=\"/actions/musique-prepare\""));
+        assert!(page.contains("X-CSRF-Token"));
+        assert!(page.contains("disabled"));
+        assert!(!page.contains("hx-post=\"/actions/gmail-cleanup\""));
+    }
 }

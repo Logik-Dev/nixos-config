@@ -7,6 +7,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use lab_core::facts::Facts;
 use lab_core::markdown as md;
@@ -27,7 +28,12 @@ struct Config {
     /// `sid` (cookie) → jeton CSRF de session (phase 6, étape 3). En mémoire :
     /// un restart invalide les sessions, l'utilisateur recharge la page.
     sessions: Mutex<HashMap<String, String>>,
+    /// Dernier déclenchement par action (cooldown, étape 4).
+    last_runs: Mutex<HashMap<String, Instant>>,
 }
+
+/// Intervalle minimal entre deux déclenchements d'une même action.
+const ACTION_COOLDOWN_SECS: u64 = 60;
 
 type Resp = Response<std::io::Cursor<Vec<u8>>>;
 
@@ -59,6 +65,7 @@ pub fn run(
         assets,
         nav,
         sessions: Mutex::new(HashMap::new()),
+        last_runs: Mutex::new(HashMap::new()),
     });
 
     let server = Server::http((host, port)).map_err(|err| format!("bind {host}:{port} : {err}"))?;
@@ -295,26 +302,102 @@ fn handle_post(cfg: &Config, path: &str, cookie: Option<&str>, csrf: Option<&str
         .strip_prefix("/actions/")
         .filter(|name| !name.is_empty())
     else {
-        return html(405, "méthode non supportée".to_string());
+        return action_result(405, "ko", "méthode non supportée");
     };
     let name = percent_decode(name);
     // Le jeton d'abord : sans lui, pas d'énumération des noms d'actions.
     if !csrf_valid(cfg, cookie, csrf) {
-        return html(
+        return action_result(
             403,
-            "jeton CSRF invalide ou session absente — recharger la page /actions.".to_string(),
+            "ko",
+            "jeton CSRF invalide ou session absente — recharger la page /actions.",
         );
     }
     let Some(facts) = cfg.facts.as_ref() else {
-        return html(503, "faits indisponibles".to_string());
+        return action_result(503, "ko", "faits indisponibles");
     };
-    if !facts.actions.contains_key(&name) {
-        return html(404, format!("action inconnue : {name}"));
+    let Some(action) = facts.actions.get(&name) else {
+        return action_result(404, "ko", &format!("action inconnue : {name}"));
+    };
+    if action.confirm {
+        // Étape 6 : la confirmation (`hx-confirm` + paramètre) n'est pas encore
+        // câblée ; en attendant le serveur refuse — l'allowlist n'est pas un
+        // droit d'exécution à elle seule.
+        return action_result(
+            501,
+            "unknown",
+            &format!("action '{name}' : la confirmation n'est pas encore activée"),
+        );
     }
-    html(
-        501,
-        format!("action '{name}' : déclenchement pas encore activé (phase 6 en cours)"),
-    )
+    run_action(cfg, &name, &action.unit)
+}
+
+/// Enveloppe une réponse d'action dans le fragment attendu par htmx
+/// (`#result-<nom>`), échappé par maud.
+fn action_result(status: u16, kind: &str, message: &str) -> Resp {
+    html(status, pages::action_result(kind, message))
+}
+
+/// Déclenche `systemctl --no-ask-password --no-block start <unité>` : c'est le
+/// polkit généré depuis `lab.actions` qui autorise, pas lab-doc. `--no-block`
+/// est obligatoire (les unités sont oneshot : sans lui le serveur mono-thread
+/// attendrait la fin, jusqu'à 6 h).
+fn run_action(cfg: &Config, name: &str, unit: &str) -> Resp {
+    if let Some(wait) = cooldown_remaining(cfg, name) {
+        return action_result(
+            429,
+            "unknown",
+            &format!("action '{name}' : déjà déclenchée, réessayer dans {wait} s"),
+        );
+    }
+    let systemctl = std::env::var("LAB_DOC_SYSTEMCTL").unwrap_or_else(|_| "systemctl".to_string());
+    match std::process::Command::new(&systemctl)
+        .args(["--no-ask-password", "--no-block", "start", unit])
+        .output()
+    {
+        Ok(output) if output.status.success() => action_result(
+            200,
+            "ok",
+            &format!("action '{name}' : démarrage de {unit} demandé (job systemd soumis)"),
+        ),
+        Ok(output) => action_result(
+            502,
+            "ko",
+            &format!(
+                "action '{name}' : systemctl a refusé — {}",
+                first_line(&String::from_utf8_lossy(&output.stderr))
+            ),
+        ),
+        Err(err) => action_result(
+            500,
+            "ko",
+            &format!("action '{name}' : impossible d'exécuter systemctl — {err}"),
+        ),
+    }
+}
+
+/// Vrai si l'action est dans la fenêtre de cooldown ; dans ce cas renvoie les
+/// secondes restantes, sinon enregistre le déclenchement.
+fn cooldown_remaining(cfg: &Config, name: &str) -> Option<u64> {
+    let mut last_runs = cfg.last_runs.lock().expect("verrou cooldown");
+    let now = Instant::now();
+    if let Some(last) = last_runs.get(name) {
+        if let Some(wait) = remaining_cooldown(*last, now) {
+            return Some(wait);
+        }
+    }
+    last_runs.insert(name.to_string(), now);
+    None
+}
+
+fn remaining_cooldown(last: Instant, now: Instant) -> Option<u64> {
+    let elapsed = now.saturating_duration_since(last);
+    (elapsed < Duration::from_secs(ACTION_COOLDOWN_SECS))
+        .then(|| ACTION_COOLDOWN_SECS - elapsed.as_secs())
+}
+
+fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or("").trim().to_string()
 }
 
 /// Session CSRF : le cookie `lab_doc_sid` porte un identifiant aléatoire, le
@@ -524,5 +607,22 @@ mod tests {
         let token = random_hex(16);
         assert_eq!(token.len(), 32);
         assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn cooldown_window_is_sixty_seconds() {
+        let now = Instant::now();
+        assert_eq!(remaining_cooldown(now, now), Some(60));
+        assert_eq!(
+            remaining_cooldown(now - Duration::from_secs(30), now),
+            Some(30)
+        );
+        assert_eq!(remaining_cooldown(now - Duration::from_secs(61), now), None);
+    }
+
+    #[test]
+    fn first_line_keeps_only_the_headline() {
+        assert_eq!(first_line("refus\nsuite\n"), "refus");
+        assert_eq!(first_line(""), "");
     }
 }
