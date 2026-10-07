@@ -65,7 +65,7 @@ pub fn run(
     Ok(())
 }
 
-pub(crate) fn load_facts(path: Option<&Path>) -> Option<Facts> {
+pub fn load_facts(path: Option<&Path>) -> Option<Facts> {
     let path = path?;
     match fs::read_to_string(path) {
         Ok(text) => match Facts::from_json(&text) {
@@ -128,12 +128,25 @@ fn handle(cfg: &Config, url: &str) -> Resp {
         "/search" => {
             let q = query_param(query, "q");
             let hits = search::search(&cfg.docs, &q);
-            html(200, pages::search_page(&hits, &q, &cfg.nav))
+            let fact_hits = cfg
+                .facts
+                .as_ref()
+                .map(|facts| search::search_facts(facts, &q))
+                .unwrap_or_default();
+            html(200, pages::search_page(&hits, &fact_hits, &q, &cfg.nav))
         }
         "/fragments/search" => {
             let q = query_param(query, "q");
             let hits = search::search(&cfg.docs, &q);
-            html(200, pages::search_fragment(&hits, &q).into_string())
+            let fact_hits = cfg
+                .facts
+                .as_ref()
+                .map(|facts| search::search_facts(facts, &q))
+                .unwrap_or_default();
+            html(
+                200,
+                pages::search_fragment(&hits, &fact_hits, &q).into_string(),
+            )
         }
         "/fragments/services" => {
             let statuses = cfg.facts.as_ref().map(status::collect).unwrap_or_default();

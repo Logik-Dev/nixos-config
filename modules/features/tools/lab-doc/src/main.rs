@@ -39,6 +39,17 @@ enum Command {
         #[arg(long, env = "LAB_DOC_FACTS")]
         facts: Option<PathBuf>,
     },
+    /// Cherche dans la prose et les faits (« où est X ? »).
+    Find {
+        #[arg(long, env = "LAB_DOC_DOCS_DIR")]
+        docs_dir: PathBuf,
+        #[arg(long, env = "LAB_DOC_FACTS")]
+        facts: Option<PathBuf>,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        /// Termes de recherche (joints par des espaces).
+        query: Vec<String>,
+    },
 }
 
 fn main() {
@@ -62,6 +73,19 @@ fn main() {
         } => {
             if let Err(err) = lab_doc::render::render_site(&docs_dir, facts.as_deref(), &out) {
                 eprintln!("lab-doc render: {err}");
+                std::process::exit(1);
+            }
+        }
+        Command::Find {
+            docs_dir,
+            facts,
+            limit,
+            query,
+        } => {
+            if let Err(err) =
+                lab_doc::find::run(&docs_dir, facts.as_deref(), &query.join(" "), limit)
+            {
+                eprintln!("lab-doc find: {err}");
                 std::process::exit(1);
             }
         }

@@ -71,7 +71,12 @@ pub fn render_site(
             0,
         )?;
     }
-    write_page(out, "search.html", &pages::search_page(&[], "", &nav), 0)?;
+    write_page(
+        out,
+        "search.html",
+        &pages::search_page(&[], &[], "", &nav),
+        0,
+    )?;
 
     for rel in md::list_markdown(&docs) {
         if rel == "SUMMARY.md" {

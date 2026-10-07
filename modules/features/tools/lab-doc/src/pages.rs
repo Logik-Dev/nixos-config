@@ -3,7 +3,7 @@
 
 use lab_core::facts::{Facts, Service};
 use lab_core::markdown::{self, Nav};
-use lab_core::search::Hit;
+use lab_core::search::{FactHit, Hit};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -222,7 +222,7 @@ fn services_table(facts: &Facts, statuses: &BTreeMap<String, ServiceStatus>) -> 
             }
             tbody {
                 @for (name, service) in &facts.services {
-                    tr {
+                    tr id=(format!("svc-{name}")) {
                         td { code { (name) } }
                         td { (service.port.map_or("—".to_string(), |p| p.to_string())) }
                         td { (service.category.as_deref().unwrap_or("—")) }
@@ -593,29 +593,46 @@ fn format_oncalendar(value: Option<&serde_json::Value>) -> String {
     }
 }
 
-fn search_results_markup(hits: &[Hit], query: &str) -> Markup {
+fn search_results_markup(hits: &[Hit], fact_hits: &[FactHit], query: &str) -> Markup {
+    let total = hits.len() + fact_hits.len();
     html! {
         @if query.trim().is_empty() {
-            p style="color:var(--muted)" { "Taper une requête (ex. “vpn”, “restic”, “nufmt”)." }
-        } @else if hits.is_empty() {
+            p style="color:var(--muted)" {
+                "Taper une requête (ex. “vpn”, “restic”, “8090”) — la recherche couvre la prose "
+                "et les faits (port → service → hôte → unité → ancre de doc)."
+            }
+        } @else if total == 0 {
             p { "Aucun résultat pour " strong { (query) } "." }
         } @else {
-            p style="color:var(--muted)" { (hits.len()) " résultat(s) pour " strong { (query) } }
-            @for hit in hits {
-                div.search-hit {
-                    a href=(format!("/doc/{}", hit.slug)) { strong { (hit.title) } }
-                    div.snippet { (hit.snippet) }
+            p style="color:var(--muted)" { (total) " résultat(s) pour " strong { (query) } }
+            @if !fact_hits.is_empty() {
+                h2 { "Faits" }
+                @for hit in fact_hits {
+                    div.search-hit {
+                        span class="dot unknown" { (hit.kind) } " "
+                        a href=(hit.href) { strong { (hit.title) } }
+                        @if !hit.detail.is_empty() { " — " (hit.detail) }
+                    }
+                }
+            }
+            @if !hits.is_empty() {
+                h2 { "Documentation" }
+                @for hit in hits {
+                    div.search-hit {
+                        a href=(format!("/doc/{}", hit.slug)) { strong { (hit.title) } }
+                        div.snippet { (hit.snippet) }
+                    }
                 }
             }
         }
     }
 }
 
-pub fn search_fragment(hits: &[Hit], query: &str) -> Markup {
-    search_results_markup(hits, query)
+pub fn search_fragment(hits: &[Hit], fact_hits: &[FactHit], query: &str) -> Markup {
+    search_results_markup(hits, fact_hits, query)
 }
 
-pub fn search_page(hits: &[Hit], query: &str, nav: &Nav) -> String {
+pub fn search_page(hits: &[Hit], fact_hits: &[FactHit], query: &str, nav: &Nav) -> String {
     let content = html! {
         h1 { "Recherche" }
         form action="/search" method="get" {
@@ -628,7 +645,7 @@ pub fn search_page(hits: &[Hit], query: &str, nav: &Nav) -> String {
             hx-trigger="keyup changed delay:200ms from:input[type=search]"
             hx-target="#results"
             hx-include="closest form" {
-            (search_results_markup(hits, query))
+            (search_results_markup(hits, fact_hits, query))
         }
     };
     layout("Recherche", nav, None, content)
