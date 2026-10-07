@@ -1,7 +1,8 @@
 # Plan — refonte graphique de lab-doc (« Encre & Lumière ») {#lab-doc-ui}
 
-> Statut : **implémentée le 2026-10-07** (phases 0–4), vérifiée par
-> `nix flake check` + service local + bundle statique.
+> Statut : **implémentée et déployée en production le 2026-10-07** (phases 0–4),
+> vérifiée par `nix flake check` + service local + bundle statique, puis sur
+> hyper (service redémarré à 23:08, correctif contraste à 23:18).
 > Date : 2026-10-07.
 > Portée : couche de rendu de `lab-doc` (`pages.rs`, `src/assets/`,
 > `render.rs`, `server.rs`, `lab-doc.nix`, `formatters.nix`). **Le markdown de
@@ -106,3 +107,4 @@ absents. Échelle fluide (`clamp`), mesure de lecture ~70 ch.
 | 2026-10-07 | **Vérifié** : `nix flake check` et `--all-systems --no-build` verts (cargo tests, `docs-coverage`, `treefmt-check`) ; serveur local — 13 routes + 2 fragments en 200, `/assets/app.js` + polices servis, `data-ts` présent ; flux CSRF complet (403 sans jeton, 422 sans confirmation, 200 avec) ; bundle `lab-doc-static` — polices + `app.js` présents, `action="search.html"` réécrit, aucun `hx-get` de template, 7/7 ancres de TOC résolues. |
 | 2026-10-07 | **Déployée sur hyper et vérifiée en production** (service redémarré à 23:08) : `/` sert la palette, le toggle de thème, le script anti-FOUC et `app.js` ; polices woff2 + licence en 200 ; `/services` porte `hx-get` + `data-ts` ; `/doc/monitoring` rend son sommaire. |
 | 2026-10-07 | **Contrastes AA vérifiés** (calcul WCAG sur les tokens) : 4 ajustements — faint sombre `#828da0` (5.76), faint clair `#6b7484` (4.55), accent clair `#4460e6` (4.99), ok clair `#047857` (5.29) ; tous les autres couples texte/fond ≥ 4.5 sur les deux thèmes. |
+| 2026-10-07 | **Correctif contraste redéployé** (`nh os switch`, service redémarré à 23:18) : les tokens ajustés sont servis en production ; `nix flake check` reste vert. |
