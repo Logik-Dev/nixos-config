@@ -60,6 +60,22 @@ pub fn render_site(
         &pages::diff_page(facts, None, None, &nav),
         0,
     )?;
+
+    // Tableau de risque : parsé au build du bundle (audit + git sur disque).
+    let audit_items = fs::read_to_string(docs.join("audit-2026-09.md"))
+        .map(|text| crate::audit::parse_audit(&text))
+        .unwrap_or_default();
+    let git = std::env::var("LAB_DOC_GIT").unwrap_or_else(|_| "git".to_string());
+    let freshness = docs
+        .parent()
+        .map(|repo| crate::audit::freshness(repo, &docs, &git))
+        .unwrap_or_default();
+    write_page(
+        out,
+        "risques.html",
+        &pages::risk_page(&audit_items, &freshness, "", &nav),
+        0,
+    )?;
     if let Some(f) = facts {
         for alert in &f.alerts {
             if let Some(page) = pages::alert_page(facts, &nav, &alert.alert) {
@@ -178,6 +194,7 @@ fn map_url(url: &str, prefix: &str) -> String {
         ("/backups", "backups.html"),
         ("/graph", "graph.html"),
         ("/diff", "diff.html"),
+        ("/risques", "risques.html"),
         ("/hosts", "hosts.html"),
         ("/search", "search.html"),
     ] {

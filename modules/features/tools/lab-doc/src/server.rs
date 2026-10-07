@@ -11,6 +11,7 @@ use lab_core::markdown as md;
 use lab_core::search;
 use tiny_http::{Header, Response, Server, StatusCode};
 
+use crate::audit;
 use crate::pages;
 use crate::secrets;
 use crate::status;
@@ -153,6 +154,19 @@ fn handle(cfg: &Config, url: &str) -> Resp {
                     &cfg.nav,
                 ),
             )
+        }
+        "/risques" => {
+            let statut = query_param(query, "statut");
+            let items = fs::read_to_string(cfg.docs.join("audit-2026-09.md"))
+                .map(|text| audit::parse_audit(&text))
+                .unwrap_or_default();
+            let git = std::env::var("LAB_DOC_GIT").unwrap_or_else(|_| "git".to_string());
+            let freshness = cfg
+                .repo
+                .as_deref()
+                .map(|repo| audit::freshness(repo, &cfg.docs, &git))
+                .unwrap_or_default();
+            html(200, pages::risk_page(&items, &freshness, &statut, &cfg.nav))
         }
         _ if path.starts_with("/alerts/") => {
             let name = percent_decode(&path["/alerts/".len()..]);

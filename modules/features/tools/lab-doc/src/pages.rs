@@ -138,7 +138,8 @@ pub fn index(docs: &Path, nav: &Nav, facts: Option<&Facts>) -> String {
                 a href="/alerts" { "Alertes & runbooks" } " · "
                 a href="/backups" { "Couverture backup" } " · "
                 a href="/graph" { "Graphe" } " · "
-                a href="/diff" { "Diff générations" }
+                a href="/diff" { "Diff générations" } " · "
+                a href="/risques" { "Risques & péremption" }
             }
         }
         (PreEscaped(body))
@@ -387,6 +388,79 @@ fn coverage_badge(status: &str) -> Markup {
         "partial" => html! { span class="dot unknown" { "◐ partiel" } },
         _ => html! { span class="dot ko" { "○ non couvert" } },
     }
+}
+
+pub fn risk_page(
+    items: &[crate::audit::AuditItem],
+    freshness: &[crate::audit::DocFreshness],
+    statut_filter: &str,
+    nav: &Nav,
+) -> String {
+    let statuses: std::collections::BTreeSet<&str> =
+        items.iter().map(|item| item.statut.as_str()).collect();
+    let filtered: Vec<&crate::audit::AuditItem> = items
+        .iter()
+        .filter(|item| statut_filter.is_empty() || item.statut == statut_filter)
+        .collect();
+    let count = |status: &str| items.iter().filter(|item| item.statut == status).count();
+    let content = html! {
+        h1 { "Risques & péremption" }
+        p {
+            "IDs de l'audit suivis à la main (" code { "docs/audit-2026-09.md" } "), croisés avec la fraîcheur "
+            "des documents (dernier commit git). « Périmé » = plan déclaré non commencé et non touché depuis > 90 jours."
+        }
+        div.cards {
+            div.card { div.n { (items.len()) } div.l { "éléments d'audit" } }
+            div.card { div.n { (count("fait")) } div.l { "faits" } }
+            div.card { div.n { (count("en cours")) } div.l { "en cours" } }
+            div.card { div.n { (count("à faire")) } div.l { "à faire" } }
+            div.card { div.n { (freshness.iter().filter(|doc| doc.stale).count()) } div.l { "docs périmés" } }
+        }
+        form action="/risques" method="get" {
+            "Statut : "
+            select name="statut" {
+                option value="" selected[statut_filter.is_empty()] { "tous" }
+                @for status in &statuses {
+                    option value=(status) selected[*status == statut_filter] { (status) }
+                }
+            }
+            " " button type="submit" { "Filtrer" }
+        }
+        table {
+            thead { tr { th { "ID" } th { "Statut" } th { "Résumé" } th { "Référence" } } }
+            tbody {
+                @for item in &filtered {
+                    tr {
+                        td { code { (item.id) } }
+                        td { (item.statut) }
+                        td { (item.resume) }
+                        td { code { (item.reference) } }
+                    }
+                }
+            }
+        }
+        h2 { "Fraîcheur des documents" }
+        table {
+            thead { tr { th { "Document" } th { "Dernier commit" } th { "Âge" } th { "Statut déclaré" } } }
+            tbody {
+                @for doc in freshness {
+                    tr {
+                        td { a href=(format!("/doc/{}", lab_core::markdown::slug_for(&doc.file))) { code { (doc.file) } } }
+                        td { (doc.last_commit.as_deref().unwrap_or("—")) }
+                        td {
+                            @if doc.stale {
+                                span class="dot ko" { "● " (doc.days.map_or("?".to_string(), |days| format!("{days} j"))) }
+                            } @else {
+                                (doc.days.map_or("—".to_string(), |days| format!("{days} j")))
+                            }
+                        }
+                        td { (doc.declared.as_deref().unwrap_or("—")) }
+                    }
+                }
+            }
+        }
+    };
+    layout("Risques", nav, None, content)
 }
 
 pub fn diff_page(
