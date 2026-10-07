@@ -203,6 +203,41 @@
           ) "traefik.services.${k} : health.unit '${health.unit}' ne correspond à aucune unité systemd"
       ) serviceNames;
 
+      # Phase 6 : `lab.actions` est le pouvoir de l'UI lab-doc. Le check
+      # garantit que chaque entrée pointe une unité réelle et démarrable
+      # manuellement — ni unité inexistante, ni unité que systemd refuse de
+      # démarrer (`RefuseManualStart`), sur laquelle l'UI ne pourrait rien.
+      labActions = hyperConfig.lab.actions;
+      actionGaps = lib.concatMap (
+        name:
+        let
+          action = labActions.${name};
+          serviceName = lib.removeSuffix ".service" action.unit;
+          isService = lib.hasSuffix ".service" action.unit;
+          hasService = lib.hasAttr serviceName hyperConfig.systemd.services;
+          refusesManualStart =
+            lib.attrByPath [ serviceName "unitConfig" "RefuseManualStart" ] false hyperConfig.systemd.services
+            || lib.attrByPath [
+              serviceName
+              "serviceConfig"
+              "RefuseManualStart"
+            ] false hyperConfig.systemd.services;
+        in
+        lib.optional (
+          builtins.match "[A-Za-z0-9_-]+" name == null
+        ) "lab.actions.${name} : nom invalide (attendu [A-Za-z0-9_-]+)"
+        ++ lib.optional (
+          !isService
+        ) "lab.actions.${name} : l'unité '${action.unit}' doit être un service (suffixe .service)"
+        ++ lib.optional (
+          isService && !hasService
+        ) "lab.actions.${name} : unité '${action.unit}' absente de config.systemd.services"
+        ++ lib.optional (
+          action.description == ""
+        ) "lab.actions.${name} : description vide (affichée dans l'UI)"
+        ++ lib.optional refusesManualStart "lab.actions.${name} : '${action.unit}' porte RefuseManualStart (démarrage manuel refusé)"
+      ) (builtins.attrNames labActions);
+
       servicePorts = builtins.filter (x: x.port != null) (
         lib.mapAttrsToList (k: v: {
           name = k;
@@ -278,6 +313,7 @@
         "backups"
         "notify"
         "vpn"
+        "lab"
       ];
       walkOptions =
         path: v:
@@ -304,6 +340,7 @@
         ports = map (p: "port dupliqué : ${p}") duplicatePorts ++ reservedPortGaps;
         options = map (o: "option maison sans description : ${o}") emptyOptionDescriptions;
         runbooks = map (a: "règle Prometheus sans runbook lab-doc : ${a}") rulesWithoutRunbook;
+        actions = actionGaps;
       };
 
       strictCategories = [
@@ -313,6 +350,7 @@
         "ports"
         "options"
         "runbooks"
+        "actions"
       ];
       warnCategories = [ ];
       mkGapLines = cats: lib.concatMap (c: map (g: "[${c}] ${g}") docsGaps.${c}) cats;

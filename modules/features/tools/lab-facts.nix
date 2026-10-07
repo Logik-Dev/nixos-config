@@ -146,6 +146,12 @@ in
           port = config.services.postgresql.port or 5432;
           databases = config.services.postgresql.ensureDatabases or [ ];
         };
+
+        # Pouvoir exposé par l'UI (phase 6) : l'allowlist déclarée en Nix, rien
+        # d'autre. Absent sur les hôtes sans `lab-actions` (sonicmaster, m4).
+        actions = lib.mapAttrs (_: a: {
+          inherit (a) unit confirm description;
+        }) (config.lab.actions or { });
       };
     };
 

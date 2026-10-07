@@ -74,6 +74,7 @@ in
                 "backups"
                 "notify"
                 "vpn"
+                "lab"
               ]
             ) inputs.self.nixosConfigurations.hyper.options;
           };
@@ -194,6 +195,28 @@ in
         };
         health = {
           unit = "lab-doc.service";
+        };
+      };
+
+      # Phase 6 : allowlist du pouvoir exposé (cf. lab-actions.nix). Chaque
+      # unité est vérifiée par docs-coverage (existence, pas de
+      # `RefuseManualStart`) et la règle polkit sera générée depuis cette même
+      # liste — UI et autorisation ne peuvent pas diverger.
+      lab.actions = {
+        musique-prepare = {
+          unit = "musique-prepare.service";
+          confirm = false;
+          description = "Découpe les téléchargements terminés (slskd, torrents classique) et les met en file d'import.";
+        };
+        restic-traefik = {
+          unit = "restic-backups-traefik.service";
+          confirm = true;
+          description = "Sauvegarde immédiate de la config Traefik (acme.json) vers l'usb puis le storageBox.";
+        };
+        gmail-cleanup = {
+          unit = "gmail-cleanup.service";
+          confirm = true;
+          description = "Nettoyage Gmail (scan IMAP, classification Ollama, quarantaine) — refuse de muter sans éval acceptée.";
         };
       };
 
