@@ -1,8 +1,9 @@
 # Plan — refonte graphique de lab-doc (« Encre & Lumière ») {#lab-doc-ui}
 
-> Statut : **implémentée et déployée en production le 2026-10-07** (phases 0–4),
-> vérifiée par `nix flake check` + service local + bundle statique, puis sur
-> hyper (service redémarré à 23:08, correctif contraste à 23:18).
+> Statut : **implémentée et déployée en production le 2026-10-07** (phases 0–4
+> + finitions), vérifiée par `nix flake check` + service local + bundle
+> statique, puis sur hyper (service redémarré à 23:08, correctif contraste à
+> 23:18, finitions à 23:25).
 > Date : 2026-10-07.
 > Portée : couche de rendu de `lab-doc` (`pages.rs`, `src/assets/`,
 > `render.rs`, `server.rs`, `lab-doc.nix`, `formatters.nix`). **Le markdown de
@@ -64,6 +65,11 @@ absents. Échelle fluide (`clamp`), mesure de lecture ~70 ch.
   deux thèmes, `role`/`aria-label` sur les pastilles d'état.
 - **Responsive** : TOC masquée < 1200 px, drawer < 980 px (checkbox CSS + Esc,
   fermeture au clic), recherche masquée < 640 px (palette et `/` restent).
+- **Finitions (post-déploiement)** : confirmation des actions dans un `<dialog>`
+  stylé (interception `htmx:confirm`, `issueRequest(true)`, repli
+  `window.confirm` sans JS), surlignage `<mark>` des résultats de recherche
+  (repli accents/casse, échappement maud), view transitions progressives
+  coupées par `prefers-reduced-motion`.
 
 ## Technique {#lab-doc-ui-technique}
 
@@ -108,3 +114,5 @@ absents. Échelle fluide (`clamp`), mesure de lecture ~70 ch.
 | 2026-10-07 | **Déployée sur hyper et vérifiée en production** (service redémarré à 23:08) : `/` sert la palette, le toggle de thème, le script anti-FOUC et `app.js` ; polices woff2 + licence en 200 ; `/services` porte `hx-get` + `data-ts` ; `/doc/monitoring` rend son sommaire. |
 | 2026-10-07 | **Contrastes AA vérifiés** (calcul WCAG sur les tokens) : 4 ajustements — faint sombre `#828da0` (5.76), faint clair `#6b7484` (4.55), accent clair `#4460e6` (4.99), ok clair `#047857` (5.29) ; tous les autres couples texte/fond ≥ 4.5 sur les deux thèmes. |
 | 2026-10-07 | **Correctif contraste redéployé** (`nh os switch`, service redémarré à 23:18) : les tokens ajustés sont servis en production ; `nix flake check` reste vert. |
+| 2026-10-07 | **Finitions** : confirmation stylée (`<dialog>` + `htmx:confirm`), surlignage `<mark>` des résultats, view transitions, input de recherche sans style inline ; 32 tests, `nix flake check` vert, smoke local (marques, dialogue, CSS). |
+| 2026-10-07 | **Finitions déployées sur hyper** (service redémarré à 23:25) : `@view-transition` + `confirm-dialog` servis, dialogue présent sur `/actions`, `<mark>` dans `/fragments/search`. |
