@@ -40,6 +40,25 @@ rebuild) et `/etc/homelab/facts.json`. Leçon du 502 : `tiny_http` ferme la
 connexion sur un en-tête non-ASCII, d'où le retrait de `Remote-Name` des
 `authResponseHeaders` d'Authelia — seul `Remote-User` est consommé.
 
+## Interface {#lab-doc-interface}
+
+Design system « Encre & Lumière » (plan dédié :
+[lab-doc-ui-plan.md](lab-doc-ui-plan.md)) : CSS et JS vivent dans
+`lab-doc/src/assets/` et sont **embarqués par `include_str!`** — servis en
+mémoire (`/assets/style.css`, `/assets/app.js`) et écrits dans le bundle par
+`render --out`. Thème sombre par défaut, thème clair commutable (toggle,
+`prefers-color-scheme`, `localStorage`, script inline anti-FOUC) ; polices
+Inter + JetBrains Mono vendorées en woff2 (`lab-doc-assets`, OFL-1.1) et
+référencées en URL relative — lisibles aussi en `file://`.
+
+Ergonomie : sidebar à deux zones (« Le lab » = pages dérivées, puis les
+sections de `SUMMARY.md` en `<details>` persistés, avec filtre), palette de
+commandes `Ctrl/Cmd+K` (index construit depuis le DOM, fonctionne hors ligne),
+sommaire « sur cette page » (ids de titres générés par `lab-core::markdown`,
+ancres `{#id}` préservées), fil d'Ariane, précédent/suivant, copie de code,
+thème clair, drawer mobile, skip link et `aria-current`. Le JS n'est qu'un
+confort : le site reste lisible sans lui.
+
 ## Routes {#lab-doc-routes}
 
 | Route | Contenu |
@@ -57,7 +76,7 @@ connexion sur un en-tête non-ASCII, d'où le retrait de `Remote-Name` des
 | `/options` | renvoi vers la référence `nixosOptionsDoc` du bundle statique |
 | `/actions` | allowlist `lab.actions` : état des unités, boutons (polkit, CSRF, cooldown, confirmation, audit + ntfy) |
 | `/search` · `/fragments/search` | recherche unifiée prose + faits (« Où est X ? ») |
-| `/assets/*` | htmx / mermaid vendorés par `fetchurl` (jamais de CDN) |
+| `/assets/*` | CSS/JS embarqués (`include_str!`) + htmx / mermaid / polices vendorés par `fetchurl` (jamais de CDN) |
 
 Trois conventions Nix alimentent ces pages et sont vérifiées par le check :
 `traefik.services.<x>.doc` (chemin + ancre `{#id}` réelle), `.health.unit`

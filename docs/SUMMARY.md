@@ -38,4 +38,5 @@
 - [Chantier homelab-tools](homelab-tools-plan.md)
 - [Plan — documentation moderne (mdBook + Obsidian + accès 1 clic)](documentation-plan.md)
 - [Plan — `lab-doc` : la documentation dérivée du flake](lab-doc-plan.md)
+- [Plan — refonte graphique de lab-doc (« Encre & Lumière »)](lab-doc-ui-plan.md)
 - [Archive — `/config` de l'ancienne VM HAOS](legacy-haos/README.md)
