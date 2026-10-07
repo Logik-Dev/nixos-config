@@ -134,6 +134,18 @@ in
             status = classify fs.mountPoint;
           }) (lib.attrValues config.fileSystems);
         };
+
+        # Topologie pour le graphe mermaid (phase 5, item 21).
+        vpn = lib.optionalAttrs (config.vpn.airvpn.enable or false) {
+          namespace = config.vpn.airvpn.netns.name;
+          address = config.vpn.airvpn.netns.namespaceAddress;
+          services = config.vpn.airvpn.netns.services;
+        };
+
+        postgresql = {
+          port = config.services.postgresql.port or 5432;
+          databases = config.services.postgresql.ensureDatabases or [ ];
+        };
       };
     };
 

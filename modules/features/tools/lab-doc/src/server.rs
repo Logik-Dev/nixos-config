@@ -110,6 +110,7 @@ fn handle(cfg: &Config, url: &str) -> Resp {
         }
         "/alerts" => html(200, pages::alerts_page(cfg.facts.as_ref(), &cfg.nav)),
         "/backups" => html(200, pages::backups_page(cfg.facts.as_ref(), &cfg.nav)),
+        "/graph" => html(200, pages::graph_page(cfg.facts.as_ref(), &cfg.nav)),
         _ if path.starts_with("/alerts/") => {
             let name = percent_decode(&path["/alerts/".len()..]);
             match pages::alert_page(cfg.facts.as_ref(), &cfg.nav, &name) {
@@ -142,13 +143,20 @@ fn handle(cfg: &Config, url: &str) -> Resp {
             )
         }
         "/assets/style.css" => asset(pages::style_css().as_bytes().to_vec(), "text/css"),
-        "/assets/htmx.min.js" => match cfg.assets.as_ref().map(|dir| dir.join("htmx.min.js")) {
-            Some(file) => match fs::read(file) {
-                Ok(bytes) => asset(bytes, "application/javascript"),
-                Err(_) => html(404, "asset htmx indisponible".to_string()),
-            },
-            None => html(404, "asset htmx non configuré (LAB_DOC_ASSETS)".to_string()),
-        },
+        _ if path.starts_with("/assets/") => {
+            let name = &path["/assets/".len()..];
+            let safe = !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            match (safe, cfg.assets.as_ref()) {
+                (true, Some(dir)) => match fs::read(dir.join(name)) {
+                    Ok(bytes) => asset(bytes, mime_for(name)),
+                    Err(_) => html(404, format!("asset introuvable : {name}")),
+                },
+                _ => html(404, "asset indisponible (LAB_DOC_ASSETS)".to_string()),
+            }
+        }
         _ if path.starts_with("/hosts/") => {
             let host = percent_decode(&path["/hosts/".len()..]);
             match pages::host_page(cfg.facts.as_ref(), &cfg.nav, &host) {
@@ -182,6 +190,15 @@ fn asset(bytes: Vec<u8>, mime: &str) -> Resp {
     let header = Header::from_bytes(&b"Content-Type"[..], mime.as_bytes().to_vec())
         .expect("en-tête statique valide");
     Response::from_data(bytes).with_header(header)
+}
+
+fn mime_for(name: &str) -> &'static str {
+    match Path::new(name).extension().and_then(|ext| ext.to_str()) {
+        Some("js") => "application/javascript",
+        Some("css") => "text/css",
+        Some("svg") => "image/svg+xml",
+        _ => "application/octet-stream",
+    }
 }
 
 fn query_param(query: Option<&str>, key: &str) -> String {
@@ -250,5 +267,12 @@ mod tests {
         assert_eq!(query_param(Some("x=1&q=restic"), "q"), "restic");
         assert_eq!(query_param(Some("x=1"), "q"), "");
         assert_eq!(query_param(None, "q"), "");
+    }
+
+    #[test]
+    fn mime_for_common_assets() {
+        assert_eq!(mime_for("htmx.min.js"), "application/javascript");
+        assert_eq!(mime_for("style.css"), "text/css");
+        assert_eq!(mime_for("data.bin"), "application/octet-stream");
     }
 }

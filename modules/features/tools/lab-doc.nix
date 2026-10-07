@@ -16,9 +16,16 @@ in
         url = "https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js";
         hash = "sha256-1v3HXyBOa976mbab8ebUrGm4o2T3eSn0XBNHa0AA9xc=";
       };
+      # mermaid pour le graphe d'architecture généré (item 21) : vendoré comme
+      # htmx, jamais de CDN au runtime.
+      mermaid = pkgs.fetchurl {
+        url = "https://cdn.jsdelivr.net/npm/mermaid@12.1.0/dist/mermaid.min.js";
+        hash = "sha256-ZISvwyhyo6oWysmna6GBah7UzIcKZZPMLhd1d1D1GLI=";
+      };
       assets = pkgs.runCommand "lab-doc-assets" { } ''
         mkdir -p $out
         cp ${htmx} $out/htmx.min.js
+        cp ${mermaid} $out/mermaid.min.js
       '';
 
       docsSource = lib.fileset.toSource {

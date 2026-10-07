@@ -1,5 +1,6 @@
 //! Serveur `lab-doc` : rendu du markdown de `docs/` croisé avec les faits.
 
+pub mod graph;
 pub mod pages;
 pub mod render;
 pub mod secrets;

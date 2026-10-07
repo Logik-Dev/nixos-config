@@ -26,9 +26,15 @@ pub fn render_site(
     fs::create_dir_all(out.join("assets"))?;
     fs::write(out.join("assets/style.css"), pages::style_css())?;
     if let Some(assets) = std::env::var_os("LAB_DOC_ASSETS") {
-        let htmx = Path::new(&assets).join("htmx.min.js");
-        if htmx.is_file() {
-            fs::copy(&htmx, out.join("assets/htmx.min.js"))?;
+        // Copie tout le dossier d'assets (htmx, mermaid) pour le hors-ligne.
+        if let Ok(entries) = fs::read_dir(Path::new(&assets)) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let target = out.join("assets").join(&name);
+                if entry.path().is_file() {
+                    fs::copy(entry.path(), target)?;
+                }
+            }
         }
     }
 
@@ -47,6 +53,7 @@ pub fn render_site(
     )?;
     write_page(out, "alerts.html", &pages::alerts_page(facts, &nav), 0)?;
     write_page(out, "backups.html", &pages::backups_page(facts, &nav), 0)?;
+    write_page(out, "graph.html", &pages::graph_page(facts, &nav), 0)?;
     if let Some(f) = facts {
         for alert in &f.alerts {
             if let Some(page) = pages::alert_page(facts, &nav, &alert.alert) {
@@ -158,6 +165,7 @@ fn map_url(url: &str, prefix: &str) -> String {
         ("/secrets", "secrets.html"),
         ("/alerts", "alerts.html"),
         ("/backups", "backups.html"),
+        ("/graph", "graph.html"),
         ("/hosts", "hosts.html"),
         ("/search", "search.html"),
     ] {

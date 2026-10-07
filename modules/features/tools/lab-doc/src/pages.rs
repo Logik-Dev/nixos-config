@@ -48,6 +48,8 @@ blockquote { border-left:3px solid var(--accent); margin:1rem 0; padding:.2rem 1
 .dot.unknown { color:#8b95a7; }
 .warn { background:#3a1d1d; border:1px solid #7f1d1d; border-radius:8px; padding:.6rem .9rem; margin:1rem 0; }
 .warn strong { color:#f87171; }
+.graph-scroll { overflow-x:auto; background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:1rem; }
+.graph-scroll .mermaid { margin:0; }
 "#;
 
 pub fn style_css() -> &'static str {
@@ -134,7 +136,8 @@ pub fn index(docs: &Path, nav: &Nav, facts: Option<&Facts>) -> String {
                 a href="/services" { "Services" } " · "
                 a href="/secrets" { "Secrets" } " · "
                 a href="/alerts" { "Alertes & runbooks" } " · "
-                a href="/backups" { "Couverture backup" }
+                a href="/backups" { "Couverture backup" } " · "
+                a href="/graph" { "Graphe" }
             }
         }
         (PreEscaped(body))
@@ -383,6 +386,48 @@ fn coverage_badge(status: &str) -> Markup {
         "partial" => html! { span class="dot unknown" { "◐ partiel" } },
         _ => html! { span class="dot ko" { "○ non couvert" } },
     }
+}
+
+pub fn graph_page(facts: Option<&Facts>, nav: &Nav) -> String {
+    let content = match facts {
+        None => html! { p { "Aucun fichier de faits chargé." } },
+        Some(f) => {
+            let graph = crate::graph::mermaid(f);
+            let mapping = crate::graph::postgres_mapping(f);
+            html! {
+                h1 { "Graphe d'architecture — " (f.host) }
+                p {
+                    "Généré depuis " code { "facts.json" } " à chaque requête : services, routes, Authelia, "
+                    "netns VPN, bases PostgreSQL et racines restic. Il ne peut pas mentir, contrairement au "
+                    "diagramme ASCII de " a href="/doc/monitoring" { "monitoring.md" } "."
+                }
+                div.graph-scroll {
+                    pre class="mermaid" { (graph) }
+                }
+                @if !mapping.is_empty() {
+                    h2 { "Bases PostgreSQL" }
+                    table {
+                        thead { tr { th { "Base" } th { "Service" } } }
+                        tbody {
+                            @for (db, service) in &mapping {
+                                tr {
+                                    td { code { (db) } }
+                                    td {
+                                        @if let Some(service) = service { code { (service) } } @else { "—" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                script src="/assets/mermaid.min.js" {}
+                script {
+                    "mermaid.initialize({ startOnLoad: true, theme: 'dark', themeVariables: { fontSize: '16px' }, flowchart: { useMaxWidth: false } });"
+                }
+            }
+        }
+    };
+    layout("Graphe", nav, None, content)
 }
 
 pub fn backups_page(facts: Option<&Facts>, nav: &Nav) -> String {

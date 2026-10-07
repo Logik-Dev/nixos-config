@@ -45,6 +45,30 @@ pub struct Facts {
     /// Couverture de sauvegarde : mounts + StateDirectory vs paths restic.
     #[serde(default)]
     pub backup_coverage: Option<BackupCoverage>,
+    /// Services isolés dans le network namespace VPN (nixos, si activé).
+    #[serde(default)]
+    pub vpn: Option<Vpn>,
+    /// Bases PostgreSQL (page graphe).
+    #[serde(default)]
+    pub postgresql: Option<Postgres>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Vpn {
+    pub namespace: String,
+    #[serde(default)]
+    pub address: Option<String>,
+    #[serde(default)]
+    pub services: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Postgres {
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub databases: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
