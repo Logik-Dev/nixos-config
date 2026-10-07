@@ -42,6 +42,37 @@ pub struct Facts {
     /// Casks/brews bruts (darwin uniquement).
     #[serde(default)]
     pub homebrew: Option<serde_json::Value>,
+    /// Couverture de sauvegarde : mounts + StateDirectory vs paths restic.
+    #[serde(default)]
+    pub backup_coverage: Option<BackupCoverage>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupCoverage {
+    #[serde(default)]
+    pub sources: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub state_dirs: Vec<CoverageEntry>,
+    #[serde(default)]
+    pub mounts: Vec<MountCoverage>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverageEntry {
+    pub path: String,
+    #[serde(default)]
+    pub units: Vec<String>,
+    /// `full`, `partial` ou `none`.
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MountCoverage {
+    pub mount_point: String,
+    pub status: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

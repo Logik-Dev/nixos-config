@@ -133,7 +133,8 @@ pub fn index(docs: &Path, nav: &Nav, facts: Option<&Facts>) -> String {
             p {
                 a href="/services" { "Services" } " · "
                 a href="/secrets" { "Secrets" } " · "
-                a href="/alerts" { "Alertes & runbooks" }
+                a href="/alerts" { "Alertes & runbooks" } " · "
+                a href="/backups" { "Couverture backup" }
             }
         }
         (PreEscaped(body))
@@ -374,6 +375,96 @@ pub fn alert_page(facts: Option<&Facts>, nav: &Nav, name: &str) -> Option<String
         p { "Contexte : " a href="/doc/monitoring#alertes" { "monitoring.md — Alertes" } }
     };
     Some(layout(&alert.alert, nav, None, content))
+}
+
+fn coverage_badge(status: &str) -> Markup {
+    match status {
+        "full" => html! { span class="dot ok" { "● couvert" } },
+        "partial" => html! { span class="dot unknown" { "◐ partiel" } },
+        _ => html! { span class="dot ko" { "○ non couvert" } },
+    }
+}
+
+pub fn backups_page(facts: Option<&Facts>, nav: &Nav) -> String {
+    let content = match facts.and_then(|f| f.backup_coverage.as_ref().map(|coverage| (f, coverage)))
+    {
+        None => html! { p { "Aucune donnée de couverture (faits absents ou hôte sans restic)." } },
+        Some((f, coverage)) => {
+            let full = coverage
+                .state_dirs
+                .iter()
+                .filter(|entry| entry.status == "full")
+                .count();
+            let partial = coverage
+                .state_dirs
+                .iter()
+                .filter(|entry| entry.status == "partial")
+                .count();
+            let none = coverage
+                .state_dirs
+                .iter()
+                .filter(|entry| entry.status == "none")
+                .count();
+            let gaps = coverage
+                .mounts
+                .iter()
+                .filter(|mount| mount.status == "none")
+                .count();
+            html! {
+                h1 { "Couverture de sauvegarde — " (f.host) }
+                p {
+                    "Croisement des mounts et des " code { "StateDirectory" } " des unités avec les " code { "paths" }
+                    " restic (" code { "backups.sources" } "). " code { "/var/lib/<x>" } " et " code { "/var/lib/private/<x>" }
+                    " sont équivalents (DynamicUser). PostgreSQL n'apparaît pas ici : il est couvert par pgBackRest (PITR) + dump logique."
+                }
+                div.cards {
+                    div.card { div.n { (full) } div.l { "état couvert" } }
+                    div.card { div.n { (partial) } div.l { "état partiel" } }
+                    div.card { div.n { (none) } div.l { "état non couvert" } }
+                    div.card { div.n { (gaps) } div.l { "mount non couvert" } }
+                }
+                h2 { "Répertoires d'état (StateDirectory)" }
+                table {
+                    thead { tr { th { "Chemin" } th { "Unités" } th { "Couverture" } } }
+                    tbody {
+                        @for entry in &coverage.state_dirs {
+                            tr {
+                                td { code { (entry.path) } }
+                                td {
+                                    @for unit in &entry.units { code { (unit) } " " }
+                                }
+                                td { (coverage_badge(&entry.status)) }
+                            }
+                        }
+                    }
+                }
+                h2 { "Mounts" }
+                table {
+                    thead { tr { th { "Point de montage" } th { "Couverture" } } }
+                    tbody {
+                        @for mount in &coverage.mounts {
+                            tr { td { code { (mount.mount_point) } } td { (coverage_badge(&mount.status)) } }
+                        }
+                    }
+                }
+                h2 { "Sources restic" }
+                table {
+                    thead { tr { th { "Source" } th { "Chemins" } } }
+                    tbody {
+                        @for (name, paths) in &coverage.sources {
+                            tr {
+                                td { code { (name) } }
+                                td {
+                                    @for path in paths { code { (path) } " " }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    layout("Couverture backup", nav, None, content)
 }
 
 pub fn host_page(facts: Option<&Facts>, nav: &Nav, requested: &str) -> Option<String> {

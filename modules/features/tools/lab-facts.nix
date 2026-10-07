@@ -26,6 +26,62 @@ in
       lib,
       ...
     }:
+    let
+      backupSources = config.backups.sources or { };
+      backupPaths = lib.concatMap (source: source.paths) (lib.attrValues backupSources);
+
+      # Couverture : `full` si un path de source est ancêtre OU égal, `partial`
+      # si seule une sous-partie est couverte, `none` sinon.
+      classify =
+        path:
+        let
+          full = lib.any (root: path == root || lib.hasPrefix "${root}/" path) backupPaths;
+          partial = lib.any (root: lib.hasPrefix "${path}/" root) backupPaths;
+        in
+        if full then
+          "full"
+        else if partial then
+          "partial"
+        else
+          "none";
+
+      stateDirNames = lib.concatMap (
+        unitName:
+        let
+          raw = config.systemd.services.${unitName}.serviceConfig.StateDirectory or null;
+          names =
+            if raw == null then
+              [ ]
+            else if builtins.isList raw then
+              raw
+            else
+              lib.splitString " " raw;
+        in
+        map (name: {
+          inherit unitName name;
+        }) (builtins.filter (name: name != "" && !(lib.hasInfix "%" name)) names)
+      ) (builtins.attrNames config.systemd.services);
+
+      # Un même StateDirectory peut être partagé par plusieurs unités : on
+      # regroupe par chemin, et `/var/lib/<x>` ≡ `/var/lib/private/<x>`
+      # (DynamicUser, leçon P0-2).
+      stateDirByPath = lib.foldl' (
+        acc: entry: acc // { ${entry.name} = (acc.${entry.name} or [ ]) ++ [ entry.unitName ]; }
+      ) { } stateDirNames;
+
+      stateDirStatus =
+        name:
+        let
+          public = classify "/var/lib/${name}";
+          private = classify "/var/lib/private/${name}";
+        in
+        if public == "full" || private == "full" then
+          "full"
+        else if public == "partial" || private == "partial" then
+          "partial"
+        else
+          "none";
+    in
     {
       environment.etc."homelab/facts.json".text = builtins.toJSON {
         schema = 1;
@@ -61,6 +117,22 @@ in
 
         firewall = {
           inherit (config.networking.firewall) allowedTCPPorts allowedUDPPorts;
+        };
+
+        # Couverture de sauvegarde (phase 5, item 22) : mounts + StateDirectory
+        # croisés avec les `paths` restic ; le genre de trou qu'on découvre le
+        # jour de la restauration.
+        backupCoverage = {
+          sources = lib.mapAttrs (_: source: source.paths) backupSources;
+          stateDirs = lib.mapAttrsToList (name: units: {
+            path = "/var/lib/${name}";
+            inherit units;
+            status = stateDirStatus name;
+          }) stateDirByPath;
+          mounts = map (fs: {
+            inherit (fs) mountPoint;
+            status = classify fs.mountPoint;
+          }) (lib.attrValues config.fileSystems);
         };
       };
     };

@@ -109,6 +109,7 @@ fn handle(cfg: &Config, url: &str) -> Resp {
             )
         }
         "/alerts" => html(200, pages::alerts_page(cfg.facts.as_ref(), &cfg.nav)),
+        "/backups" => html(200, pages::backups_page(cfg.facts.as_ref(), &cfg.nav)),
         _ if path.starts_with("/alerts/") => {
             let name = percent_decode(&path["/alerts/".len()..]);
             match pages::alert_page(cfg.facts.as_ref(), &cfg.nav, &name) {

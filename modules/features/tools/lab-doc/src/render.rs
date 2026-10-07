@@ -46,6 +46,7 @@ pub fn render_site(
         0,
     )?;
     write_page(out, "alerts.html", &pages::alerts_page(facts, &nav), 0)?;
+    write_page(out, "backups.html", &pages::backups_page(facts, &nav), 0)?;
     if let Some(f) = facts {
         for alert in &f.alerts {
             if let Some(page) = pages::alert_page(facts, &nav, &alert.alert) {
@@ -156,6 +157,7 @@ fn map_url(url: &str, prefix: &str) -> String {
         ("/services", "services.html"),
         ("/secrets", "secrets.html"),
         ("/alerts", "alerts.html"),
+        ("/backups", "backups.html"),
         ("/hosts", "hosts.html"),
         ("/search", "search.html"),
     ] {
