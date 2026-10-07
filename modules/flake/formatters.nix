@@ -15,6 +15,13 @@
         programs.ruff.enable = true;
         programs.rustfmt.enable = true;
         programs.stylua.enable = true;
+        # CSS/JS de lab-doc uniquement : les includes par défaut de prettier
+        # toucheraient markdown/json/yaml (tout le dépôt).
+        programs.prettier.enable = true;
+        programs.prettier.includes = [
+          "*.css"
+          "*.js"
+        ];
         # nufmt a été retiré de treefmt-nix en amont (absent du rev épinglé) :
         # on le câble à la main. Il formate en place, comme treefmt l'attend.
         settings.formatter.nufmt = {

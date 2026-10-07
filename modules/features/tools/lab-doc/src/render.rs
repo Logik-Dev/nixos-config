@@ -25,6 +25,7 @@ pub fn render_site(
 
     fs::create_dir_all(out.join("assets"))?;
     fs::write(out.join("assets/style.css"), pages::style_css())?;
+    fs::write(out.join("assets/app.js"), pages::app_js())?;
     if let Some(assets) = std::env::var_os("LAB_DOC_ASSETS") {
         // Copie tout le dossier d'assets (htmx, mermaid) pour le hors-ligne.
         if let Ok(entries) = fs::read_dir(Path::new(&assets)) {
@@ -42,7 +43,7 @@ pub fn render_site(
     write_page(
         out,
         "services.html",
-        &pages::services_page(facts, &std::collections::BTreeMap::new(), &nav),
+        &pages::services_page(facts, &std::collections::BTreeMap::new(), false, &nav),
         0,
     )?;
     write_page(
@@ -110,7 +111,7 @@ pub fn render_site(
     write_page(
         out,
         "search.html",
-        &pages::search_page(&[], &[], "", &nav),
+        &pages::search_page(&[], &[], "", false, &nav),
         0,
     )?;
 
@@ -154,7 +155,7 @@ fn staticize(html: &str, depth: usize) -> String {
         let at_attribute = i == 0 || bytes[i - 1].is_ascii_whitespace();
         let attr = at_attribute
             .then(|| {
-                ["href=\"", "src=\""]
+                ["href=\"", "src=\"", "action=\""]
                     .iter()
                     .find(|attr| html[i..].starts_with(**attr))
             })
@@ -252,5 +253,12 @@ mod tests {
         let out = staticize(html, 1);
         assert!(out.contains(r#"href="../doc/foo.html""#));
         assert!(out.contains(r#"data-x="href="/doc/bar""#));
+    }
+
+    #[test]
+    fn staticize_rewrites_form_actions() {
+        let html = r#"<form action="/search" method="get">"#;
+        let out = staticize(html, 0);
+        assert!(out.contains(r#"action="search.html""#));
     }
 }

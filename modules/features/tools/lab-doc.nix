@@ -22,10 +22,26 @@ in
         url = "https://cdn.jsdelivr.net/npm/mermaid@12.1.0/dist/mermaid.min.js";
         hash = "sha256-ZISvwyhyo6oWysmna6GBah7UzIcKZZPMLhd1d1D1GLI=";
       };
+      # Polices « Encre & Lumière » : sous-ensembles latins variables (woff2)
+      # épinglés par hash, servis en relatif par le CSS (compatible file://).
+      inter = pkgs.fetchurl {
+        url = "https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5.3.0/files/inter-latin-wght-normal.woff2";
+        hash = "sha256-MQDndehhbNJhG+7PojpCY9cDdYZ4m0PwNSNqLm+9TGI=";
+      };
+      jetbrainsMono = pkgs.fetchurl {
+        url = "https://cdn.jsdelivr.net/npm/@fontsource-variable/jetbrains-mono@5.3.0/files/jetbrains-mono-latin-wght-normal.woff2";
+        hash = "sha256-GL5FJyS/3CNsB0ypSiSaf0GoZ1LH0EqyWM6e1WUfan4=";
+      };
       assets = pkgs.runCommand "lab-doc-assets" { } ''
         mkdir -p $out
         cp ${htmx} $out/htmx.min.js
         cp ${mermaid} $out/mermaid.min.js
+        cp ${inter} $out/inter-variable.woff2
+        cp ${jetbrainsMono} $out/jetbrains-mono-variable.woff2
+        cat > $out/fonts.LICENSE.txt <<'EOF'
+        Inter — SIL Open Font License 1.1 — https://github.com/rsms/inter
+        JetBrains Mono — SIL Open Font License 1.1 — https://github.com/JetBrains/JetBrainsMono
+        EOF
       '';
 
       docsSource = lib.fileset.toSource {

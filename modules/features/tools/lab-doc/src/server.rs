@@ -167,7 +167,7 @@ fn handle(
             let statuses = cfg.facts.as_ref().map(status::collect).unwrap_or_default();
             html(
                 200,
-                pages::services_page(cfg.facts.as_ref(), &statuses, &cfg.nav),
+                pages::services_page(cfg.facts.as_ref(), &statuses, true, &cfg.nav),
             )
         }
         "/secrets" => {
@@ -259,7 +259,10 @@ fn handle(
                 .as_ref()
                 .map(|facts| search::search_facts(facts, &q))
                 .unwrap_or_default();
-            html(200, pages::search_page(&hits, &fact_hits, &q, &cfg.nav))
+            html(
+                200,
+                pages::search_page(&hits, &fact_hits, &q, true, &cfg.nav),
+            )
         }
         "/fragments/search" => {
             let q = query_param(query, "q");
@@ -278,10 +281,14 @@ fn handle(
             let statuses = cfg.facts.as_ref().map(status::collect).unwrap_or_default();
             html(
                 200,
-                pages::services_fragment(cfg.facts.as_ref(), &statuses).into_string(),
+                pages::services_fragment(cfg.facts.as_ref(), &statuses, true).into_string(),
             )
         }
         "/assets/style.css" => asset(pages::style_css().as_bytes().to_vec(), "text/css"),
+        "/assets/app.js" => asset(
+            pages::app_js().as_bytes().to_vec(),
+            "application/javascript",
+        ),
         _ if path.starts_with("/assets/") => {
             let name = &path["/assets/".len()..];
             let safe = !name.is_empty()

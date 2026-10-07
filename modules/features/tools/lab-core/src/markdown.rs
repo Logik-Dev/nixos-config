@@ -4,10 +4,11 @@
 //! convertir en HTML (pulldown-cmark) et réécrire les liens internes
 //! `foo.md#ancre` vers les routes du serveur (`/doc/foo#ancre`).
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, html};
+use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd, html};
 
 /// Accepte une racine de dépôt (qui contient `docs/`) ou directement le
 /// dossier `docs/`.
@@ -102,14 +103,32 @@ fn render_options() -> Options {
         | Options::ENABLE_SMART_PUNCTUATION
 }
 
+/// Entrée du sommaire « Sur cette page » (titres h2/h3 avec id généré).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TocEntry {
+    pub level: u8,
+    pub id: String,
+    pub title: String,
+}
+
+/// Convertit le markdown d'une page en HTML, liens internes réécrits, avec le
+/// sommaire des sections. Les titres sans `{#id}` reçoivent un id slugifié
+/// (unicité par page) : les ancres restent stables pour le sommaire, les
+/// permaliens et les liens croisés.
+pub fn render_with_toc(docs: &Path, rel: &str) -> Option<(String, Vec<TocEntry>)> {
+    let text = fs::read_to_string(docs.join(rel)).ok()?;
+    let events: Vec<Event> = Parser::new_ext(&text, render_options())
+        .map(|event| rewrite_link(docs, rel, event))
+        .collect();
+    let (events, toc) = with_heading_ids(events);
+    let mut out = String::new();
+    html::push_html(&mut out, events.into_iter());
+    Some((out, toc))
+}
+
 /// Convertit le markdown d'une page en HTML, liens internes réécrits.
 pub fn render(docs: &Path, rel: &str) -> Option<String> {
-    let text = fs::read_to_string(docs.join(rel)).ok()?;
-    let parser =
-        Parser::new_ext(&text, render_options()).map(|event| rewrite_link(docs, rel, event));
-    let mut out = String::new();
-    html::push_html(&mut out, parser);
-    Some(out)
+    render_with_toc(docs, rel).map(|(html, _)| html)
 }
 
 /// Rend du markdown « libre » (sans réécriture de liens) : pages générées
@@ -118,6 +137,116 @@ pub fn render_str(text: &str) -> String {
     let mut out = String::new();
     html::push_html(&mut out, Parser::new_ext(text, render_options()));
     out
+}
+
+/// Ajoute un id aux titres qui n'en ont pas et extrait le sommaire (h2/h3).
+/// Les `{#id}` explicites sont conservés tels quels : `docs-coverage` les
+/// vérifie, on ne peut pas les réécrire.
+fn with_heading_ids<'a>(events: Vec<Event<'a>>) -> (Vec<Event<'a>>, Vec<TocEntry>) {
+    let mut out = Vec::with_capacity(events.len());
+    let mut toc = Vec::new();
+    let mut used: HashSet<String> = HashSet::new();
+    let mut index = 0;
+    while index < events.len() {
+        match &events[index] {
+            Event::Start(Tag::Heading {
+                level,
+                id,
+                classes,
+                attrs,
+            }) => {
+                let mut end = index + 1;
+                let mut text = String::new();
+                while end < events.len() {
+                    match &events[end] {
+                        Event::End(TagEnd::Heading(_)) => break,
+                        Event::Text(part) | Event::Code(part) => text.push_str(part),
+                        Event::SoftBreak | Event::HardBreak => text.push(' '),
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                let title = collapse_whitespace(&text);
+                let slug = unique_slug(&title, id.as_deref(), &mut used);
+                let level_number = heading_level_number(*level);
+                if matches!(level_number, 2 | 3) {
+                    toc.push(TocEntry {
+                        level: level_number,
+                        id: slug.clone(),
+                        title,
+                    });
+                }
+                out.push(Event::Start(Tag::Heading {
+                    level: *level,
+                    id: Some(CowStr::from(slug)),
+                    classes: classes.clone(),
+                    attrs: attrs.clone(),
+                }));
+                out.extend(events[index + 1..=end].iter().cloned());
+                index = end + 1;
+            }
+            event => {
+                out.push(event.clone());
+                index += 1;
+            }
+        }
+    }
+    (out, toc)
+}
+
+fn heading_level_number(level: pulldown_cmark::HeadingLevel) -> u8 {
+    match level {
+        pulldown_cmark::HeadingLevel::H1 => 1,
+        pulldown_cmark::HeadingLevel::H2 => 2,
+        pulldown_cmark::HeadingLevel::H3 => 3,
+        pulldown_cmark::HeadingLevel::H4 => 4,
+        pulldown_cmark::HeadingLevel::H5 => 5,
+        pulldown_cmark::HeadingLevel::H6 => 6,
+    }
+}
+
+/// Id de titre : `{#id}` s'il existe (marqué comme utilisé), sinon un slug
+/// ASCII (`É` → `e`) unique — `titre`, `titre-1`, `titre-2`…
+fn unique_slug(title: &str, explicit: Option<&str>, used: &mut HashSet<String>) -> String {
+    if let Some(id) = explicit.filter(|id| !id.is_empty()) {
+        used.insert(id.to_string());
+        return id.to_string();
+    }
+    let base = slugify(title);
+    let mut candidate = base.clone();
+    let mut counter = 1;
+    while !used.insert(candidate.clone()) {
+        candidate = format!("{base}-{counter}");
+        counter += 1;
+    }
+    candidate
+}
+
+/// Slug façon GitHub : accents repliés, minuscules, tout le reste en `-`.
+fn slugify(title: &str) -> String {
+    let folded = crate::search::fold(title);
+    let mut out = String::with_capacity(folded.len());
+    let mut pending_dash = false;
+    for ch in folded.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if pending_dash && !out.is_empty() {
+                out.push('-');
+            }
+            pending_dash = false;
+            out.push(ch);
+        } else {
+            pending_dash = true;
+        }
+    }
+    if out.is_empty() {
+        "section".to_string()
+    } else {
+        out
+    }
+}
+
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn rewrite_link<'a>(docs: &Path, rel: &str, event: Event<'a>) -> Event<'a> {
@@ -359,5 +488,41 @@ mod tests {
         let docs = fixture("title");
         let text = fs::read_to_string(docs.join("services.md")).unwrap();
         assert_eq!(page_title(&text, "services.md"), "Services");
+    }
+
+    #[test]
+    fn heading_ids_are_generated_unique_and_accent_folded() {
+        let docs = fixture("toc");
+        fs::write(
+            docs.join("toc.md"),
+            "# Titre\n\n## Mise à jour\n\n## Mise à jour\n\n### Détails {#details-fixes}\n\n#### Hors sommaire\n",
+        )
+        .unwrap();
+        let (html, toc) = render_with_toc(&docs, "toc.md").expect("rendu");
+        assert!(html.contains("id=\"mise-a-jour\""));
+        assert!(html.contains("id=\"mise-a-jour-1\""));
+        assert!(html.contains("id=\"details-fixes\""));
+        assert!(html.contains("id=\"hors-sommaire\""));
+        assert_eq!(toc.len(), 3);
+        assert_eq!(toc[0].level, 2);
+        assert_eq!(toc[0].id, "mise-a-jour");
+        assert_eq!(toc[0].title, "Mise à jour");
+        assert_eq!(toc[2].level, 3);
+        assert_eq!(toc[2].id, "details-fixes");
+    }
+
+    #[test]
+    fn render_keeps_explicit_anchor_untouched() {
+        let docs = fixture("explicit");
+        let (html, toc) = render_with_toc(&docs, "services.md").expect("rendu");
+        assert!(html.contains("id=\"jellyfin\""));
+        assert_eq!(toc[0].id, "jellyfin");
+    }
+
+    #[test]
+    fn render_plain_has_no_toc_and_still_renders() {
+        let docs = fixture("plain");
+        let html = render(&docs, "services.md").expect("rendu");
+        assert!(html.contains("id=\"jellyfin\""));
     }
 }
