@@ -55,6 +55,7 @@ connexion sur un en-tête non-ASCII, d'où le retrait de `Remote-Name` des
 | `/diff` | changelog de génération (facts.json de la génération précédente) |
 | `/risques` | IDs d'audit + fraîcheur des docs (`?statut=`) |
 | `/options` | renvoi vers la référence `nixosOptionsDoc` du bundle statique |
+| `/actions` | allowlist `lab.actions` : unité, état brut, description (lecture seule pour l'instant) |
 | `/search` · `/fragments/search` | recherche unifiée prose + faits (« Où est X ? ») |
 | `/assets/*` | htmx / mermaid vendorés par `fetchurl` (jamais de CDN) |
 
@@ -94,7 +95,8 @@ ports dupliqués et plage réservée 3000–3010, descriptions des options maiso
 
 ## Contrôle (`lab.actions`) {#lab-doc-controle}
 
-Phase 6 : allowlist d'unités déclarée en Nix, règle polkit générée depuis elle,
-CSRF par session, audit journald, ntfy. Le pouvoir de l'interface est exactement
-l'ensemble déclaré — pas d'endpoint générique. Décisions : [plan, revue de la
-phase 6](lab-doc-plan.md#phase-6-revue).
+Phase 6 : la page `/actions` affiche l'allowlist `lab.actions` et l'état réel
+des unités (lecture seule pour l'instant) ; suivront la règle polkit générée
+depuis cette même liste, le CSRF par session, l'audit journald et ntfy. Le
+pouvoir de l'interface est exactement l'ensemble déclaré — pas d'endpoint
+générique. Décisions : [plan, revue de la phase 6](lab-doc-plan.md#phase-6-revue).

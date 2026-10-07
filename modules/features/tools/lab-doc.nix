@@ -49,6 +49,10 @@ in
         ];
         cargoLock.lockFile = ./Cargo.lock;
         buildAndTestSubdir = "lab-doc";
+        # Sans `--workspace`, seuls les tests de `lab-doc` partent : ceux de
+        # `lab-core` (faits, diff, recherche) ne tournaient nulle part
+        # (homelab-tools est stubbé ici, testé par sa propre dérivation).
+        cargoTestFlags = [ "--workspace" ];
         postPatch = ws.stubMembers [ "homelab-tools" ];
         nativeBuildInputs = [ pkgs.makeWrapper ];
         # Le serveur lit les assets au runtime (pas d'embed) : le wrapper fixe

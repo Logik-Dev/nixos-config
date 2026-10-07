@@ -51,6 +51,19 @@ pub struct Facts {
     /// Bases PostgreSQL (page graphe).
     #[serde(default)]
     pub postgresql: Option<Postgres>,
+    /// Pouvoir exposé par l'UI (phase 6) : `lab.actions` sérialisé.
+    #[serde(default)]
+    pub actions: BTreeMap<String, Action>,
+}
+
+/// Une action de l'UI lab-doc : exactement une unité systemd démarrable.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Action {
+    pub unit: String,
+    #[serde(default)]
+    pub confirm: bool,
+    #[serde(default)]
+    pub description: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -236,6 +249,33 @@ mod tests {
             facts.timers["fstrim"].on_calendar.as_ref().unwrap(),
             &serde_json::json!(["", "weekly"])
         );
+    }
+
+    #[test]
+    fn reads_actions_with_confirm_flag() {
+        let facts = Facts::from_json(
+            r#"{
+              "schema": 1,
+              "host": "hyper",
+              "actions": {
+                "musique-prepare": {
+                  "unit": "musique-prepare.service",
+                  "confirm": false,
+                  "description": "Découpe et met en file."
+                },
+                "gmail-cleanup": { "unit": "gmail-cleanup.service", "confirm": true, "description": "Nettoyage Gmail." }
+              }
+            }"#,
+        )
+        .expect("facts avec actions");
+
+        assert_eq!(facts.actions.len(), 2);
+        assert_eq!(
+            facts.actions["musique-prepare"].unit,
+            "musique-prepare.service"
+        );
+        assert!(!facts.actions["musique-prepare"].confirm);
+        assert!(facts.actions["gmail-cleanup"].confirm);
     }
 
     #[test]

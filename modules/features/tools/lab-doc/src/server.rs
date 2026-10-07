@@ -173,6 +173,17 @@ fn handle(cfg: &Config, url: &str) -> Resp {
                 .and_then(|path| fs::read_to_string(path).ok());
             html(200, pages::options_page(options_md.as_deref(), &cfg.nav))
         }
+        "/actions" => {
+            let states = cfg
+                .facts
+                .as_ref()
+                .map(status::collect_actions)
+                .unwrap_or_default();
+            html(
+                200,
+                pages::actions_page(cfg.facts.as_ref(), &states, &cfg.nav),
+            )
+        }
         _ if path.starts_with("/alerts/") => {
             let name = percent_decode(&path["/alerts/".len()..]);
             match pages::alert_page(cfg.facts.as_ref(), &cfg.nav, &name) {

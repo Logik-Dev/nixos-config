@@ -8,7 +8,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::status::ServiceStatus;
+use crate::status::{ServiceStatus, UnitState};
 
 const STYLE: &str = r#"
 :root { color-scheme: dark; --bg:#11141a; --panel:#171b23; --fg:#dce3ee; --muted:#8b95a7; --accent:#6ea8fe; --border:#2a3140; }
@@ -140,7 +140,8 @@ pub fn index(docs: &Path, nav: &Nav, facts: Option<&Facts>) -> String {
                 a href="/graph" { "Graphe" } " · "
                 a href="/diff" { "Diff générations" } " · "
                 a href="/risques" { "Risques & péremption" } " · "
-                a href="/options" { "Options" }
+                a href="/options" { "Options" } " · "
+                a href="/actions" { "Actions" }
             }
         }
         (PreEscaped(body))
@@ -257,6 +258,74 @@ fn services_table(facts: &Facts, statuses: &BTreeMap<String, ServiceStatus>) -> 
             }
         }
     }
+}
+
+/// État brut d'une unité pour `/actions` : contrairement aux pastilles de
+/// `/services`, on affiche `ActiveState`/`SubState` tels quels — une unité
+/// oneshot est `activating` pendant son exécution.
+fn unit_state_badge(state: &UnitState) -> Markup {
+    if state.active_state.is_empty() {
+        return html! { span class="dot unknown" { "● inconnu" } };
+    }
+    let class = match state.active_state.as_str() {
+        "active" => "ok",
+        "failed" => "ko",
+        _ => "unknown",
+    };
+    html! { span class=(format!("dot {class}")) { "● " (state.active_state) " (" (state.sub_state) ")" } }
+}
+
+/// Page `/actions` — lecture seule pour l'instant : l'allowlist `lab.actions`
+/// (phase 6) est affichée avec l'état réel des unités ; le déclenchement
+/// arrive avec la règle polkit et le jeton CSRF.
+pub fn actions_page(
+    facts: Option<&Facts>,
+    states: &BTreeMap<String, UnitState>,
+    nav: &Nav,
+) -> String {
+    let content = match facts {
+        None => html! { p { "Aucun fichier de faits chargé." } },
+        Some(f) => html! {
+            h1 { "Actions — " (f.host) }
+            p {
+                "Allowlist " code { "lab.actions" } " : chaque action correspond exactement à une unité systemd, "
+                "déclarée en Nix et vérifiée par " code { "nix flake check" } ". Aucun bouton n'est encore actif "
+                "(phase 6 en cours)."
+            }
+            @if f.actions.is_empty() {
+                p { "Aucune action déclarée sur cet hôte." }
+            } @else {
+                table {
+                    thead {
+                        tr {
+                            th { "Action" }
+                            th { "Unité" }
+                            th { "État" }
+                            th { "Confirmation" }
+                            th { "Description" }
+                        }
+                    }
+                    tbody {
+                        @for (name, action) in &f.actions {
+                            tr id=(format!("action-{name}")) {
+                                td { code { (name) } }
+                                td { code { (action.unit) } }
+                                td {
+                                    @match states.get(name) {
+                                        Some(state) => (unit_state_badge(state)),
+                                        None => (unit_state_badge(&UnitState::default())),
+                                    }
+                                }
+                                td { (if action.confirm { "requise" } else { "directe" }) }
+                                td { (action.description) }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    };
+    layout("Actions", nav, None, content)
 }
 
 pub fn secrets_page(
@@ -398,7 +467,7 @@ pub fn options_page(options_md: Option<&str>, nav: &Nav) -> String {
             p {
                 "Référence générée par " code { "nixosOptionsDoc" } " au build (namespaces "
                 code { "traefik" } ", " code { "musique" } ", " code { "gmail-cleanup" } ", " code { "backups" } ", "
-                code { "notify" } ", " code { "vpn" } "). "
+                code { "notify" } ", " code { "vpn" } ", " code { "lab" } "). "
             }
             (PreEscaped(lab_core::markdown::render_str(markdown)))
         },

@@ -51,6 +51,12 @@ pub fn render_site(
         &pages::secrets_page(facts, &std::collections::BTreeMap::new(), &nav),
         0,
     )?;
+    write_page(
+        out,
+        "actions.html",
+        &pages::actions_page(facts, &std::collections::BTreeMap::new(), &nav),
+        0,
+    )?;
     write_page(out, "alerts.html", &pages::alerts_page(facts, &nav), 0)?;
     write_page(out, "backups.html", &pages::backups_page(facts, &nav), 0)?;
     write_page(out, "graph.html", &pages::graph_page(facts, &nav), 0)?;
@@ -204,6 +210,7 @@ fn map_url(url: &str, prefix: &str) -> String {
         ("/diff", "diff.html"),
         ("/risques", "risques.html"),
         ("/options", "options.html"),
+        ("/actions", "actions.html"),
         ("/hosts", "hosts.html"),
         ("/search", "search.html"),
     ] {
@@ -230,6 +237,7 @@ mod tests {
         );
         assert_eq!(map_url("/assets/style.css", ""), "assets/style.css");
         assert_eq!(map_url("/services", ""), "services.html");
+        assert_eq!(map_url("/actions", ""), "actions.html");
         assert_eq!(map_url("/hosts/hyper", "../"), "../hosts-hyper.html");
         assert_eq!(map_url("/", "../"), "../index.html");
         assert_eq!(

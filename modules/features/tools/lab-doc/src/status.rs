@@ -16,6 +16,66 @@ pub struct ServiceStatus {
     pub probe_success: Option<bool>,
 }
 
+/// État brut d'une unité pour `/actions` (`ActiveState`/`SubState`) : les
+/// unités oneshot passent par `activating` pendant leur exécution, que
+/// `is-active` écrase en un vague « est actif ou non ».
+#[derive(Debug, Clone, Default)]
+pub struct UnitState {
+    pub active_state: String,
+    pub sub_state: String,
+}
+
+/// Un `systemctl show` par action déclarée (3 en pratique) : c'est la page qui
+/// décide de la fraîcheur, comme pour `/services`.
+pub fn collect_actions(facts: &Facts) -> BTreeMap<String, UnitState> {
+    let systemctl = std::env::var("LAB_DOC_SYSTEMCTL").unwrap_or_else(|_| "systemctl".to_string());
+    facts
+        .actions
+        .iter()
+        .map(|(name, action)| {
+            (
+                name.clone(),
+                unit_state(&systemctl, &action.unit).unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+/// `systemctl show --property=ActiveState --property=SubState <unité>` : on
+/// parse ligne à ligne (`Clé=Valeur`) car l'ordre de sortie de systemd n'est
+/// pas celui des options de la ligne de commande.
+fn unit_state(systemctl: &str, unit: &str) -> Option<UnitState> {
+    let output = Command::new(systemctl)
+        .args([
+            "show",
+            "--property=ActiveState",
+            "--property=SubState",
+            unit,
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_show_output(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_show_output(text: &str) -> Option<UnitState> {
+    let mut state = UnitState::default();
+    for line in text.lines() {
+        match line.split_once('=') {
+            Some(("ActiveState", value)) => state.active_state = value.to_string(),
+            Some(("SubState", value)) => state.sub_state = value.to_string(),
+            _ => {}
+        }
+    }
+    if state.active_state.is_empty() {
+        None
+    } else {
+        Some(state)
+    }
+}
+
 pub fn collect(facts: &Facts) -> BTreeMap<String, ServiceStatus> {
     let systemctl = std::env::var("LAB_DOC_SYSTEMCTL").unwrap_or_else(|_| "systemctl".to_string());
     let prometheus = std::env::var("LAB_DOC_PROMETHEUS_URL")
@@ -172,5 +232,14 @@ mod tests {
             systemctl_is_active("/nonexistent/systemctl", "x.service"),
             None
         );
+    }
+
+    #[test]
+    fn unit_state_parses_show_output() {
+        let state = parse_show_output("ActiveState=activating\nSubState=start\n").unwrap();
+        assert_eq!(state.active_state, "activating");
+        assert_eq!(state.sub_state, "start");
+        assert!(parse_show_output("garbage").is_none());
+        assert!(unit_state("/nonexistent/systemctl", "x.service").is_none());
     }
 }
