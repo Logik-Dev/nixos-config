@@ -34,7 +34,7 @@
 | Import musique classique (m4) | `musique` (fzf ; `musique add [magnet\|\.torrent]`, `musique liste`, `musique prepare`, `musique journal`, `musique brut`, `musique corriger [<release-mbid\|url>]` — `brut` exige `EDITOR`) |
 | Gmail cleanup (m4, lecture seule) | `gmail-cleanup status` · `scan --dry-run` · `sample --n 150` · `eval --csv eval.csv` · `whitelist list\|add\|test` (mutations refusées : `can_mutate=false`) |
 | Gmail cleanup (hyper) | `sudo systemctl start gmail-cleanup` (scan/classify/apply) · `sudo systemctl start gmail-cleanup-purge` · timers via `gmail-cleanup.timers.enable` ; l'éval qui débloque les mutations est celle de la DB hyper (procédure : `docs/gmail-cleanup-plan.md` § 4) |
-| Docs (site dérivé) | `nix run .#lab-doc -- serve --docs-dir . --facts /etc/homelab/facts.json` ; en ligne : `lab.hyper.logikdev.fr` (3010, Authelia) · bundle hors ligne : `nix build .#lab-doc-static` |
+| Docs (site dérivé) | `nix run .#lab-doc -- serve --docs-dir . --facts /etc/homelab/facts.json` ; recherche CLI : `nix run .#lab-doc -- find <termes>` (prose + faits) ; en ligne : `lab.hyper.logikdev.fr` (3010, Authelia) · bundle hors ligne : `nix build .#lab-doc-static` |
 | Docs (mdBook) | `nix run .#docs` (local, port 3000) · `nix build .#docs` · hébergé : `docs.hyper.logikdev.fr` (3005) |
 
 Always run `nix flake check` before committing.
