@@ -70,12 +70,27 @@ pub fn run(
     });
 
     let server = Server::http((host, port)).map_err(|err| format!("bind {host}:{port} : {err}"))?;
-    for request in server.incoming_requests() {
+    for mut request in server.incoming_requests() {
         let method = request.method().as_str().to_string();
         let url = request.url().to_string();
         let cookie = header_value(request.headers(), "Cookie");
         let csrf = header_value(request.headers(), "X-CSRF-Token");
-        let response = handle(&cfg, &method, &url, cookie.as_deref(), csrf.as_deref());
+        // Seuls les POST portent un corps (form htmx) ; borné par prudence.
+        let body = if method == "POST" {
+            let mut buf = Vec::new();
+            let _ = request.as_reader().take(64 * 1024).read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        } else {
+            String::new()
+        };
+        let response = handle(
+            &cfg,
+            &method,
+            &url,
+            cookie.as_deref(),
+            csrf.as_deref(),
+            &body,
+        );
         eprintln!("{method} {url} -> {}", response.status_code().0);
         let _ = request.respond(response);
     }
@@ -129,14 +144,21 @@ pub fn load_facts(path: Option<&Path>) -> Option<Facts> {
     }
 }
 
-fn handle(cfg: &Config, method: &str, url: &str, cookie: Option<&str>, csrf: Option<&str>) -> Resp {
+fn handle(
+    cfg: &Config,
+    method: &str,
+    url: &str,
+    cookie: Option<&str>,
+    csrf: Option<&str>,
+    body: &str,
+) -> Resp {
     let (path, query) = match url.split_once('?') {
         Some((path, query)) => (path, Some(query)),
         None => (url, None),
     };
 
     if method == "POST" {
-        return handle_post(cfg, path, cookie, csrf);
+        return handle_post(cfg, path, cookie, csrf, body);
     }
 
     match path {
@@ -298,7 +320,13 @@ fn handle(cfg: &Config, method: &str, url: &str, cookie: Option<&str>, csrf: Opt
 /// POST réservés aux actions (phase 6, étape 3) : la chaîne d'auth est
 /// éprouvée avant tout pouvoir — jeton de session valide, puis nom d'action
 /// dans l'allowlist. Le déclenchement réel arrive à l'étape suivante.
-fn handle_post(cfg: &Config, path: &str, cookie: Option<&str>, csrf: Option<&str>) -> Resp {
+fn handle_post(
+    cfg: &Config,
+    path: &str,
+    cookie: Option<&str>,
+    csrf: Option<&str>,
+    body: &str,
+) -> Resp {
     let Some(name) = path
         .strip_prefix("/actions/")
         .filter(|name| !name.is_empty())
@@ -322,15 +350,14 @@ fn handle_post(cfg: &Config, path: &str, cookie: Option<&str>, csrf: Option<&str
         audit(&name, "-", "inconnue", "");
         return action_result(404, "ko", &format!("action inconnue : {name}"));
     };
-    if action.confirm {
-        // Étape 6 : la confirmation (`hx-confirm` + paramètre) n'est pas encore
-        // câblée ; en attendant le serveur refuse — l'allowlist n'est pas un
-        // droit d'exécution à elle seule.
+    if action.confirm && form_param(body, "confirm").as_deref() != Some("oui") {
+        // Le `hx-confirm` de l'UI ne suffit pas : le serveur exige le
+        // paramètre, un POST direct sans confirmation est refusé.
         audit(&name, &action.unit, "confirmation-absente", "");
         return action_result(
-            501,
+            422,
             "unknown",
-            &format!("action '{name}' : la confirmation n'est pas encore activée"),
+            &format!("action '{name}' : confirmation requise (unité sensible)"),
         );
     }
     run_action(cfg, &name, &action.unit)
@@ -591,6 +618,14 @@ fn mime_for(name: &str) -> &'static str {
     }
 }
 
+/// Paramètre d'un corps `application/x-www-form-urlencoded` (htmx `hx-vals`).
+fn form_param(body: &str, key: &str) -> Option<String> {
+    body.split('&').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        (name == key).then(|| percent_decode(value))
+    })
+}
+
 fn query_param(query: Option<&str>, key: &str) -> String {
     let Some(query) = query else {
         return String::new();
@@ -710,6 +745,24 @@ mod tests {
     fn first_line_keeps_only_the_headline() {
         assert_eq!(first_line("refus\nsuite\n"), "refus");
         assert_eq!(first_line(""), "");
+    }
+
+    #[test]
+    fn form_param_reads_confirmation() {
+        assert_eq!(
+            form_param("confirm=oui", "confirm"),
+            Some("oui".to_string())
+        );
+        assert_eq!(
+            form_param("a=1&confirm=oui", "confirm"),
+            Some("oui".to_string())
+        );
+        assert_eq!(
+            form_param("confirm=o%75i", "confirm"),
+            Some("oui".to_string())
+        );
+        assert_eq!(form_param("a=1", "confirm"), None);
+        assert_eq!(form_param("", "confirm"), None);
     }
 
     #[test]

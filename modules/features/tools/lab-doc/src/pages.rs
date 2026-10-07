@@ -297,14 +297,16 @@ pub fn actions_page(
             h1 { "Actions — " (f.host) }
             p {
                 "Allowlist " code { "lab.actions" } " : chaque action correspond exactement à une unité systemd, "
-                "déclarée en Nix et vérifiée par " code { "nix flake check" } ". Le démarrage est journalisé et "
-                "limité à un déclenchement par minute et par action."
+                "déclarée en Nix et vérifiée par " code { "nix flake check" } ". Le démarrage est journalisé "
+                "(journald + ntfy), limité à un déclenchement par minute, et les unités sensibles demandent une "
+                "confirmation. L'ensemble de ces unités est exactement le pouvoir de l'interface : ni paramètre, "
+                "ni endpoint générique."
             }
             @if f.actions.is_empty() {
                 p { "Aucune action déclarée sur cet hôte." }
             } @else {
                 div hx-headers=[csrf_token.map(|token| format!("{{\"X-CSRF-Token\":\"{token}\"}}"))] {
-                    (actions_table(f, states))
+                    (actions_table(f, states, csrf_token.is_some()))
                 }
             }
             @if csrf_token.is_some() {
@@ -324,7 +326,10 @@ pub fn actions_page(
     layout("Actions", nav, None, content)
 }
 
-fn actions_table(f: &Facts, states: &BTreeMap<String, UnitState>) -> Markup {
+/// `live` = page servie par le serveur (jeton CSRF présent) : le bundle
+/// statique affiche l'allowlist mais aucun bouton — l'exécution n'existe que
+/// sur l'hôte.
+fn actions_table(f: &Facts, states: &BTreeMap<String, UnitState>, live: bool) -> Markup {
     html! {
         table {
             thead {
@@ -351,13 +356,17 @@ fn actions_table(f: &Facts, states: &BTreeMap<String, UnitState>) -> Markup {
                         td { (if action.confirm { "requise" } else { "directe" }) }
                         td { (action.description) }
                         td {
-                            @if action.confirm {
-                                button disabled title="confirmation pas encore activée" { "Démarrer" }
-                            } @else {
+                            @if live {
                                 button hx-post=(format!("/actions/{name}"))
                                        hx-target=(format!("#result-{name}"))
-                                       hx-swap="innerHTML" { "Démarrer" }
+                                       hx-swap="innerHTML"
+                                       hx-confirm=[action.confirm.then(|| format!("Démarrer {} ?", action.unit))]
+                                       hx-vals=[action.confirm.then(|| "{\"confirm\":\"oui\"}".to_string())] {
+                                    "Démarrer"
+                                }
                                 span id=(format!("result-{name}")) {}
+                            } @else {
+                                "—"
                             }
                         }
                     }
@@ -928,12 +937,18 @@ mod tests {
     }
 
     #[test]
-    fn actions_page_offers_a_button_only_for_direct_actions() {
+    fn actions_page_confirms_sensitive_actions_and_is_read_only_offline() {
         let facts = facts_with_actions();
         let page = actions_page(Some(&facts), &BTreeMap::new(), Some("tok"), &Nav::default());
         assert!(page.contains("hx-post=\"/actions/musique-prepare\""));
+        assert!(page.contains("hx-post=\"/actions/gmail-cleanup\""));
         assert!(page.contains("X-CSRF-Token"));
-        assert!(page.contains("disabled"));
-        assert!(!page.contains("hx-post=\"/actions/gmail-cleanup\""));
+        // Une seule des deux actions est confirmée.
+        assert_eq!(page.matches("hx-confirm").count(), 1);
+        assert_eq!(page.matches("hx-vals").count(), 1);
+        // Bundle statique : l'allowlist est visible, aucun bouton.
+        let offline = actions_page(Some(&facts), &BTreeMap::new(), None, &Nav::default());
+        assert!(!offline.contains("hx-post"));
+        assert!(offline.contains("musique-prepare.service"));
     }
 }
