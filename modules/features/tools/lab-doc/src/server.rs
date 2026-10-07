@@ -168,6 +168,11 @@ fn handle(cfg: &Config, url: &str) -> Resp {
                 .unwrap_or_default();
             html(200, pages::risk_page(&items, &freshness, &statut, &cfg.nav))
         }
+        "/options" => {
+            let options_md = std::env::var_os("LAB_DOC_OPTIONS_MD")
+                .and_then(|path| fs::read_to_string(path).ok());
+            html(200, pages::options_page(options_md.as_deref(), &cfg.nav))
+        }
         _ if path.starts_with("/alerts/") => {
             let name = percent_decode(&path["/alerts/".len()..]);
             match pages::alert_page(cfg.facts.as_ref(), &cfg.nav, &name) {

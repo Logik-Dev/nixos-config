@@ -58,6 +58,31 @@ in
         '';
       };
 
+      # Référence des options maison (item 20) : nixosOptionsDoc sur les
+      # namespaces du repo. Construite **hors clôture d'hyper** (elle dépend de
+      # son éval d'options) : elle vit dans le bundle statique, pas dans le
+      # service live — sinon récursion d'éval.
+      packages.lab-options =
+        let
+          doc = pkgs.nixosOptionsDoc {
+            options = lib.filterAttrs (
+              name: _:
+              builtins.elem name [
+                "traefik"
+                "musique"
+                "gmail-cleanup"
+                "backups"
+                "notify"
+                "vpn"
+              ]
+            ) inputs.self.nixosConfigurations.hyper.options;
+          };
+        in
+        pkgs.runCommand "lab-options" { } ''
+          mkdir -p $out
+          cp ${doc.optionsCommonMark} $out/options.md
+        '';
+
       # Bundle hors ligne (§5.2) : docs + faits en pur eval (jamais le
       # toplevel), constructible depuis m4 comme depuis hyper.
       packages.lab-doc-static =
@@ -66,7 +91,8 @@ in
             nativeBuildInputs = [ self'.packages.lab-doc ];
           }
           ''
-            lab-doc render --out $out \
+            LAB_DOC_OPTIONS_MD=${self'.packages.lab-options}/options.md \
+              lab-doc render --out $out \
               --docs-dir ${docsSource} \
               --facts ${hyperFacts}
           '';

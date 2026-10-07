@@ -92,19 +92,32 @@ pub fn page_title(text: &str, rel: &str) -> String {
         })
 }
 
-/// Convertit le markdown d'une page en HTML, liens internes réécrits.
-pub fn render(docs: &Path, rel: &str) -> Option<String> {
-    let text = fs::read_to_string(docs.join(rel)).ok()?;
-    let options = Options::ENABLE_TABLES
+/// Options de rendu communes à `render` et `render_str`.
+fn render_options() -> Options {
+    Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_HEADING_ATTRIBUTES
-        | Options::ENABLE_SMART_PUNCTUATION;
-    let parser = Parser::new_ext(&text, options).map(|event| rewrite_link(docs, rel, event));
+        | Options::ENABLE_SMART_PUNCTUATION
+}
+
+/// Convertit le markdown d'une page en HTML, liens internes réécrits.
+pub fn render(docs: &Path, rel: &str) -> Option<String> {
+    let text = fs::read_to_string(docs.join(rel)).ok()?;
+    let parser =
+        Parser::new_ext(&text, render_options()).map(|event| rewrite_link(docs, rel, event));
     let mut out = String::new();
     html::push_html(&mut out, parser);
     Some(out)
+}
+
+/// Rend du markdown « libre » (sans réécriture de liens) : pages générées
+/// (référence des options), extraits.
+pub fn render_str(text: &str) -> String {
+    let mut out = String::new();
+    html::push_html(&mut out, Parser::new_ext(text, render_options()));
+    out
 }
 
 fn rewrite_link<'a>(docs: &Path, rel: &str, event: Event<'a>) -> Event<'a> {

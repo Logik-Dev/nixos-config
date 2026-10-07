@@ -139,7 +139,8 @@ pub fn index(docs: &Path, nav: &Nav, facts: Option<&Facts>) -> String {
                 a href="/backups" { "Couverture backup" } " · "
                 a href="/graph" { "Graphe" } " · "
                 a href="/diff" { "Diff générations" } " · "
-                a href="/risques" { "Risques & péremption" }
+                a href="/risques" { "Risques & péremption" } " · "
+                a href="/options" { "Options" }
             }
         }
         (PreEscaped(body))
@@ -388,6 +389,29 @@ fn coverage_badge(status: &str) -> Markup {
         "partial" => html! { span class="dot unknown" { "◐ partiel" } },
         _ => html! { span class="dot ko" { "○ non couvert" } },
     }
+}
+
+pub fn options_page(options_md: Option<&str>, nav: &Nav) -> String {
+    let content = match options_md {
+        Some(markdown) => html! {
+            h1 { "Options maison" }
+            p {
+                "Référence générée par " code { "nixosOptionsDoc" } " au build (namespaces "
+                code { "traefik" } ", " code { "musique" } ", " code { "gmail-cleanup" } ", " code { "backups" } ", "
+                code { "notify" } ", " code { "vpn" } "). "
+            }
+            (PreEscaped(lab_core::markdown::render_str(markdown)))
+        },
+        None => html! {
+            h1 { "Options maison" }
+            p {
+                "La référence des options est générée au build et vit dans le bundle hors ligne "
+                "(" code { "lab-doc/options.html" } " dans " code { "lab-doc-bundle.tar.gz" } ") — elle n'est pas "
+                "embarquée dans le service live, qui ne peut pas dépendre de sa propre éval d'options."
+            }
+        },
+    };
+    layout("Options", nav, None, content)
 }
 
 pub fn risk_page(

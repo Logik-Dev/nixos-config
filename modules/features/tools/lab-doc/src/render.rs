@@ -76,6 +76,14 @@ pub fn render_site(
         &pages::risk_page(&audit_items, &freshness, "", &nav),
         0,
     )?;
+    let options_md =
+        std::env::var_os("LAB_DOC_OPTIONS_MD").and_then(|path| fs::read_to_string(path).ok());
+    write_page(
+        out,
+        "options.html",
+        &pages::options_page(options_md.as_deref(), &nav),
+        0,
+    )?;
     if let Some(f) = facts {
         for alert in &f.alerts {
             if let Some(page) = pages::alert_page(facts, &nav, &alert.alert) {
@@ -195,6 +203,7 @@ fn map_url(url: &str, prefix: &str) -> String {
         ("/graph", "graph.html"),
         ("/diff", "diff.html"),
         ("/risques", "risques.html"),
+        ("/options", "options.html"),
         ("/hosts", "hosts.html"),
         ("/search", "search.html"),
     ] {
