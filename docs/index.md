@@ -18,6 +18,7 @@ Documentation du homelab : trois machines, un flake Nix unique.
 | Services applicatifs | [Stack applicative (hôte hyper)](services.md) |
 | Sauvegardes et restauration | [Architecture des backups](backups.md) · [Restore drill](restore-drill.md) |
 | Supervision | [Architecture de supervision](monitoring.md) |
+| Documentation dérivée | [lab-doc — le dispositif](lab-doc.md) |
 
 Les conventions du repo, les commandes de déploiement et les quirks connus
 vivent dans `AGENTS.md` (racine du repo, hors de ce site). Les chantiers en

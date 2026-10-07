@@ -10,6 +10,7 @@
 - [Stack applicative (hôte hyper)](services.md)
 - [Architecture des backups (hôte hyper)](backups.md)
 - [Architecture de supervision (hôte hyper)](monitoring.md)
+- [Documentation dérivée (lab-doc) — le dispositif](lab-doc.md)
 
 # Stacks
 

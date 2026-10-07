@@ -326,7 +326,7 @@ paramètre arbitraire, pas d'endpoint générique `POST /exec`, et **pas de
 (`homelab-deploy`) et un rebuild qui échoue pendant l'activation est le cas
 piégeux connu (nvidia : `nh` ne persiste pas la génération).
 
-### Phase 6 — revue dédiée (2026-10-07)
+### Phase 6 — revue dédiée (2026-10-07) {#phase-6-revue}
 
 Préalable exigé par ce plan, mené **avant toute ligne de code**. Vérifications
 faites sur hyper (runtime) et par éval ; décisions figées ci-dessous.
