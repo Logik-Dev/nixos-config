@@ -1,6 +1,6 @@
 # Plan — `lab-doc` : la documentation dérivée du flake {#lab-doc}
 
-> Statut : **phases 0–5 terminées (2026-10-07) ; phase 6 (`lab.actions`, contrôle) : revue dédiée faite le 2026-10-07, implémentation par étapes (un commit par étape)**.
+> Statut : **phases 0–6 terminées (2026-10-07)**. La phase 6 (`lab.actions`, contrôle) a suivi la revue dédiée du 2026-10-07 puis cinq étapes commitées, vérifiées en production sur hyper.
 > Date : 2026-10-06.
 > Portée : nouveau workspace Rust (`modules/features/tools/`), nouveau module
 > `lab-facts` (nixos + darwin, 3 hôtes), `checks.docs-coverage`, route Traefik
@@ -293,7 +293,7 @@ qui « remplace les docs » — pas le rendu HTML.
     restauration ne doit pas mourir avec la machine qu'il restaure (§5.2), ni
     dormir sur le portable qu'on n'a pas sous la main.
 
-### Phase 6 — contrôle (revue faite le 2026-10-07)
+### Phase 6 — contrôle (revue et implémentation 2026-10-07)
 
 29. **`lab.actions`** — option Nix, allowlist nommée (exemple corrigé par la
     revue : `restic-backups-usb.service` n'existe pas, les unités restic sont
@@ -422,7 +422,7 @@ faites sur hyper (runtime) et par éval ; décisions figées ci-dessous.
 | `modules/features/monitoring/glance.nix` | entrée `lab` (catégorie Supervision) | 2 |
 | `modules/flake/formatters.nix` | rien (rustfmt déjà requis par le crate existant) | — |
 | `AGENTS.md` | commandes + quirks + section architecture | doc |
-| `docs/lab-doc.md` | créer (méta-doc du dispositif, après phase 2) | doc |
+| `docs/lab-doc.md` | créée (méta-doc du dispositif — étape 0 de la phase 6) | doc |
 | `docs/lab-doc-plan.md` | ce fichier | — |
 
 ## 5. Risques et pièges
@@ -537,7 +537,7 @@ l'output du serveur.
 | 3 | `checks.docs-coverage` — la dérive devient une erreur de build | 1–2 soirées, **plus gros ROI** |
 | 4 | S2 live (Prometheus, subprocess systemctl, fragments htmx) | 1–2 soirées |
 | 5 | `nixosOptionsDoc`, graphe mermaid, couverture backup, diff de générations, tableau de risque, pages d'alerte, recherche unifiée, bundle d'urgence | 2–3 soirées |
-| 6 | `lab.actions` : allowlist + polkit + CSRF + audit + ntfy | 2 soirées, à ne pas avancer |
+| 6 | `lab.actions` : allowlist + polkit + CSRF + audit + ntfy | **fait** 2026-10-07 (revue + 5 étapes commitées) |
 
 ## 8. Journal de progression
 
@@ -561,3 +561,4 @@ l'output du serveur.
 | 2026-10-07 | 5 | Items 24 + 25 : **diff de générations** — `lab-core::diff` compare deux `facts.json` (services avec port/catégorie/authelia/unité/ancre, timers, secrets, alertes, mounts, bases, netns), CLI `lab-doc diff <ancien> <nouveau>` et page `/diff` qui prend l'avant-dernière génération (`/nix/var/nix/profiles/system-<n>-link/etc/homelab/facts.json`). **Tableau de risque** `/risques` : 96 IDs de l'audit parsés (87 faits / 1 en cours / 6 à faire + rejetés/reportés), filtre `?statut=`, fraîcheur des documents (dernier commit git + statut déclaré) avec marquage « périmé » = plan déclaré non commencé et non touché depuis > 90 j. |
 | 2026-10-07 | 5 | Item 20 : **référence des options maison** — `packages.lab-options` = `nixosOptionsDoc` sur `traefik`, `musique`, `gmail-cleanup`, `backups`, `notify`, `vpn` (1057 lignes, sous-options expansées : `traefik.services.<name>.doc.anchor`, `.health.unit`…). Construite **hors clôture d'hyper** (elle dépend de son éval d'options → la référencer dans le service serait une récursion) et injectée dans `packages.lab-doc-static` via `LAB_DOC_OPTIONS_MD` (`options.html`) ; le service live sert une note qui pointe vers le bundle hors ligne. **Phase 5 terminée.** |
 | 2026-10-07 | 6 | **Revue dédiée faite** (préalable exigé par le plan). Vérifié sur hyper : polkit actif + *enforcing* (test négatif en `logikdev` : `systemctl start musique-prepare` → `Access denied … requires interactive authentication`, rien démarré), `10-nixos.rules` sans règle `manage-units`, `RefuseManualStart=no` sur les 3 unités, journald persistant (`Storage=persistent`, `Audit=keep`), schéma `facts.json` tolérant (ajout `actions` additif), ntfy best-effort (spool `/var/lib/ntfy-spool`, `:2586`). **Piège trouvé** : `systemctl start` bloque jusqu'à la fin d'une unité `oneshot` (jusqu'à 6 h) et `tiny_http` est mono-thread → `--no-block` obligatoire. **Correction du plan** : `restic-backups-usb.service` n'existe pas (unités restic par source) → action `restic-traefik` → `restic-backups-traefik.service` (`manageService=false`). Décisions figées : règle polkit générée depuis `lab.actions`, CSRF par session (cookie + `X-CSRF-Token`), audit journald, cooldown 60 s, reliquat `service:foo` clos. Reliquat relevé : `docs/lab-doc.md` (méta-doc prévue au §4) jamais créée → étape 0. Implémentation : étapes 0–7, un commit par étape. |
+| 2026-10-07 | 6 | **Phase 6 terminée** (étapes commitées : méta-doc `docs/lab-doc.md`, `lab.actions` + checks, page `/actions`, CSRF, polkit/start, audit/ntfy, confirmation). `lab.actions` = 3 entrées (`musique-prepare` directe ; `restic-traefik`, `gmail-cleanup` confirmées) ; règle polkit **générée depuis l'allowlist** (fusionnée avec la règle dhcpcd — `types.lines`), `systemctl --no-ask-password --no-block start`, cooldown 60 s, audit journald `audit action=… result=…`, ntfy best-effort (`LAB_DOC_NTFY`, `ReadWritePaths` du spool). **Vérifié en prod** : `systemctl start musique-prepare` en `logikdev` refusé avant la règle puis accepté ; POST `restic-traefik` avec jeton + `confirm=oui` → 200 et **backup réel terminé** (`Result=success`, 56 s) ; négatifs : sans jeton 403, nom inconnu 404, sans confirmation 422, cooldown 429 ; spool ntfy vide (notification envoyée) ; le bundle statique n'a aucun bouton. Au passage : `cargoTestFlags = [ "--workspace" ]` sur `packages.lab-doc` — les 13 tests de `lab-core` ne tournaient nulle part sous Nix (23 pour `lab-doc`). |
