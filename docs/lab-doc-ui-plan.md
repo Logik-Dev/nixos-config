@@ -5,7 +5,7 @@
 > statique, puis sur hyper (service redémarré à 23:08, correctif contraste à
 > 23:18, finitions à 23:25 et 06:07).
 > Date : 2026-10-07.
-> Portée : couche de rendu de `lab-doc` (`pages.rs`, `src/assets/`,
+> Portée : couche de rendu de `lab-doc` (`pages/`, `src/assets/`,
 > `render.rs`, `server.rs`, `lab-doc.nix`, `formatters.nix`). **Le markdown de
 > `docs/` reste la source de vérité** : aucun contenu n'est déplacé dans des
 > templates. Aucune dépendance Rust ni JS ajoutée, aucun CDN.
