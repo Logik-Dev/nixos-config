@@ -114,3 +114,19 @@ authelia, *arr). Deux mécanismes complémentaires :
   zigbee ← Hetzner) et `postgres-restore-drill` (restore Postgres réel
   **pgBackRest ← Hetzner**). Détails + procédures manuelles :
   [restore-drill.md](restore-drill.md).
+
+## Piège — un switch pendant les backups {#backups-switch}
+
+Les timers restic tirent entre 02:05 et ~07:05 (`RandomizedDelaySec = 5h`). Un
+`nixos-rebuild switch` qui tombe dans cette fenêtre **annule les jobs de
+démarrage des services applicatifs** que les unités `manageService` stoppent et
+redémarrent (`Job for <service> canceled`) : les backups concernés échouent
+(`Control process exited, code=exited, status=1/FAILURE`), les autres finissent
+normalement. Ce n'est pas une corruption — chaque run fait `restic unlock` avant
+de sauvegarder, donc un verrou orphelin est purgé tout seul.
+
+Remède : une fois le switch terminé, relancer les unités en échec
+(`sudo systemctl start restic-backups-<source>.service`), vérifier
+`systemctl --failed` (vide) et que les applis ont bien été redémarrées par
+l'`ExecStopPost`. Vécu le 2026-10-08 (activation à 06:07 pile pendant les
+timers ; 3 sources relancées avec succès).

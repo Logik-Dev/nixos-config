@@ -1,9 +1,9 @@
 # Plan — refonte graphique de lab-doc (« Encre & Lumière ») {#lab-doc-ui}
 
-> Statut : **implémentée et déployée en production le 2026-10-07** (phases 0–4
-> + finitions), vérifiée par `nix flake check` + service local + bundle
+> Statut : **implémentée et déployée en production le 2026-10-07/08** (phases
+> 0–4 + finitions), vérifiée par `nix flake check` + service local + bundle
 > statique, puis sur hyper (service redémarré à 23:08, correctif contraste à
-> 23:18, finitions à 23:25).
+> 23:18, finitions à 23:25 et 06:07).
 > Date : 2026-10-07.
 > Portée : couche de rendu de `lab-doc` (`pages.rs`, `src/assets/`,
 > `render.rs`, `server.rs`, `lab-doc.nix`, `formatters.nix`). **Le markdown de
@@ -69,7 +69,9 @@ absents. Échelle fluide (`clamp`), mesure de lecture ~70 ch.
   stylé (interception `htmx:confirm`, `issueRequest(true)`, repli
   `window.confirm` sans JS), surlignage `<mark>` des résultats de recherche
   (repli accents/casse, échappement maud), view transitions progressives
-  coupées par `prefers-reduced-motion`.
+  coupées par `prefers-reduced-motion`, palette groupée par sections
+  (Récents / Actions / Le lab / `SUMMARY.md`) et navigation clavier
+  `↓`/`↑`/`Échap` dans les résultats de recherche.
 
 ## Technique {#lab-doc-ui-technique}
 
@@ -116,3 +118,5 @@ absents. Échelle fluide (`clamp`), mesure de lecture ~70 ch.
 | 2026-10-07 | **Correctif contraste redéployé** (`nh os switch`, service redémarré à 23:18) : les tokens ajustés sont servis en production ; `nix flake check` reste vert. |
 | 2026-10-07 | **Finitions** : confirmation stylée (`<dialog>` + `htmx:confirm`), surlignage `<mark>` des résultats, view transitions, input de recherche sans style inline ; 32 tests, `nix flake check` vert, smoke local (marques, dialogue, CSS). |
 | 2026-10-07 | **Finitions déployées sur hyper** (service redémarré à 23:25) : `@view-transition` + `confirm-dialog` servis, dialogue présent sur `/actions`, `<mark>` dans `/fragments/search`. |
+| 2026-10-08 | **Finitions 2** : palette groupée par sections (en-têtes, tri par groupe puis score, `Enter` lit la liste rendue) et navigation clavier des résultats de recherche (`↓`/`↑` depuis le champ, `Échap` y revient, `:focus-within`) ; 32 tests, `nix flake check` vert. |
+| 2026-10-08 | **Finitions 2 déployées** (activation 06:07, lab-doc redémarré) : `app.js` sert `palette-group` + `ArrowDown`. Incident au passage : le switch est tombé pile pendant les timers restic → 3 unités en échec, relancées avec succès (`docs/backups.md` § Piège). |
