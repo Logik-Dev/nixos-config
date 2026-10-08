@@ -6,7 +6,34 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+
+/// Schéma attendu par ce binaire : un `facts.json` plus récent reste lisible
+/// (les champs inconnus sont ignorés) mais ne doit pas servir à un diff.
+pub const CURRENT_SCHEMA: u32 = 1;
+
+/// Couverture d'un état ou d'un mount par les `backups.sources`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Coverage {
+    Full,
+    Partial,
+    None,
+    /// Statut absent ou inconnu : jamais confondu avec « non couvert ».
+    #[default]
+    Unknown,
+}
+
+impl<'de> Deserialize<'de> for Coverage {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            "full" => Coverage::Full,
+            "partial" => Coverage::Partial,
+            "none" => Coverage::None,
+            _ => Coverage::Unknown,
+        })
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,15 +128,16 @@ pub struct CoverageEntry {
     pub path: String,
     #[serde(default)]
     pub units: Vec<String>,
-    /// `full`, `partial` ou `none`.
-    pub status: String,
+    #[serde(default)]
+    pub status: Coverage,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MountCoverage {
     pub mount_point: String,
-    pub status: String,
+    #[serde(default)]
+    pub status: Coverage,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -210,6 +238,27 @@ impl Facts {
             .as_deref()
             .or(self.nix_version.as_deref())
     }
+
+    /// Domaine public des routes (`constants.domain`).
+    pub fn domain(&self) -> Option<&str> {
+        self.constants
+            .get("domain")
+            .and_then(|value| value.as_str())
+    }
+
+    /// URL publique d'un service (`<nom>.<hôte>.<domaine>`).
+    pub fn service_url(&self, name: &str) -> Option<String> {
+        Some(format!("https://{name}.{}.{}", self.host, self.domain()?))
+    }
+
+    /// Tableau de bord Grafana de l'hôte.
+    pub fn grafana_url(&self) -> Option<String> {
+        Some(format!(
+            "https://grafana.{}.{}/d/homelab/homelab?from=now-24h&to=now&kiosk",
+            self.host,
+            self.domain()?
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -276,6 +325,44 @@ mod tests {
         );
         assert!(!facts.actions["musique-prepare"].confirm);
         assert!(facts.actions["gmail-cleanup"].confirm);
+    }
+
+    #[test]
+    fn coverage_statuses_are_typed_and_unknown_is_tolerated() {
+        let facts = Facts::from_json(
+            r#"{"schema":1,"host":"hyper","backupCoverage":{
+                 "stateDirs":[{"path":"/var/lib/a","status":"full"},
+                              {"path":"/var/lib/b","status":"bizarre"},
+                              {"path":"/var/lib/c"}],
+                 "mounts":[{"mountPoint":"/mnt/x","status":"none"}]}}"#,
+        )
+        .expect("facts");
+        let coverage = facts.backup_coverage.expect("couverture");
+        assert_eq!(coverage.state_dirs[0].status, Coverage::Full);
+        assert_eq!(coverage.state_dirs[1].status, Coverage::Unknown);
+        assert_eq!(coverage.state_dirs[2].status, Coverage::Unknown);
+        assert_eq!(coverage.mounts[0].status, Coverage::None);
+    }
+
+    #[test]
+    fn urls_are_derived_from_constants() {
+        let facts =
+            Facts::from_json(r#"{"schema":1,"host":"hyper","constants":{"domain":"logikdev.fr"}}"#)
+                .expect("facts");
+        assert_eq!(facts.domain(), Some("logikdev.fr"));
+        assert_eq!(
+            facts.service_url("jellyfin").as_deref(),
+            Some("https://jellyfin.hyper.logikdev.fr")
+        );
+        assert!(
+            facts
+                .grafana_url()
+                .is_some_and(|url| url.contains("grafana.hyper.logikdev.fr"))
+        );
+
+        let sans = Facts::from_json(r#"{"schema":1,"host":"hyper"}"#).expect("facts");
+        assert_eq!(sans.service_url("x"), None);
+        assert_eq!(sans.grafana_url(), None);
     }
 
     #[test]

@@ -56,6 +56,7 @@ enum Command {
 
 fn main() {
     let cli = Cli::parse();
+    let env = lab_doc::env::Env::from_environment();
     match cli.command {
         Command::Serve {
             host,
@@ -63,7 +64,7 @@ fn main() {
             docs_dir,
             facts,
         } => {
-            if let Err(err) = lab_doc::serve(&host, port, &docs_dir, facts.as_deref()) {
+            if let Err(err) = lab_doc::serve(&env, &host, port, &docs_dir, facts.as_deref()) {
                 eprintln!("lab-doc: {err}");
                 std::process::exit(1);
             }
@@ -73,7 +74,8 @@ fn main() {
             docs_dir,
             facts,
         } => {
-            if let Err(err) = lab_doc::render::render_site(&docs_dir, facts.as_deref(), &out) {
+            if let Err(err) = lab_doc::render::render_site(&env, &docs_dir, facts.as_deref(), &out)
+            {
                 eprintln!("lab-doc render: {err}");
                 std::process::exit(1);
             }

@@ -5,10 +5,11 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lab_core::markdown;
+
+use crate::ports::Git;
 
 #[derive(Debug, Clone)]
 pub struct AuditItem {
@@ -88,7 +89,7 @@ pub struct DocFreshness {
 
 /// Fraîcheur par document : date du dernier commit, statut déclaré, et
 /// « périmé » = plan déclaré non commencé et non touché depuis > 90 jours.
-pub fn freshness(repo: &Path, docs: &Path, git: &str) -> Vec<DocFreshness> {
+pub fn freshness(repo: &Path, docs: &Path, git: &dyn Git) -> Vec<DocFreshness> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
@@ -97,32 +98,12 @@ pub fn freshness(repo: &Path, docs: &Path, git: &str) -> Vec<DocFreshness> {
     let mut out = Vec::new();
     for rel in markdown::list_markdown(docs) {
         let path = docs.join(&rel);
-        let (last_commit, days) = match Command::new(git)
-            .current_dir(repo)
-            .args(["log", "-1", "--format=%cs", "--", &format!("docs/{rel}")])
-            .output()
-        {
-            Ok(output) if output.status.success() => {
-                let date = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if date.is_empty() {
-                    (None, None)
-                } else {
-                    let seconds = Command::new(git)
-                        .current_dir(repo)
-                        .args(["log", "-1", "--format=%ct", "--", &format!("docs/{rel}")])
-                        .output()
-                        .ok()
-                        .and_then(|out| {
-                            String::from_utf8_lossy(&out.stdout)
-                                .trim()
-                                .parse::<i64>()
-                                .ok()
-                        });
-                    let days = seconds.map(|seconds| (now - seconds) / 86_400);
-                    (Some(date), days)
-                }
+        let (last_commit, days) = match git.last_commit(repo, &format!("docs/{rel}")) {
+            Some(commit) => {
+                let days = Some((now - commit.epoch) / 86_400);
+                (Some(commit.date), days)
             }
-            _ => (None, None),
+            None => (None, None),
         };
 
         let declared = fs::read_to_string(&path).ok().and_then(|text| {
