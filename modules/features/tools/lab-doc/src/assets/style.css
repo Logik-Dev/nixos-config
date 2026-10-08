@@ -1191,6 +1191,12 @@ blockquote p {
 .search-hit {
   padding: 0.75rem 0;
   border-bottom: 1px solid var(--border);
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.search-hit:focus-within {
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
 }
 
 .search-hit:last-child {
@@ -1434,10 +1440,13 @@ mark {
   color: var(--faint);
 }
 
-.palette-item .palette-section {
-  margin-left: auto;
+.palette-group {
+  padding: 0.55rem 0.65rem 0.2rem;
   color: var(--faint);
-  font-size: var(--fs-xs);
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
 }
 
 .palette-empty {

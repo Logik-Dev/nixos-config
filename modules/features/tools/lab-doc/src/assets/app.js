@@ -55,6 +55,7 @@
   const paletteInput = $("#palette-input");
   const paletteList = $("#palette-list");
   let paletteItems = [];
+  let paletteResults = [];
   let paletteCursor = 0;
 
   const readRecents = () => {
@@ -143,12 +144,25 @@
     return -1;
   };
 
+  const sectionRank = (section) => {
+    if (section === "Récents") {
+      return 0;
+    }
+    if (section === "Actions") {
+      return 1;
+    }
+    if (section === "Le lab") {
+      return 2;
+    }
+    return 3;
+  };
+
   const renderPalette = () => {
     if (!paletteList) {
       return;
     }
     const query = paletteInput ? paletteInput.value.trim() : "";
-    const scored = paletteItems
+    paletteResults = paletteItems
       .map((item) => ({
         item,
         score: Math.max(
@@ -157,21 +171,40 @@
         ),
       }))
       .filter((entry) => entry.score > 0)
-      .sort(
-        (a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title),
-      );
-    const results = scored.slice(0, 40).map((entry) => entry.item);
+      .sort((a, b) => {
+        const rank = sectionRank(a.item.section) - sectionRank(b.item.section);
+        if (rank !== 0) {
+          return rank;
+        }
+        const section = (a.item.section || "").localeCompare(
+          b.item.section || "",
+        );
+        if (section !== 0) {
+          return section;
+        }
+        return b.score - a.score || a.item.title.localeCompare(b.item.title);
+      })
+      .slice(0, 40)
+      .map((entry) => entry.item);
     paletteList.textContent = "";
-    if (results.length === 0) {
+    if (paletteResults.length === 0) {
       const empty = document.createElement("li");
       empty.className = "palette-empty";
       empty.textContent = "Aucun résultat";
-      paletteList.appendChild(empty);
       paletteCursor = 0;
       return;
     }
-    paletteCursor = Math.min(paletteCursor, results.length - 1);
-    results.forEach((item, index) => {
+    paletteCursor = Math.min(paletteCursor, paletteResults.length - 1);
+    let currentSection = null;
+    paletteResults.forEach((item, index) => {
+      if (item.section && item.section !== currentSection) {
+        currentSection = item.section;
+        const header = document.createElement("li");
+        header.className = "palette-group";
+        header.setAttribute("role", "presentation");
+        header.textContent = item.section;
+        paletteList.appendChild(header);
+      }
       const entry = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
@@ -190,12 +223,6 @@
       const title = document.createElement("span");
       title.textContent = item.title;
       button.appendChild(title);
-      if (item.section) {
-        const section = document.createElement("span");
-        section.className = "palette-section";
-        section.textContent = item.section;
-        button.appendChild(section);
-      }
       button.addEventListener("click", () => selectPaletteItem(item));
       button.addEventListener("mousemove", () => {
         paletteCursor = index;
@@ -279,21 +306,9 @@
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      const selected = paletteItems
-        .map((item) => ({
-          item,
-          score: Math.max(
-            matchScore(paletteInput.value.trim(), item.title),
-            matchScore(paletteInput.value.trim(), item.section || ""),
-          ),
-        }))
-        .filter((entry) => entry.score > 0)
-        .sort(
-          (a, b) =>
-            b.score - a.score || a.item.title.localeCompare(b.item.title),
-        )[paletteCursor];
+      const selected = paletteResults[paletteCursor];
       if (selected) {
-        selectPaletteItem(selected.item);
+        selectPaletteItem(selected);
       }
     }
     if (event.key === "Escape") {
@@ -305,6 +320,43 @@
       closePalette();
     }
   });
+
+  /* ---------- Navigation clavier des résultats de recherche ---------- */
+  const resultsBox = $("#results");
+  const searchPageInput = $(".search-page-input");
+  if (resultsBox && searchPageInput) {
+    const resultLinks = () => $$(".search-hit a.hit-title", resultsBox);
+    const focusResult = (index) => {
+      const links = resultLinks();
+      if (links.length === 0) {
+        return;
+      }
+      const bounded = Math.max(0, Math.min(index, links.length - 1));
+      links[bounded].focus();
+    };
+    searchPageInput.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        focusResult(0);
+      }
+    });
+    resultsBox.addEventListener("keydown", (event) => {
+      const current = resultLinks().indexOf(document.activeElement);
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        focusResult(current + 1);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (current <= 0) {
+          searchPageInput.focus();
+        } else {
+          focusResult(current - 1);
+        }
+      } else if (event.key === "Escape") {
+        searchPageInput.focus();
+      }
+    });
+  }
 
   document.addEventListener("keydown", (event) => {
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(
