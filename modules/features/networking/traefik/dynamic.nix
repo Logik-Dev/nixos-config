@@ -53,9 +53,13 @@ let
 
           # Per-source-IP rate limit to blunt brute-force / scraping. Generous
           # so it doesn't hurt media streaming / immich sync; bump if needed.
+          # 2026-10-09 : l'UI n8n 2.x sert ~1050 assets (JS/CSS) ; un
+          # chargement à froid (cache vidé, hard reload) dépasse le burst et
+          # l'appli reste noire (imports dynamiques en échec, retries en
+          # boucle). `average` inchangé (150 req/s soutenus restent bornés).
           http.middlewares.ratelimit.rateLimit = {
             average = 150;
-            burst = 300;
+            burst = 1500;
           };
 
           # Hardened TLS: options.default is applied automatically to all
