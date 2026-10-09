@@ -173,3 +173,4 @@ wizard.
 | 2026-10-09 | Déploiement + incident 1 | Bad Gateway : crash-loop `Mismatching encryption keys` (clé agenix ≠ `.n8n/config`) → `n8n-encryption-key` ré-encrypté avec la clé existante, rekey, `homelab-deploy hyper` | `n8n` + `n8n-task-runner` actifs (0 restart), migrations Postgres OK, broker ready + runner JS enregistré, 0 × 502 |
 | 2026-10-09 | Incident 2 | Écran noir : le rate-limit Traefik (`burst=300`, `dynamic.nix`) étranglait le chargement à froid de l'UI n8n 2.x (~1050 assets) → `burst=1500` (`average` inchangé) | burst test 800 req → 0 × 429 ; Traefik rechargé |
 | 2026-10-09 | Reset mot de passe owner | Hash bcrypt régénéré avec le `bcryptjs` embarqué dans n8n + UPDATE de `user` (Postgres) — pas de redémarrage | login vérifié par `POST /rest/login` |
+| 2026-10-09 | Nettoyage final | `DROP TABLE mail_meta` + suppression des `database.sqlite*` (500 M) du state dir | n8n + task-runner actifs, `/var/lib/private/n8n` ≈ 20 K, racine à 55 % |
