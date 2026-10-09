@@ -33,7 +33,7 @@ par défaut). URL = `https://<nom>.hyper.logikdev.fr`.
 | `dns` | 3000 | Réseau & Stockage | oui | AdGuard Home (DNS de l'hôte) |
 | `unifi` | 8443 | Réseau & Stockage | oui | HTTPS self-signed, MongoDB-ce |
 | `syncthing` | 8384 | Réseau & Stockage | oui | Sync `paperless-consume` (m4↔hyper) |
-| `n8n` | 5678 | Automatisation | oui | Postgres (`n8n`), Ollama |
+| `n8n` | 5678 | Automatisation | oui | Postgres (`n8n`, store + données), Ollama |
 
 Hors glossaire (non catégorisés) : `auth` (portail Authelia 9091) et `home`
 (Glance 3004) — exclus du dashboard.

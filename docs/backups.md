@@ -41,7 +41,7 @@ age maître est perdue.
 | `mealie` | `/var/lib/private/mealie` | usb + hetzner |
 | `mosquitto` | `/var/lib/mosquitto` | usb + hetzner |
 | `music-assistant` | `/var/lib/private/music-assistant` (hors `cache/`, `*.log`) | usb + hetzner |
-| `n8n` | `/var/lib/private/n8n` | usb + hetzner |
+| `n8n` | `/var/lib/private/n8n` (état seul : logs ; la base est dans pgBackRest) | usb + hetzner |
 | `paperless` | `/mnt/local/paperless` | usb + hetzner |
 | `pg-dump` | `/mnt/ultra/pg-dump` (pg_dumpall 01:30) | usb + hetzner |
 | `prowlarr` / `radarr` / `sonarr` | `/mnt/ultra/<app>` | usb + hetzner |
@@ -75,7 +75,7 @@ Source `immich` → `usb + hetzner`. Avec le live, ça fait 3 copies, 2 supports
 
 ### PostgreSQL — pgBackRest (PITR) + dump logique
 Postgres porte les joyaux (coffre **Vaultwarden**, prowlarr, métadonnées Immich,
-authelia, *arr). Deux mécanismes complémentaires :
+authelia, *arr, **store n8n**). Deux mécanismes complémentaires :
 
 1. **pgBackRest — primaire, PITR, on-site ET offsite.** Archivage WAL continu
    (asynchrone, spool) + base backup full hebdo (dim. 03:30, rétention 8 fulls)

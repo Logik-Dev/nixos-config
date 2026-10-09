@@ -97,6 +97,146 @@
             touch $out
           '';
 
+      # --- n8n-workflows ---------------------------------------------------
+      # Les workflows n8n sont la source de vérité du repo (importés au
+      # démarrage par le preStart) : intégrité JSON (ids uniques, cibles des
+      # `wires` existantes, `jsCode` compilable) + contrat du script de sync
+      # (garde sans owner, import/publication, capture, échec d'import fatal)
+      # vérifié avec des stubs `n8n`/`psql`. Doc : docs/n8n-workflows-plan.md.
+      n8nDir = ../../modules/features/home/n8n;
+      n8nWorkflowsDir = n8nDir + "/workflows";
+
+      n8nWorkflowsCheck =
+        pkgs.runCommand "n8n-workflows"
+          {
+            nativeBuildInputs = [
+              pkgs.coreutils
+              pkgs.gnugrep
+              pkgs.jq
+              pkgs.nodejs
+            ];
+          }
+          ''
+            set -eu
+            export HOME=$TMPDIR
+            fail=0
+            dir=${n8nWorkflowsDir}
+
+            # 1. Intégrité des workflows versionnés.
+            ids="$TMPDIR/ids"
+            : > "$ids"
+            for f in "$dir"/*.json; do
+              [ -e "$f" ] || continue
+              if ! jq -e . "$f" > /dev/null; then
+                echo "JSON invalide : $f" >&2
+                fail=1
+                continue
+              fi
+              id=$(jq -r '.id // empty' "$f")
+              [ -n "$id" ] || { echo "id manquant : $f" >&2; fail=1; }
+              [ -n "$(jq -r '.name // empty' "$f")" ] || { echo "name manquant : $f" >&2; fail=1; }
+              echo "$id" >> "$ids"
+
+              jq -r '.nodes[].name' "$f" | sort -u > "$TMPDIR/declared"
+              jq -r '[.. | objects | select(has("node")) | .node] | unique | .[]' "$f" > "$TMPDIR/wired"
+              while IFS= read -r target; do
+                [ -n "$target" ] || continue
+                grep -qxF "$target" "$TMPDIR/declared" || {
+                  echo "wire vers un nœud inexistant dans $f : $target" >&2
+                  fail=1
+                }
+              done < "$TMPDIR/wired"
+
+              for b64 in $(jq -r '.nodes[] | select(.type == "n8n-nodes-base.code") | (.parameters.jsCode // empty) | @base64' "$f"); do
+                printf '%s' "$b64" | base64 -d > "$TMPDIR/code.js"
+                node -e 'try { new (Object.getPrototypeOf(async function(){}).constructor)(require("fs").readFileSync(process.argv[1], "utf8")); } catch (e) { console.error(e.message); process.exit(1); }' "$TMPDIR/code.js" || {
+                  echo "jsCode invalide dans $f" >&2
+                  fail=1
+                }
+              done
+            done
+
+            if [ -s "$ids" ]; then
+              dups=$(sort "$ids" | uniq -d)
+              [ -z "$dups" ] || { echo "ids dupliqués : $dups" >&2; fail=1; }
+            fi
+
+            # 2. Contrat du script de sync (stubs n8n/psql).
+            mkdir -p "$TMPDIR/bin" "$TMPDIR/state" "$TMPDIR/wf"
+            cat > "$TMPDIR/bin/n8n" <<'STUB'
+            #!/bin/sh
+            echo "$*" >> "$N8N_CALLS"
+            case "$*" in
+              *import:workflow*) [ "''${N8N_FAIL_IMPORT:-0}" = "1" ] && exit 1 ;;
+            esac
+            exit 0
+            STUB
+            cat > "$TMPDIR/bin/psql" <<'STUB'
+            #!/bin/sh
+            case "''${PSQL_OWNERS:-1}" in
+              1) echo 1 ;;
+              0) echo 0 ;;
+              *) exit 1 ;;
+            esac
+            STUB
+            chmod +x "$TMPDIR/bin/n8n" "$TMPDIR/bin/psql"
+            export N8N_BIN="$TMPDIR/bin/n8n"
+            export N8N_PSQL_BIN="$TMPDIR/bin/psql"
+            export N8N_WORKFLOWS_DIR="$TMPDIR/wf"
+            export N8N_USER_FOLDER="$TMPDIR/state"
+            export N8N_CALLS="$TMPDIR/calls"
+            export N8N_PUBLISHED_IDS="wf-one wf-two"
+            sync=${n8nDir}/sync.sh
+
+            # 2a. Sonde en échec : exit 0, aucune commande n8n.
+            : > "$N8N_CALLS"
+            PSQL_OWNERS=fail bash "$sync"
+            [ ! -s "$N8N_CALLS" ] || { echo "sync : psql KO mais commandes n8n lancées" >&2; fail=1; }
+
+            # 2b. Aucun owner : exit 0, aucune commande.
+            : > "$N8N_CALLS"
+            PSQL_OWNERS=0 bash "$sync"
+            [ ! -s "$N8N_CALLS" ] || { echo "sync : sans owner, commandes n8n lancées" >&2; fail=1; }
+
+            # 2c. Nominal : import en premier puis publication des IDs.
+            : > "$N8N_CALLS"
+            PSQL_OWNERS=1 bash "$sync"
+            [ "$(head -1 "$N8N_CALLS")" = "import:workflow --separate --input=$TMPDIR/wf" ] || {
+              echo "sync : l'import n'est pas la première commande" >&2
+              fail=1
+            }
+            grep -q "^publish:workflow --id=wf-one$" "$N8N_CALLS" || {
+              echo "sync : publication wf-one manquante" >&2
+              fail=1
+            }
+            grep -q "^publish:workflow --id=wf-two$" "$N8N_CALLS" || {
+              echo "sync : publication wf-two manquante" >&2
+              fail=1
+            }
+
+            # 2d. Échec d'import = fatal (fail-closed).
+            if PSQL_OWNERS=1 N8N_FAIL_IMPORT=1 bash "$sync"; then
+              echo "sync : un échec d'import n'a pas fait échouer le script" >&2
+              fail=1
+            fi
+
+            # 2e. Capture : export avant import, flag consommé.
+            : > "$N8N_CALLS"
+            touch "$N8N_USER_FOLDER/.export-request"
+            PSQL_OWNERS=1 bash "$sync"
+            grep -q "^export:workflow --backup --output=$N8N_USER_FOLDER/workflows-export$" "$N8N_CALLS" || {
+              echo "sync : capture absente" >&2
+              fail=1
+            }
+            [ ! -e "$N8N_USER_FOLDER/.export-request" ] || {
+              echo "sync : flag de capture non consommé" >&2
+              fail=1
+            }
+
+            [ "$fail" = 0 ]
+            touch $out
+          '';
+
       # --- docs-coverage ---------------------------------------------------
       # La dérive devient une erreur de build (phase 3 de docs/lab-doc-plan.md).
       # Pur eval : lit les configs hôtes et l'arbre docs/ (jamais un toplevel),
@@ -393,6 +533,7 @@
         // {
           nu-check = nuCheck;
           restic-metrics-golden = resticMetricsGoldenCheck;
+          n8n-workflows = n8nWorkflowsCheck;
           docs-coverage = docsCoverage;
         };
     };

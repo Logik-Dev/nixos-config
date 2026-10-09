@@ -141,6 +141,12 @@ rm -rf /mnt/ultra/restore-test
 dans le vrai `PGDATA` (`/var/lib/postgresql/16`) avec `--pg1-path=/var/lib/postgresql/16`
 **sans** `--archive-mode=off` ni override port/socket, puis `systemctl start postgresql`.
 
+> **n8n (store Postgres depuis le 2026-10-09)** : 2b/2b-bis couvrent la base
+> `n8n` comme le reste du cluster ; la **clé de chiffrement des credentials**
+> vit dans agenix (`n8n-encryption-key`) — une base restaurée sans elle rend les
+> credentials indéchiffrables ; les workflows sont réimportés du repo au
+> démarrage (`preStart`, cf. `n8n-workflows-plan.md` § 6).
+
 ### 2b-bis. Restore Postgres depuis le dump offsite (désastre, dernier recours)
 
 Quand pgBackRest n'est pas utilisable (passphrase perdue, repos corrompus…),

@@ -18,6 +18,7 @@
 - [Plan — bibliothèque musicale locale (Lidarr, Soulseek, beets, Navidrome)](music-library-plan.md)
 - [Musique maison — Spotify Famille, Alexa, Sonos, Music Assistant](music-home.md)
 - [gmail-cleanup — runbook](gmail-cleanup-plan.md)
+- [n8n — workflows versionnés, store Postgres (pgBackRest), task runners external](n8n-workflows-plan.md)
 
 # Runbooks
 
