@@ -45,6 +45,19 @@ démarrage** — c'est le comportement voulu ; pour la conserver, on la capture
   aucun owner), l'import est sauté et le wizard de setup reste accessible. En
   revanche, une erreur d'import/publication réelle est **fatale** (fail-closed) et
   déclenche `notify-failure@n8n` (ntfy).
+- **La colonne de rôle de `user` est `roleSlug`** (RBAC), pas `role` : la requête
+  `… WHERE role = 'global:owner'` échoue avec « column "role" does not exist ».
+  Erreur avalée par `2>/dev/null` = import **sauté en silence** (vécu jusqu'au
+  2026-10-10 : la sonde du sync n'avait jamais réussi, aucun workflow n'avait été
+  importé avant le premier — test Gmail). L'erreur psql de la sonde doit rester
+  visible dans le journal.
+- **Les credentials sont référencées par nom dans le JSON** (`"id": null`) :
+  `import:workflow` remappe vers l'id réel via `ImportService` →
+  `replaceInvalidCredentials` (nom **unique** par type dans le projet de l'owner).
+  Corollaire : renommer la credential dans l'UI (ou la dupliquer) casse le lien au
+  redémarrage suivant — garder le nom du JSON et celui de l'UI alignés, et
+  **jamais** committer l'id réel (le `id: null` rend le repo auto-réparable sur
+  toute instance où le nom existe).
 - **`import:workflow` désactive les workflows importés** (n8n 2.x) ; la
   publication individuelle par ID est donc obligatoire. `--activeState=fromJson`
   est réservé au mode queue ; `publish:workflow --all` n'existe pas volontairement.
@@ -105,7 +118,7 @@ d'historique — pas de redémarrage nocturne.
 
 Ordre du script (`sync.sh`, exécuté en `preStart`) :
 
-1. **Sonde owner** : `psql -d n8n -c 'SELECT count(*) FROM "user" WHERE role = ...'`.
+1. **Sonde owner** : `psql -d n8n -c 'SELECT count(*) FROM "user" WHERE "roleSlug" = ...'`.
    Table absente (base vierge) ou psql en échec → log + `exit 0` (import sauté,
    n8n démarre).
 2. **Capture à la demande** (avant l'import, pour saisir l'état vivant de l'UI) :
@@ -174,3 +187,5 @@ wizard.
 | 2026-10-09 | Incident 2 | Écran noir : le rate-limit Traefik (`burst=300`, `dynamic.nix`) étranglait le chargement à froid de l'UI n8n 2.x (~1050 assets) → `burst=1500` (`average` inchangé) | burst test 800 req → 0 × 429 ; Traefik rechargé |
 | 2026-10-09 | Reset mot de passe owner | Hash bcrypt régénéré avec le `bcryptjs` embarqué dans n8n + UPDATE de `user` (Postgres) — pas de redémarrage | login vérifié par `POST /rest/login` |
 | 2026-10-09 | Nettoyage final | `DROP TABLE mail_meta` + suppression des `database.sqlite*` (500 M) du state dir | n8n + task-runner actifs, `/var/lib/private/n8n` ≈ 20 K, racine à 55 % |
+| 2026-10-10 | Correctif sonde owner | `sync.sh` interrogeait `WHERE role = 'global:owner'` — colonne inexistante depuis le RBAC (`user."roleSlug"`) ; erreur avalée par `2>/dev/null` → l'import n'avait **jamais** tourné (inaperçu : aucun workflow). Sonde sur `"roleSlug"`, stderr psql logué. | Déployé : `import terminé` dans le journal (06:06), plus aucun « pas d'owner » ; `nix flake check` OK |
+| 2026-10-10 | Premier workflow | `workflows/n8nTestGmail0001.json` — Manual Trigger → Gmail `message:getAll` (limit 1) ; credential référencée par **nom** (`id: null`) ; non publié (test manuel). | Importé en base au déploiement ; credential UI `logikdevfr` (OAuth Google, `IOB3pwbEE9za17wh`) liée par nom au redémarrage ; **exécution manuelle OK** |

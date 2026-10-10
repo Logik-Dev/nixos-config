@@ -29,9 +29,15 @@ log() { echo "[n8n-workflows-sync] $*"; }
 # Sonde « instance initialisée » : un owner doit exister pour que l'import
 # puisse rattacher les workflows. Table absente (base vierge, juste migrée) ou
 # psql en échec → on saute : un preStart qui échoue bloquerait n8n, donc le
-# wizard de setup.
-owners="$("$psql" -X -q -A -t -d "$db_name" \
-  -c "SELECT count(*) FROM \"user\" WHERE role = 'global:owner';" 2>/dev/null || true)"
+# wizard de setup. Attention : la colonne de rôle est `roleSlug` (RBAC), pas
+# `role` — une requête sur `role` échoue, et avaler l'erreur (2>/dev/null)
+# rendait l'import muet (vécu jusqu'au 2026-10-10 : la sonde n'avait jamais
+# réussi, aucun workflow importé). L'erreur psql part donc dans le log.
+if ! owners="$("$psql" -X -q -A -t -d "$db_name" \
+  -c "SELECT count(*) FROM \"user\" WHERE \"roleSlug\" = 'global:owner';" 2>&1)"; then
+  log "sonde owner en échec — import ignoré ($owners)"
+  exit 0
+fi
 if [ -z "$owners" ] || [ "$owners" = "0" ]; then
   log "pas d'owner — import ignoré (instance non initialisée)"
   exit 0
