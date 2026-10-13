@@ -69,7 +69,10 @@ in
         # `lab-core` (faits, diff, recherche) ne tournaient nulle part
         # (homelab-tools est stubbé ici, testé par sa propre dérivation).
         cargoTestFlags = [ "--workspace" ];
-        postPatch = ws.stubMembers [ "homelab-tools" ];
+        postPatch = ws.stubMembers [
+          "homelab-tools"
+          "lab-restore"
+        ];
         nativeBuildInputs = [ pkgs.makeWrapper ];
         # Le serveur lit les assets au runtime (pas d'embed) : le wrapper fixe
         # LAB_DOC_ASSETS pour `nix run .#lab-doc` comme pour le service.

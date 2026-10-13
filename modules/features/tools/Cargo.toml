@@ -4,4 +4,5 @@ members = [
   "homelab-tools",
   "lab-core",
   "lab-doc",
+  "lab-restore",
 ]

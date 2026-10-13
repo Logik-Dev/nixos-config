@@ -20,6 +20,7 @@ in
         postPatch = ws.stubMembers [
           "lab-core"
           "lab-doc"
+          "lab-restore"
         ];
       };
 
