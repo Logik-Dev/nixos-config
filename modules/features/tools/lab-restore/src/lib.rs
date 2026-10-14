@@ -2,5 +2,7 @@
 //! `hetzner` offsite, cf. `backups.md`), recherche et plan de restauration.
 //!
 mod id;
+mod snapshot;
 
 pub use id::{ShortId, SnapshotId, SnapshotIdError};
+pub use snapshot::{ParseError, Snapshot, SnapshotError, snapshots_from_str};

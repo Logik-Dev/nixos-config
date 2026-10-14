@@ -8,7 +8,7 @@ use crate::SnapshotIdError::{InvalidCharacter, InvalidSize};
 /// Les deux contrôles sont ordonnés : la taille d'abord, les caractères
 /// ensuite. Une chaîne trop courte *et* non hexadécimale remonte donc
 /// toujours [`InvalidSize`], jamais [`InvalidCharacter`].
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum SnapshotIdError {
     /// La chaîne ne fait pas exactement 64 octets.
     ///
@@ -109,6 +109,10 @@ impl FromStr for SnapshotId {
 ///
 /// L'octet ASCII `'f'` (102 en décimal) donne 15, `'0'` (48) donne 0 et `'1'`
 /// (49) donne 1.
+///
+/// Privée : le décodage hexadécimal est défini une seule fois, ici, et ses deux
+/// appelants ([`SnapshotId::from_str`] et [`ShortId::matches_str`]) vivent dans
+/// ce module.
 fn nibble(byte: u8) -> Option<u8> {
     match byte {
         b'a'..=b'f' => Some(byte - b'a' + 10),
@@ -202,6 +206,51 @@ impl Display for ShortId {
             write!(f, "{:02x}", byte)?;
         }
         Ok(())
+    }
+}
+
+impl ShortId {
+    /// Ce préfixe s'écrit-il exactement comme `s` ?
+    ///
+    /// Équivalent à `self.to_string() == s`, sans allouer : le contrôle a lieu
+    /// une fois par snapshot du catalogue, et [`Display`] construirait une
+    /// `String` de 8 octets à chaque fois pour la jeter aussitôt. On décode donc
+    /// `s` vers les octets plutôt que d'encoder les octets vers une chaîne, par
+    /// le même décodeur hexadécimal que [`SnapshotId::from_str`].
+    ///
+    /// Aussi strict que [`SnapshotId`] : `"EC8FEFB1"` ne vaut pas `"ec8fefb1"`,
+    /// pour qu'une seule écriture désigne un préfixe donné. Tout ce qui n'est
+    /// pas huit chiffres hexadécimaux minuscules rend `false`, UTF-8
+    /// multi-octets compris, et sans jamais paniquer.
+    ///
+    /// Le contrôle de longueur porte la correction de l'ensemble : [`zip`]
+    /// s'arrête sur la plus courte des deux suites, donc sans lui `"ec8f"`
+    /// vaudrait `"ec8fefb1"` — deux octets comparés, deux ignorés, `all` vrai.
+    ///
+    /// [`zip`]: Iterator::zip
+    ///
+    /// ```
+    /// use lab_restore::{ShortId, SnapshotId};
+    ///
+    /// let id: SnapshotId =
+    ///     "ec8fefb10e18440e53c50d17c332d60da94c3f6e1b2668a333051d10dbf4c312".parse()?;
+    /// let short = ShortId::from(id);
+    ///
+    /// assert!(short.matches_str("ec8fefb1"));
+    /// assert!(!short.matches_str("EC8FEFB1"));
+    /// assert!(!short.matches_str("ec8fefb"));
+    /// # Ok::<(), lab_restore::SnapshotIdError>(())
+    /// ```
+    pub fn matches_str(&self, s: &str) -> bool {
+        let bytes = s.as_bytes();
+        bytes.len() == 8
+            && self
+                .0
+                .iter()
+                .zip(bytes.chunks_exact(2))
+                .all(|(byte, pair)| {
+                    nibble(pair[0]) == Some(byte >> 4) && nibble(pair[1]) == Some(byte & 0x0f)
+                })
     }
 }
 
@@ -421,7 +470,7 @@ mod tests {
 
     #[test]
     fn snapshot_id_with_different_fifth_byte_gives_same_short() {
-        // Le premier « 0 » de VALID est son 9e caractère, soit le 5e octet :
+        // Le premier « 0 » de VALID est son 10e caractère, soit le 5e octet :
         // juste après le préfixe, donc invisible pour le `ShortId`.
         let original = SnapshotId::try_from(VALID).unwrap();
         let modified_fifth = SnapshotId::try_from(VALID.replacen("0", "f", 1)).unwrap();
@@ -477,5 +526,89 @@ mod tests {
 
         let set = HashSet::from([ShortId::from(zeros), ShortId::from(effs)]);
         assert_eq!(2, set.len());
+    }
+
+    #[test]
+    fn byte_comparison_agrees_with_the_string_comparison() {
+        // Le cœur de la comparaison sans allocation : `matches_str` doit rendre
+        // exactement ce que rendait `computed.to_string() == provided`. On le
+        // vérifie sur la forme exacte, sur toutes les variantes à un caractère
+        // près — hexadécimal, majuscule, non hexadécimal, multi-octets — et sur
+        // les longueurs voisines.
+        let computed = ShortId::from(SnapshotId::try_from(VALID).unwrap());
+        let printed = computed.to_string();
+
+        for candidate in candidates(&printed) {
+            assert_eq!(
+                printed == candidate,
+                computed.matches_str(&candidate),
+                "candidat {candidate:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_short_id_of_the_wrong_length_never_matches() {
+        let computed = ShortId::from(SnapshotId::try_from(VALID).unwrap());
+
+        for candidate in ["", "ec8fefb", "ec8fefb10", &"ec8fefb1".repeat(2)] {
+            assert!(!computed.matches_str(candidate), "candidat {candidate:?}");
+        }
+    }
+
+    #[test]
+    fn every_nibble_of_the_short_id_is_compared() {
+        // Les huit chiffres comptent, pas seulement les premiers : une
+        // comparaison qui s'arrêterait trop tôt laisserait passer l'une de ces
+        // variantes.
+        let computed = ShortId::from(SnapshotId::try_from(VALID).unwrap());
+        let printed = computed.to_string();
+
+        for position in 0..printed.len() {
+            let original = printed.as_bytes()[position];
+            let different = if original == b'0' { '1' } else { '0' };
+            let candidate = format!(
+                "{}{different}{}",
+                &printed[..position],
+                &printed[position + 1..]
+            );
+
+            assert!(
+                !computed.matches_str(&candidate),
+                "la position {position} n'est pas comparée ({candidate})"
+            );
+        }
+    }
+
+    #[test]
+    fn multibyte_short_id_is_rejected_without_panicking() {
+        // Huit octets, quatre caractères : la longueur en octets passe le
+        // premier contrôle, c'est le décodage qui refuse.
+        let computed = ShortId::from(SnapshotId::try_from(VALID).unwrap());
+        let multibyte = "éééé";
+
+        assert_eq!(8, multibyte.len());
+        assert!(!computed.matches_str(multibyte));
+    }
+
+    /// Les chaînes à confronter à la forme imprimée : elle-même, la chaîne
+    /// vide, toutes les variantes à un caractère près et les deux longueurs
+    /// voisines. `printed` est de l'ASCII, le découpage par octets est donc sûr.
+    fn candidates(printed: &str) -> Vec<String> {
+        let mut candidates = vec![String::from(printed), String::new()];
+
+        for position in 0..printed.len() {
+            for replacement in "0123456789abcdefABCDEFzé ".chars() {
+                candidates.push(format!(
+                    "{}{replacement}{}",
+                    &printed[..position],
+                    &printed[position + 1..]
+                ));
+            }
+        }
+
+        candidates.push(String::from(&printed[..printed.len() - 1]));
+        candidates.push(format!("{printed}0"));
+        candidates
     }
 }

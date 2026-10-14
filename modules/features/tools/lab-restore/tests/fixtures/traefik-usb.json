@@ -1,0 +1,291 @@
+[
+  {
+    "time": "2026-09-24T21:13:38.612491724+02:00",
+    "tree": "0e1c86008a60640f09cae91756f6d31a0916022db74512c4793a917599c0fc68",
+    "paths": [
+      "/mnt/ultra/traefik"
+    ],
+    "hostname": "hyper",
+    "username": "root",
+    "program_version": "restic 0.19.1",
+    "summary": {
+      "backup_start": "2026-09-24T21:13:38.612491724+02:00",
+      "backup_end": "2026-09-24T21:13:39.342036291+02:00",
+      "files_new": 1,
+      "files_changed": 0,
+      "files_unmodified": 0,
+      "dirs_new": 3,
+      "dirs_changed": 0,
+      "dirs_unmodified": 0,
+      "data_blobs": 1,
+      "tree_blobs": 4,
+      "data_added": 419003,
+      "data_added_packed": 165072,
+      "total_files_processed": 1,
+      "total_bytes_processed": 417491
+    },
+    "id": "ec8fefb10e18440e53c50d17c332d60da94c3f6e1b2668a333051d10dbf4c312",
+    "short_id": "ec8fefb1"
+  },
+  {
+    "time": "2026-09-30T21:55:47.900746563+02:00",
+    "parent": "732598b892e2ab4f1ffa9f2d8e0e9e6cae8298134070da110cc633c9047609c1",
+    "tree": "2648584e9acfed9cad32547931176f7a6e67ae734e214129feefb50e89876fc1",
+    "paths": [
+      "/mnt/ultra/traefik"
+    ],
+    "hostname": "hyper",
+    "username": "root",
+    "program_version": "restic 0.19.1",
+    "summary": {
+      "backup_start": "2026-09-30T21:55:47.900746563+02:00",
+      "backup_end": "2026-09-30T21:55:48.78108841+02:00",
+      "files_new": 0,
+      "files_changed": 1,
+      "files_unmodified": 0,
+      "dirs_new": 0,
+      "dirs_changed": 3,
+      "dirs_unmodified": 0,
+      "data_blobs": 1,
+      "tree_blobs": 4,
+      "data_added": 507327,
+      "data_added_packed": 196211,
+      "total_files_processed": 1,
+      "total_bytes_processed": 505815
+    },
+    "id": "c4e6ea68d10a62bc964c3c0d5c8d30e5c701eb150f025b62d60109fcc10d2e7c",
+    "short_id": "c4e6ea68"
+  },
+  {
+    "time": "2026-10-04T04:21:56.380723403+02:00",
+    "parent": "9eb38f8a97d120184616c2130cd07418004dda4bd873860ecfa3235fdace6431",
+    "tree": "e8424660b013cfdac078e2ab205b9366df3bb82155d40a8c13477f06ee166eb4",
+    "paths": [
+      "/mnt/ultra/traefik"
+    ],
+    "hostname": "hyper",
+    "username": "root",
+    "program_version": "restic 0.19.1",
+    "summary": {
+      "backup_start": "2026-10-04T04:21:56.380723403+02:00",
+      "backup_end": "2026-10-04T04:21:57.201127151+02:00",
+      "files_new": 0,
+      "files_changed": 1,
+      "files_unmodified": 0,
+      "dirs_new": 0,
+      "dirs_changed": 3,
+      "dirs_unmodified": 0,
+      "data_blobs": 1,
+      "tree_blobs": 4,
+      "data_added": 532531,
+      "data_added_packed": 204878,
+      "total_files_processed": 1,
+      "total_bytes_processed": 531019
+    },
+    "id": "c53ecba3f3151cdf94ed6d00b4ec32792a1f79d124b77851848657d36c73935b",
+    "short_id": "c53ecba3"
+  },
+  {
+    "time": "2026-10-08T02:11:30.489052051+02:00",
+    "parent": "5801ca85c34dc300a32284db9f230cd3b2116508e1f0171582b67bf50c3504fb",
+    "tree": "c87bfb7f9c34106e4eb169c239958af353f5018d41e5af3e918345f9d207249d",
+    "paths": [
+      "/mnt/ultra/traefik"
+    ],
+    "hostname": "hyper",
+    "username": "root",
+    "program_version": "restic 0.19.1",
+    "summary": {
+      "backup_start": "2026-10-08T02:11:30.489052051+02:00",
+      "backup_end": "2026-10-08T02:11:31.195704591+02:00",
+      "files_new": 0,
+      "files_changed": 0,
+      "files_unmodified": 1,
+      "dirs_new": 0,
+      "dirs_changed": 3,
+      "dirs_unmodified": 0,
+      "data_blobs": 0,
+      "tree_blobs": 3,
+      "data_added": 1123,
+      "data_added_packed": 913,
+      "total_files_processed": 1,
+      "total_bytes_processed": 556138
+    },
+    "id": "100eb2d735f1746395acf34e53995d97bdccc08947f630ea10190da724854fbc",
+    "short_id": "100eb2d7"
+  },
+  {
+    "time": "2026-10-09T03:15:38.75394733+02:00",
+    "parent": "100eb2d735f1746395acf34e53995d97bdccc08947f630ea10190da724854fbc",
+    "tree": "1d78e051f94593f904ac3f02972060d5c5d4c83db779238507e52732cc248589",
+    "paths": [
+      "/mnt/ultra/traefik"
+    ],
+    "hostname": "hyper",
+    "username": "root",
+    "program_version": "restic 0.19.1",
+    "summary": {
+      "backup_start": "2026-10-09T03:15:38.75394733+02:00",
+      "backup_end": "2026-10-09T03:15:39.506416913+02:00",
+      "files_new": 0,
+      "files_changed": 0,
+      "files_unmodified": 1,
+      "dirs_new": 0,
+      "dirs_changed": 3,
+      "dirs_unmodified": 0,
+      "data_blobs": 0,
+      "tree_blobs": 3,
+      "data_added": 1123,
+      "data_added_packed": 913,
+      "total_files_processed": 1,
+      "total_bytes_processed": 556138
+    },
+    "id": "fc6a5625bbed055b3c031430ede5b9d3dca60c7bc0b942c41f537828bef0cdc5",
+    "short_id": "fc6a5625"
+  },
+  {
+    "time": "2026-10-10T06:00:34.82210814+02:00",
+    "parent": "fc6a5625bbed055b3c031430ede5b9d3dca60c7bc0b942c41f537828bef0cdc5",
+    "tree": "9c1f5c7030caab4c89a6b2a72b291be75e8353a8f6ccf92c8edb23ed89739ce5",
+    "paths": [
+      "/mnt/ultra/traefik"
+    ],
+    "hostname": "hyper",
+    "username": "root",
+    "program_version": "restic 0.19.1",
+    "summary": {
+      "backup_start": "2026-10-10T06:00:34.82210814+02:00",
+      "backup_end": "2026-10-10T06:00:35.672867837+02:00",
+      "files_new": 0,
+      "files_changed": 1,
+      "files_unmodified": 0,
+      "dirs_new": 0,
+      "dirs_changed": 3,
+      "dirs_unmodified": 0,
+      "data_blobs": 1,
+      "tree_blobs": 4,
+      "data_added": 557688,
+      "data_added_packed": 213883,
+      "total_files_processed": 1,
+      "total_bytes_processed": 556178
+    },
+    "id": "bdb09334d20fbececfd0f1c53a2a66166769a7ef2ff4962ee29416283cec3b5f",
+    "short_id": "bdb09334"
+  },
+  {
+    "time": "2026-10-11T04:09:13.2882256+02:00",
+    "parent": "bdb09334d20fbececfd0f1c53a2a66166769a7ef2ff4962ee29416283cec3b5f",
+    "tree": "f33fc9ece2221930be136738ba296d80a2c9c9edc1f2c4c1f3ed9dc45171e3fd",
+    "paths": [
+      "/mnt/ultra/traefik"
+    ],
+    "hostname": "hyper",
+    "username": "root",
+    "program_version": "restic 0.19.1",
+    "summary": {
+      "backup_start": "2026-10-11T04:09:13.2882256+02:00",
+      "backup_end": "2026-10-11T04:09:14.115789556+02:00",
+      "files_new": 0,
+      "files_changed": 0,
+      "files_unmodified": 1,
+      "dirs_new": 0,
+      "dirs_changed": 3,
+      "dirs_unmodified": 0,
+      "data_blobs": 0,
+      "tree_blobs": 3,
+      "data_added": 1123,
+      "data_added_packed": 916,
+      "total_files_processed": 1,
+      "total_bytes_processed": 556178
+    },
+    "id": "8316424d0fac3783520a6dcd9109de6c1d7e51d71de65a72a79d82023df6ae7c",
+    "short_id": "8316424d"
+  },
+  {
+    "time": "2026-10-12T05:36:23.868180707+02:00",
+    "parent": "8316424d0fac3783520a6dcd9109de6c1d7e51d71de65a72a79d82023df6ae7c",
+    "tree": "f16e3776f6f3f35dc8a3f7e87d435d21d268d678ff9a26076af8b274f7044630",
+    "paths": [
+      "/mnt/ultra/traefik"
+    ],
+    "hostname": "hyper",
+    "username": "root",
+    "program_version": "restic 0.19.1",
+    "summary": {
+      "backup_start": "2026-10-12T05:36:23.868180707+02:00",
+      "backup_end": "2026-10-12T05:36:24.71862036+02:00",
+      "files_new": 0,
+      "files_changed": 0,
+      "files_unmodified": 1,
+      "dirs_new": 0,
+      "dirs_changed": 2,
+      "dirs_unmodified": 1,
+      "data_blobs": 0,
+      "tree_blobs": 2,
+      "data_added": 741,
+      "data_added_packed": 595,
+      "total_files_processed": 1,
+      "total_bytes_processed": 556178
+    },
+    "id": "bc6e267d23325d10bd79efd9fc5b92abe2e7abe8ea44579b4e865d17f316d76d",
+    "short_id": "bc6e267d"
+  },
+  {
+    "time": "2026-10-13T06:10:38.810463183+02:00",
+    "parent": "bc6e267d23325d10bd79efd9fc5b92abe2e7abe8ea44579b4e865d17f316d76d",
+    "tree": "db694f8bc95c6f27cc7337ab371de76b9e0e518469146fa3e83f9cb3f89256d4",
+    "paths": [
+      "/mnt/ultra/traefik"
+    ],
+    "hostname": "hyper",
+    "username": "root",
+    "program_version": "restic 0.19.1",
+    "summary": {
+      "backup_start": "2026-10-13T06:10:38.810463183+02:00",
+      "backup_end": "2026-10-13T06:10:39.544899543+02:00",
+      "files_new": 0,
+      "files_changed": 0,
+      "files_unmodified": 1,
+      "dirs_new": 0,
+      "dirs_changed": 2,
+      "dirs_unmodified": 1,
+      "data_blobs": 0,
+      "tree_blobs": 2,
+      "data_added": 741,
+      "data_added_packed": 596,
+      "total_files_processed": 1,
+      "total_bytes_processed": 556178
+    },
+    "id": "154f24b8dd13753beab3e319e1702769b0a7d61455f1c7ffb4a7a802f76f308d",
+    "short_id": "154f24b8"
+  },
+  {
+    "time": "2026-10-14T04:15:53.844078205+02:00",
+    "parent": "154f24b8dd13753beab3e319e1702769b0a7d61455f1c7ffb4a7a802f76f308d",
+    "tree": "020bf5cbd9770a8260467c46525ba1bb3c6c5f6d5c7ba4ee1ad96637aca093db",
+    "paths": [
+      "/mnt/ultra/traefik"
+    ],
+    "hostname": "hyper",
+    "username": "root",
+    "program_version": "restic 0.19.1",
+    "summary": {
+      "backup_start": "2026-10-14T04:15:53.844078205+02:00",
+      "backup_end": "2026-10-14T04:15:54.551199949+02:00",
+      "files_new": 0,
+      "files_changed": 0,
+      "files_unmodified": 1,
+      "dirs_new": 0,
+      "dirs_changed": 3,
+      "dirs_unmodified": 0,
+      "data_blobs": 0,
+      "tree_blobs": 3,
+      "data_added": 1123,
+      "data_added_packed": 915,
+      "total_files_processed": 1,
+      "total_bytes_processed": 556178
+    },
+    "id": "17bb88fcea25e91fced34b1779f5b7328d8c385deef2bc7ef275f5a7be5d9765",
+    "short_id": "17bb88fc"
+  }
+]
