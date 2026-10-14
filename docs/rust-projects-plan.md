@@ -1,16 +1,17 @@
 # rust-projects-plan — projets Rust d'apprentissage (type-driven design)
 
-Ce document fige trois projets candidats pour progresser en Rust par le
+Ce document fige les projets candidats pour progresser en Rust par le
 **type-driven design** (« parse, don't validate »). Le projet de démarrage est
-`lab-restore` (fiche A) ; les fiches B et C restent des esquisses à ouvrir plus
-tard.
+`lab-restore` (fiche A) ; les fiches B à G sont des esquisses, chacune choisie
+pour une douleur réelle du homelab **et** pour un concept que les précédentes
+ne travaillent pas. Ordre d'ouverture conseillé en fin de document.
 
 Méthode de travail : l'utilisateur code, l'assistant supervise. À chaque étape,
 relecture des fichiers et validation contre les critères d'acceptation ; en cas
 d'écart, on discute du *pourquoi* (concept, invariant, test manquant) — jamais
 de patch prêt à coller.
 
-## Règles communes aux trois projets
+## Règles communes aux projets
 
 - **Lib d'abord, CLI ensuite** : le cœur est une bibliothèque pure, testée ; le
   binaire n'est qu'un câblage mince.
@@ -35,6 +36,11 @@ de patch prêt à coller.
 | Typestate | `Repo<Locked>`/`Repo<Unlocked>`, `RestorePlan` |
 | Enum à données + erreurs typées | états de repo, échecs par cas (pas `Result<_, String>`) |
 | Frontières testées | fixtures JSON réelles, faux binaires sur `PATH` |
+| Builder typestate | `Family<Declared>` → `Family<WithSamples>` (fiche D) |
+| Unités dans le type | `Seconds`/`Bytes` → suffixe `_seconds` par construction (fiche D) |
+| Fonctions totales | routage d'une alerte, chemin cible d'un album (fiches E, G) |
+| Types fantômes (`PhantomData`) | `Entity<Switch>` vs `Entity<Sensor>` (fiche F) |
+| Parsing binaire (`&[u8]`, durées de vie) | STREAMINFO d'un FLAC (fiche G) |
 
 ## Fiche A — `lab-restore` (projet de démarrage)
 
@@ -82,22 +88,29 @@ secret ; la clé du dépôt reste dans l'env. La correspondance
 tests compris), toute écriture dans les repos (lecture seule), restauration
 sans confirmation.
 
-## Fiche B — `lab-runbook` (esquisse)
+## Fiche B — `lab-deploy`, puis `lab-runbook` (esquisse)
 
-**Objectif** : encoder les runbooks documentés (restore drill, rekey agenix,
-correction `musique`) en procédures typées — étapes qui consomment l'état
-(typestate), journal reprenable après échec, `--dry-run`, notification ntfy.
+**Objectif** : le pipeline de déploiement en typestate, avant tout moteur
+générique. `homelab-deploy.nu` (173 l.) sert tous les jours et ses règles
+tacites méritent d'être dans le type : `Target<Unresolved>` → `Resolved` →
+`Built` → `Activated`, et surtout le piège nvidia — nh ne persiste pas la
+génération si l'activation échoue — encodé comme une transition **absente** :
+sur une cible dont le build touche le driver, `switch` n'est pas proposable,
+seul `boot` l'est.
 
-**Concepts** : typestate pur (sauter une étape devient une erreur de
-compilation), journal de type write-ahead, pré/postconditions typées.
+**Concepts** : typestate sur un pipeline à effets de bord réels (c'est là qu'il
+devient inconfortable, donc instructif : `Built` doit porter la *preuve* du
+build, pas sa promesse), erreurs par phase, orchestration de process typée.
 
-**Questions ouvertes** : généricité du moteur (risque de framework jamais
-utilisé) vs un binaire par runbook ; périmètre du journal ; articulation avec
-`lab.actions` de lab-doc (phase 6) — les runbooks manuels doivent-ils rester
-manuels ?
+**Puis seulement** : généraliser aux runbooks documentés (restore drill, rekey
+agenix, correction `musique`) — étapes qui consomment l'état, journal reprenable
+après échec, `--dry-run`, notification ntfy.
 
-**Pourquoi plus tard** : excellent formateur mais périmètre flou tant que les
-idiomes ne sont pas posés par `lab-restore`.
+**Questions ouvertes** : périmètre du journal ; articulation avec `lab.actions`
+de lab-doc (phase 6) — les runbooks manuels doivent-ils rester manuels ?
+
+**Pourquoi dans cet ordre** : un runbook concret d'abord évite le framework
+jamais utilisé, et les idiomes viennent de `lab-restore`.
 
 ## Fiche C — `lab-facts-core` (esquisse)
 
@@ -112,7 +125,133 @@ schéma, comparaison d'ensembles typés.
 brut ; base pour des vérifications de dérive hors Nix.
 
 **Pourquoi plus tard** : périmètre plus mince (surtout de la désérialisation,
-peu de typestate) ; bon deuxième projet après `lab-restore`.
+peu de typestate).
+
+**Recoupement** : même famille que les fiches E et F (détection de dérive entre
+une déclaration et le système vivant) ; à ouvrir après l'une des deux, dont
+elle réutilisera les idiomes.
+
+## Fiche D — `lab-metrics` (esquisse)
+
+**Objectif** : le format d'exposition Prometheus comme type, et le remplacement
+de `restic-metrics.nu`, `pgbackrest/metrics.nu` et du rendu de
+`cgroup-pressure` (~200 lignes de nu) par une lib testée et des binaires
+minces. Le format *est* un problème de validation : `MetricName`/`LabelName`
+contraints, paire `(name, labelset)` unique, `# HELP`/`# TYPE` déclarés
+exactement une fois **avant** les samples, compteur monotone.
+
+**Périmètre, par lots :**
+
+1. **Noms et étiquettes.** Newtypes contraints, `LabelSet` à clés uniques.
+2. **Familles.** `Family<Declared>` → `Family<WithSamples>` : écrire un sample
+   avant le `# TYPE` cesse d'être représentable ; rendu par `Display`.
+3. **Unités.** `Seconds`/`Bytes` : le suffixe `_seconds` devient une
+   conséquence du type, plus une convention de nommage.
+4. **Portages.** `restic-metrics` d'abord — son golden
+   `restic-metrics.golden.prom` migre tel quel, donc le critère de
+   non-régression existe avant la première ligne de Rust — puis `pgbackrest`.
+
+**Concepts neufs** : builder typestate, unités dans le type, collections à
+invariant.
+
+**Hors périmètre** : un « crate exporteur générique ». La lib, c'est *le
+format* ; chaque source reste un binaire mince qui appelle son outil et dont
+l'échec ne doit pas faire échouer l'appelant (cf. l'en-tête de
+`restic-metrics.nu`).
+
+## Fiche E — `lab-alerts` (esquisse)
+
+**Objectif** : prouver qu'aucune alerte n'est muette. `prometheus-alerts.nix`
+(666 l.) et `notification.nix` (408 l.) ne garantissent pas qu'une règle ait une
+route Alertmanager atteignable, un `for` valide, ni qu'elle cible un job
+réellement scrapé — une alerte orpheline ne se voit que le jour où elle devait
+sonner.
+
+**Périmètre** : parser les règles et la config Alertmanager **rendues** (le JSON
+que Nix produit, jamais du Nix), construire `Alert<Routed>` — seule une alerte
+dont la route est résolue est représentable — puis exposer un check à côté de
+`docs-coverage`, qui vérifie déjà la présence du `runbook_url` mais pas
+l'atteignabilité de la route.
+
+**Concepts neufs** : fonctions totales (le matching de route comme `match`
+exhaustif sur un enum de sévérités, pas une comparaison de chaînes), propriété
+de bout en bout portée par un type.
+
+**Note** : la plus *utile* des quatre nouvelles fiches, la moins formatrice —
+surtout de la totalité et des ensembles, peu de typestate.
+
+## Fiche F — `lab-ha` (esquisse)
+
+**Objectif** : typer les entités Home Assistant, le domaine le plus fragile du
+dépôt. `home-assistant-dashboard.nix` (500 l.) et
+`home-assistant-arrosage.nix` (161 l.) citent des entités par chaîne —
+`switch.vanne_sonoff`, `binary_sensor.il_va_pleuvoir`, le capteur
+`sensor.meteo_france_forecast_for_city_leognan_…` ; un capteur renommé côté
+intégration casse l'arrosage sans aucun signal.
+
+**Périmètre, par lots :**
+
+1. **Identité.** `EntityId` = `(Domain, ObjectId)`, `Domain` en enum, parsé
+   depuis `/api/states` (lecture seule, jeton par `LoadCredential`).
+2. **Existence.** Vérifier que toute entité citée en nix existe réellement (le
+   nix rendu fait foi, comme en fiche E).
+3. **Domaines.** `Entity<Switch>` vs `Entity<Sensor>` par `PhantomData`, et
+   `ServiceCall` qui n'accepte qu'une entité du bon domaine : `switch.turn_on`
+   sur une entité `light.` devient une erreur de compilation côté outil.
+
+**Variante (typestate dur)** : un *vérificateur* de la logique d'arrosage —
+machine à états `Idle` → `Watering(zone)` → `Cooldown`, invariants « jamais deux
+zones à la fois », « rain delay respecté » — rejoué sur l'historique des
+capteurs. HA reste l'exécutant, Rust devient l'oracle.
+
+**Hors périmètre** : piloter HA (aucune écriture d'état), et toucher aux
+automatisations bricolées à l'UI — elles restent hors du dépôt par choix (cf.
+l'en-tête de `home-assistant-automations.nix`).
+
+## Fiche G — `lab-musique` (esquisse)
+
+**Objectif** : le pipeline d'import musical, mais correct par construction.
+`musique-prepare.nu` + `musique-import.nu` font 1077 lignes de nu, et
+`music-library-plan.md` documente deux bugs que des types auraient tués
+d'avance : la règle morte `albumtype:classical:` (R1) et l'éclatement d'un
+coffret multi-œuvres parce que le chemin est calculé *par item* (R2).
+
+**Périmètre, par lots :**
+
+1. **Profondeur.** Parser le STREAMINFO d'un FLAC → `Flac16` et `Flac24` comme
+   types **distincts** : la décision « 16 bits » de `lidarr-flac16-plan.md`
+   (chantier abandonné côté Lidarr) devient vérifiable localement.
+2. **Placement.** `Album<Untagged>` → `Tagged` → `Placed` ; le chemin cible est
+   une fonction totale de l'album *typé*, donc R2 n'est plus représentable —
+   l'unité « album » est dans la signature.
+3. **Exécution.** Planifier les déplacements d'abord (lecture seule), agir
+   ensuite.
+
+**Concepts neufs** : parsing binaire (`&[u8]`, durées de vie, zéro-copie),
+distinction de types sur une même valeur numérique, fonction totale de
+placement.
+
+**Hors périmètre** : remplacer beets (maître du classique) ou Lidarr ; toute
+écriture dans la bibliothèque avant le lot 3.
+
+## Ordre d'ouverture conseillé
+
+Après les lots 2 à 4 de la fiche A : **D** (`lab-metrics`), puis **F**
+(`lab-ha`).
+
+- **D d'abord** : il réutilise exactement les patterns acquis en A (frontière
+  typée, golden tests, faux binaire sur `PATH`) et n'ajoute qu'un concept — le
+  builder typestate. Faible friction, et il retire trois scripts nu.
+- **F ensuite** : les types fantômes sont le vrai saut conceptuel, sur le
+  domaine où le typage rapporte le plus (les chaînes d'entités cassent en
+  silence).
+- **B** (`lab-deploy`) quand l'envie de typer un pipeline à effets de bord
+  réels prend le pas ; **E** puis **C** se suivent bien (même famille :
+  dérive) ; **G** est la plus formatrice mais la plus longue — pour un moment
+  où le temps ne manque pas.
+
+Un seul projet ouvert à la fois : la supervision ci-dessous suppose un lot
+courant unique.
 
 ## Progression supervisée
 
