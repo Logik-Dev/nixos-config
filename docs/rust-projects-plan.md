@@ -48,7 +48,8 @@ Douleur actuelle : retrouver ou restaurer un fichier se fait à coups de
 1. **Lot 1 — frontière de parsing.** `SnapshotId` (hex 64 → `[u8; 32]`),
    `ShortId` (8 hex, dérivé de `SnapshotId`), `Snapshot` construit via
    `RawSnapshot` (serde) + `TryFrom` (invariants : `short_id` préfixe de `id`,
-   champs non vides). Fixtures réelles `snapshots-{usb,hetzner}.json`.
+   champs non vides). Fixtures réelles `traefik-{usb,hetzner}.json` (restic
+   0.19.1, dépôt `traefik`).
 2. **Lot 2 — typestate repo.** `Repo<Locked>` → `open`/`unlock` →
    `Repo<Unlocked>` ; requêtes `latest`/par tags/chemins ; parsing de
    `restic find`/`ls`. Décision ouverte à ce moment-là : parsing de dates
@@ -61,15 +62,17 @@ Douleur actuelle : retrouver ou restaurer un fichier se fait à coups de
    packaging système quand le besoin est là.
 
 **Fixtures (lot 1)** — à capturer sur hyper, en root (l'env agenix est
-root-only), puis déposer dans `modules/features/tools/lab-restore/tests/fixtures/`
+root-only), déposer dans `modules/features/tools/lab-restore/tests/fixtures/`
 et `git add` (sinon invisibles au flake) :
 
 ```sh
-sudo bash -c 'set -a; . /run/agenix/restic.env; set +a; restic -r /mnt/usb/restic/traefik snapshots --json' > snapshots-usb.json
-sudo bash -c 'set -a; . /run/agenix/restic.env; set +a; restic -r sftp:u625917@u625917.your-storagebox.de:/home/restic/traefik snapshots --json' > snapshots-hetzner.json
+sudo bash -c 'set -a; . /run/agenix/restic.env; set +a; restic -r /mnt/usb/restic/traefik snapshots --json' | jq . > traefik-usb.json
+sudo bash -c 'set -a; . /run/agenix/restic.env; set +a; restic -r sftp:u625917@u625917.your-storagebox.de:/home/restic/traefik snapshots --json' | jq . > traefik-hetzner.json
 ```
 
 Ne pas passer `--group-by` : le défaut `--json` renvoie un tableau plat. Le
+`jq .` n'est qu'un formatage pour garder les diffs lisibles — les clés et
+valeurs sont celles de restic, `summary` et `program_version` compris. Le
 contenu est purement métadonnées (ids, temps, hostname, chemins, tags) — aucun
 secret ; la clé du dépôt reste dans l'env. La correspondance
 `(source × cible) → repo` vient de `restic.nix` (`/mnt/usb/restic/<source>` et
@@ -116,11 +119,15 @@ peu de typestate) ; bon deuxième projet après `lab-restore`.
 | Étape | Qui | Contenu | Statut |
 |---|---|---|---|
 | 0 | assistant | ce document + entrée SUMMARY | fait (2026-10-10) |
-| 1 | utilisateur | squelette du crate + membre du workspace | à faire |
-| 2 | utilisateur | `SnapshotId`, tests d'abord | à faire |
-| 3 | utilisateur | `ShortId` + dérivation | à faire |
-| 4 | utilisateur | fixtures + `Snapshot` | à faire |
+| 1 | utilisateur | squelette du crate + membre du workspace | fait (2026-10-14) |
+| 2 | utilisateur | `SnapshotId`, tests d'abord | fait (2026-10-14) |
+| 3 | utilisateur | `ShortId` + dérivation | fait (2026-10-14) |
+| 4 | utilisateur | fixtures + `Snapshot` | fait (2026-10-14) |
 | 5 | à décider | câblage Nix (`lab-restore.nix`, stubs, `checks`) | à faire |
+
+Reliquats optionnels identifiés en relecture de l'étape 4, non bloquants :
+visibilité de `ShortId::matches_str` (`pub` vs `pub(crate)`) et test
+`"tags": null` (absents, `[]` et présents sont couverts).
 
 Critère d'acceptation des lots : `cargo fmt` et `cargo clippy` sans
 avertissement, `cargo test` vert en devshell ; puis `nix flake check` (compile
