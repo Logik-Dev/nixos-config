@@ -10,13 +10,13 @@
 //! Les deux erreurs suivent ce découpage : [`SnapshotError`] porte sur **un**
 //! snapshot, [`ParseError`] sur le **document** entier.
 
-use std::fmt::Display;
+use std::{fmt::Display, str::FromStr};
 
 use serde::Deserialize;
 
 use crate::{
-    ShortId, SnapshotId, SnapshotIdError,
-    snapshot::SnapshotError::{EmptyField, InvalidId, ShortIdMismatch},
+    ShortId, SnapshotId, SnapshotIdError, Timestamp, TimestampError,
+    snapshot::SnapshotError::{EmptyField, InvalidId, InvalidTime, ShortIdMismatch},
 };
 
 /// Pourquoi un snapshot du JSON restic est refusé.
@@ -52,6 +52,11 @@ pub enum SnapshotError {
     /// Seul `"hostname"` est contrôlé à ce jour : c'est ce qui distingue deux
     /// snapshots par ailleurs identiques, et restic le renseigne toujours.
     EmptyField { field: &'static str },
+    /// Le champ `time` ne désigne pas un instant.
+    ///
+    /// La cause exacte est dans le [`TimestampError`], également accessible
+    /// via [`Error::source`](std::error::Error::source).
+    InvalidTime(TimestampError),
 }
 
 impl Display for SnapshotError {
@@ -62,6 +67,7 @@ impl Display for SnapshotError {
         match self {
             Self::InvalidId(_) => write!(f, "invalid snapshot id"),
             Self::EmptyField { field } => write!(f, "field {field} is empty"),
+            Self::InvalidTime(_) => write!(f, "invalid timestamp"),
             Self::ShortIdMismatch { expected, found } => write!(
                 f,
                 "provided short_id : {found} does not match expected : {expected}"
@@ -71,14 +77,15 @@ impl Display for SnapshotError {
 }
 
 impl std::error::Error for SnapshotError {
-    /// Expose le [`SnapshotIdError`] sous-jacent pour [`InvalidId`], rien pour
-    /// les deux autres variantes qui sont des causes terminales.
+    /// Expose la cause sous-jacente de [`InvalidId`] et [`InvalidTime`], rien
+    /// pour les deux variantes qui sont des causes terminales.
     ///
     /// Le `match` est exhaustif plutôt que fermé par `_ => None` : toute
     /// variante ajoutée ici devra trancher explicitement si elle a une cause.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidId(e) => Some(e),
+            Self::InvalidTime(e) => Some(e),
             Self::ShortIdMismatch { .. } | Self::EmptyField { .. } => None,
         }
     }
@@ -124,7 +131,8 @@ impl Display for ParseError {
 
 impl std::error::Error for ParseError {
     /// Les deux variantes ont une cause, d'où la chaîne complète
-    /// `ParseError` → [`SnapshotError`] → [`SnapshotIdError`].
+    /// `ParseError` → [`SnapshotError`] → [`SnapshotIdError`] ou
+    /// [`TimestampError`].
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Json(e) => Some(e),
@@ -170,18 +178,18 @@ struct RawSnapshot {
     /// Étiquettes `restic backup --tag`. Absent quand il n'y en a pas, d'où
     /// l'[`Option`] : serde la remplit à `None` si la clé manque.
     tags: Option<Vec<String>>,
-    /// Horodatage RFC 3339 de la sauvegarde.
+    /// Horodatage de la sauvegarde, décodé en [`Timestamp`] à la validation.
     time: String,
 }
 
 /// Un snapshot restic dont les invariants sont vérifiés.
 ///
 /// Obtenu uniquement par [`snapshots_from_str`], donc : `id` est un
-/// [`SnapshotId`] valide, `short_id` en est bien le préfixe, et `hostname`
-/// n'est pas vide.
+/// [`SnapshotId`] valide, `short_id` en est bien le préfixe, `hostname` n'est
+/// pas vide et `time` est un instant, comparable aux autres.
 ///
-/// Ce qui n'est **pas** garanti, et volontairement : `paths` peut être vide,
-/// `tags` absent, `time` n'est encore qu'une chaîne. Ce type sert à *cataloguer*
+/// Ce qui n'est **pas** garanti, et volontairement : `paths` peut être vide et
+/// `tags` absent. Ce type sert à *cataloguer*
 /// — lister, chercher, afficher — et aucune de ces opérations n'a besoin de ces
 /// invariants. Les imposer ici aurait un coût disproportionné : la lecture étant
 /// tout-ou-rien, un seul snapshot atypique rendrait le catalogue entier
@@ -194,7 +202,7 @@ pub struct Snapshot {
     hostname: String,
     paths: Vec<String>,
     tags: Option<Vec<String>>,
-    time: String,
+    time: Timestamp,
 }
 
 /// Lecture des champs. Rien n'est modifiable : un [`Snapshot`] décrit une
@@ -236,31 +244,33 @@ impl Snapshot {
         self.tags.as_deref()
     }
 
-    /// L'horodatage de la sauvegarde, au format RFC 3339 rendu par restic.
+    /// L'instant de la sauvegarde.
     ///
-    /// Encore une chaîne : aucun ordre ni aucune comparaison n'est garanti ici,
-    /// deux snapshots du même instant pouvant s'écrire différemment selon le
-    /// décalage horaire en vigueur.
-    pub fn time(&self) -> &str {
-        &self.time
+    /// Rendu par valeur, [`Timestamp`] étant [`Copy`]. Comparable et ordonnable
+    /// : trier des snapshots par `time` donne l'ordre chronologique quel que
+    /// soit le décalage horaire que restic avait écrit. Son [`Display`] rend de
+    /// l'UTC, pas la chaîne d'origine.
+    pub fn time(&self) -> Timestamp {
+        self.time
     }
 }
 
 impl TryFrom<RawSnapshot> for Snapshot {
     type Error = SnapshotError;
 
-    /// Valide un [`RawSnapshot`] : `id`, puis la cohérence de `short_id`, puis
-    /// `hostname`.
+    /// Valide un [`RawSnapshot`] : `id`, la cohérence de `short_id`, `time`,
+    /// puis `hostname`.
     ///
-    /// L'ordre est significatif, chaque contrôle s'appuyant sur le précédent :
-    /// `short_id` est comparé au préfixe recalculé depuis l'`id` déjà décodé,
-    /// et la première erreur rencontrée est rendue — les suivantes ne sont pas
-    /// examinées.
+    /// L'ordre est observable, la première erreur rencontrée étant rendue sans
+    /// que les suivantes soient examinées. Les deux premiers contrôles
+    /// s'enchaînent — `short_id` est comparé au préfixe recalculé depuis l'`id`
+    /// déjà décodé — les deux derniers sont indépendants et pourraient être
+    /// permutés.
     ///
     /// `short_id` n'est pas repris du JSON mais **dérivé** de l'`id` : le champ
     /// reçu ne sert qu'à détecter un désaccord ([`ShortIdMismatch`]), par
-    /// [`ShortId::matches_str`] qui compare sans allouer. Les champs `paths`,
-    /// `tags` et `time` sont transportés sans contrôle, cf. [`Snapshot`].
+    /// [`ShortId::matches_str`] qui compare sans allouer. Les champs `paths` et
+    /// `tags` sont les seuls transportés sans contrôle, cf. [`Snapshot`].
     fn try_from(raw: RawSnapshot) -> Result<Self, Self::Error> {
         let id = SnapshotId::try_from(raw.id).map_err(InvalidId)?;
         let short_id: ShortId = id.into();
@@ -274,6 +284,8 @@ impl TryFrom<RawSnapshot> for Snapshot {
             });
         };
 
+        let time = Timestamp::from_str(&raw.time).map_err(InvalidTime)?;
+
         if hostname.trim().is_empty() {
             return Err(EmptyField { field: "hostname" });
         }
@@ -283,8 +295,8 @@ impl TryFrom<RawSnapshot> for Snapshot {
             short_id,
             hostname,
             paths,
+            time,
             tags: raw.tags,
-            time: raw.time,
         })
     }
 }
@@ -352,6 +364,9 @@ mod tests {
     /// Premier snapshot réel du dépôt `traefik`, cf. `tests/fixtures`.
     const VALID_ID: &str = "ec8fefb10e18440e53c50d17c332d60da94c3f6e1b2668a333051d10dbf4c312";
 
+    /// L'horodatage de `MINIMAL`, tel que [`Timestamp`] le rend.
+    const SAME_TIME_IN_UTC: &str = "2026-09-24T19:13:38.612491724Z";
+
     /// Tableau d'un seul snapshot, réduit aux six champs que lit
     /// [`RawSnapshot`]. Les tests en dérivent leurs cas par `replace`.
     const MINIMAL: &str = r#"[
@@ -397,7 +412,10 @@ mod tests {
         assert_eq!(1, snapshots.len());
         assert_eq!("hyper", snapshots[0].hostname);
         assert_eq!(["/mnt/ultra/traefik"], *snapshots[0].paths);
-        assert_eq!("2026-09-24T21:13:38.612491724+02:00", snapshots[0].time);
+        assert_eq!(
+            Timestamp::from_str("2026-09-24T21:13:38.612491724+02:00").unwrap(),
+            snapshots[0].time
+        );
     }
 
     #[test]
@@ -541,6 +559,65 @@ mod tests {
     }
 
     #[test]
+    fn an_unparsable_time_is_rejected_with_its_cause() {
+        let no_offset = MINIMAL.replace(".612491724+02:00", "");
+
+        let (index, source) = rejected(&no_offset);
+
+        assert_eq!(0, index);
+        assert_eq!(
+            InvalidTime(
+                "2026-09-24T21:13:38"
+                    .parse::<Timestamp>()
+                    .expect_err("un horodatage sans décalage devait être refusé")
+            ),
+            source
+        );
+    }
+
+    #[test]
+    fn the_time_is_normalised_to_an_instant() {
+        // Le décalage écrit par restic ne survit pas à la lecture : deux
+        // snapshots identiques au décalage près sont le même instant.
+        let in_utc = MINIMAL.replace("2026-09-24T21:13:38.612491724+02:00", SAME_TIME_IN_UTC);
+
+        assert_eq!(parsed(MINIMAL), parsed(&in_utc));
+    }
+
+    #[test]
+    fn snapshots_can_be_ordered_by_time() {
+        // Ce que le champ typé rend possible : les deux horodatages ci-dessous
+        // sont dans l'ordre inverse si on les compare comme des chaînes.
+        let later = MINIMAL.replace(
+            "2026-09-24T21:13:38.612491724+02:00",
+            "2026-09-24T20:00:00Z",
+        );
+        let unordered = format!("[{},{}]", first_element(&later), first_element(MINIMAL));
+        let mut snapshots = parsed(&unordered);
+
+        snapshots.sort_by_key(Snapshot::time);
+        let times: Vec<String> = snapshots.iter().map(|s| s.time().to_string()).collect();
+
+        assert_eq!([SAME_TIME_IN_UTC, "2026-09-24T20:00:00Z"], *times);
+    }
+
+    #[test]
+    fn the_time_is_checked_before_the_hostname() {
+        // L'ordre des deux derniers contrôles est arbitraire mais observable :
+        // ce test dit lequel est en vigueur, pour qu'une permutation se voie.
+        let both_wrong = MINIMAL
+            .replace(".612491724+02:00", "")
+            .replace(r#""hyper""#, r#""""#);
+
+        let (_, source) = rejected(&both_wrong);
+
+        assert!(
+            matches!(source, InvalidTime(_)),
+            "attendu InvalidTime, obtenu {source:?}"
+        );
+    }
+
+    #[test]
     fn index_locates_the_faulty_snapshot() {
         let faulty = MINIMAL.replace(r#""hyper""#, r#""""#);
         let three = format!(
@@ -600,7 +677,7 @@ mod tests {
     }
 
     #[test]
-    fn error_chain_names_each_layer_exactly_once() {
+    fn the_id_error_chain_names_each_layer_exactly_once() {
         let short = MINIMAL.replace(VALID_ID, "ec8fefb1");
         let error = snapshots_from_str(&short).expect_err("l'id devait être refusé");
 
@@ -645,6 +722,30 @@ mod tests {
             ),
             rejected(&truncated)
         );
+    }
+
+    #[test]
+    fn the_time_error_chain_names_each_layer_exactly_once() {
+        let no_offset = MINIMAL.replace(".612491724+02:00", "");
+        let error = snapshots_from_str(&no_offset).expect_err("l'horodatage devait être refusé");
+        let chain = chain(&error);
+
+        assert_eq!(3, chain.len(), "chaîne : {chain:?}");
+
+        // Les deux premières couches sont les nôtres, assertables au mot près.
+        assert_eq!(
+            ["invalid snapshot at index 0", "invalid timestamp"],
+            chain[..2]
+        );
+
+        // La troisième vient de jiff : on vérifie qu'elle nomme la valeur
+        // fautive, pas sa formulation, cf. `TimestampError`.
+        assert!(
+            chain[2].contains("2026-09-24T21:13:38"),
+            "la cause ne nomme pas la valeur refusée : {}",
+            chain[2]
+        );
+        assert_ne!(chain[1], chain[2]);
     }
 
     /// Le seul élément d'un tableau d'un snapshot, accolades comprises, pour

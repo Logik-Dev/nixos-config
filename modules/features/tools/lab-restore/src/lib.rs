@@ -3,6 +3,8 @@
 //!
 mod id;
 mod snapshot;
+mod timestamp;
 
 pub use id::{ShortId, SnapshotId, SnapshotIdError};
 pub use snapshot::{ParseError, Snapshot, SnapshotError, snapshots_from_str};
+pub use timestamp::{Timestamp, TimestampError};

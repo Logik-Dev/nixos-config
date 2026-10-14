@@ -19,6 +19,7 @@
 //! ```
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use lab_restore::{Snapshot, snapshots_from_str};
 
@@ -34,6 +35,10 @@ const SNAPSHOTS_PER_REPOSITORY: usize = 10;
 
 /// L'unique chemin de la source `traefik`, soit le `dataDir` du service.
 const TRAEFIK_DATA_DIR: &str = "/mnt/ultra/traefik";
+
+/// Ce que `--keep-daily 7` impose au minimum entre le plus ancien et le plus
+/// récent snapshot. Les fixtures en couvrent une vingtaine de jours.
+const MIN_RETENTION_SPAN: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Les snapshots d'une fixture, ou échec du test.
 fn read(output: &str) -> Vec<Snapshot> {
@@ -138,6 +143,45 @@ fn timestamps_are_unique_within_a_repository() {
         let times: HashSet<_> = snapshots.iter().map(Snapshot::time).collect();
 
         assert_eq!(snapshots.len(), times.len(), "dépôt {name}");
+    }
+}
+
+#[test]
+fn restic_lists_snapshots_from_oldest_to_newest() {
+    // Propriété de la sortie de restic, et le premier test que le champ `time`
+    // typé rend possible : les dix horodatages de chaque dépôt sont en +02:00
+    // aujourd'hui, mais une fixture rafraîchie après le passage à l'heure
+    // d'hiver mêlera +01:00 et +02:00 — comparées comme des chaînes, elles
+    // seraient alors dans le désordre.
+    for (name, snapshots) in both() {
+        let times: Vec<_> = snapshots.iter().map(Snapshot::time).collect();
+        let mut sorted = times.clone();
+        sorted.sort_unstable();
+
+        assert_eq!(sorted, times, "dépôt {name}");
+    }
+}
+
+#[test]
+fn the_retention_window_covers_at_least_a_week() {
+    // `--keep-daily 7` garantit une semaine d'historique dès que le dépôt a cet
+    // âge : un écart plus court entre le plus ancien et le plus récent voudrait
+    // dire que la rétention, le timer ou le dépôt lui-même a changé. La borne
+    // est volontairement basse — l'écart ne peut que croître sous cette
+    // politique, une fixture rafraîchie le gardera donc vrai.
+    for (name, snapshots) in both() {
+        let oldest = snapshots.iter().map(Snapshot::time).min().unwrap();
+        let newest = snapshots.iter().map(Snapshot::time).max().unwrap();
+
+        let span = newest
+            .duration_since(oldest)
+            .expect("le plus récent est postérieur au plus ancien");
+
+        assert!(
+            span >= MIN_RETENTION_SPAN,
+            "dépôt {name} : {} jours seulement",
+            span.as_secs() / 86_400
+        );
     }
 }
 
