@@ -56,14 +56,16 @@ Douleur actuelle : retrouver ou restaurer un fichier se fait à coups de
    `RawSnapshot` (serde) + `TryFrom` (invariants : `short_id` préfixe de `id`,
    champs non vides). Fixtures réelles `traefik-{usb,hetzner}.json` (restic
    0.19.1, dépôt `traefik`).
-2. **Lot 2 — typestate repo.** `Repo<Locked>` → `open`/`unlock` →
-   `Repo<Unlocked>` ; requêtes `latest`/par tags/chemins ; parsing de
-   `restic find`/`ls`. Décision ouverte à ce moment-là : parsing de dates
-   (`jiff`/`time`/`chrono`).
-3. **Lot 3 — catalogue et plan.** Inventaire multi-repos, recherche typée,
-   `RestorePlan` (on ne planifie que depuis un repo ouvert), exécution. Tests
-   d'intégration avec un faux binaire `restic` sur `PATH` (pattern éprouvé par
-   `restic-metrics.nu` et son golden `.prom`).
+2. **Lot 2 — requêtes du catalogue.** Lot 2a (fait le 2026-10-15) : le temps
+   typé — décision `jiff`, `Timestamp` (un instant, `Ord` entre offsets,
+   `Display` UTC) validé à la frontière comme l'`id`. Lot 2b (à faire) :
+   regroupement par repo, sélection typée (`SnapshotSelector`, `Resolution
+   { Unique, Ambiguous, Empty }`), requêtes `latest`/par tags/chemins.
+3. **Lot 3 — effets et plan.** Le typestate vit ici, où il y a des effets :
+   `Repo<Locked>` → `unlock` → `Repo<Unlocked>`, parsing de `restic find`/`ls`,
+   `RestorePlan` (on ne planifie que depuis un repo déverrouillé), exécution.
+   Tests d'intégration avec un faux binaire `restic` sur `PATH` (pattern
+   éprouvé par `restic-metrics.nu` et son golden `.prom`).
 4. **Lot 4 — CLI.** Binaire mince (clap), sortie `--json` optionnelle,
    packaging système quand le besoin est là.
 
@@ -262,14 +264,17 @@ courant unique.
 | 2 | utilisateur | `SnapshotId`, tests d'abord | fait (2026-10-14) |
 | 3 | utilisateur | `ShortId` + dérivation | fait (2026-10-14) |
 | 4 | utilisateur | fixtures + `Snapshot` | fait (2026-10-14) |
-| 5 | à décider | câblage Nix (`lab-restore.nix`, stubs, `checks`) | à faire |
+| 5 | assistant | câblage Nix (`lab-restore.nix`, stubs, `checks`) | fait (2026-10-15) |
+| 6 | utilisateur | lot 2a : `Timestamp` typé (`jiff`) et validation du champ `time` | fait (2026-10-15) |
+| 7 | utilisateur | lot 2b : catalogue & sélection typées | à faire |
 
-Reliquats optionnels identifiés en relecture de l'étape 4, non bloquants :
-visibilité de `ShortId::matches_str` (`pub` vs `pub(crate)`) et test
-`"tags": null` (absents, `[]` et présents sont couverts).
+Reliquats identifiés en relecture de l'étape 4, clos le 2026-10-15 :
+`ShortId::matches_str` reste `pub` (le binaire CLI du lot 4 sera un autre crate
+du paquet, qui ne voit pas les items `pub(crate)`), et le cas `"tags": null`
+est couvert par un test.
 
 Critère d'acceptation des lots : `cargo fmt` et `cargo clippy` sans
 avertissement, `cargo test` vert en devshell ; puis `nix flake check` (compile
 et teste via `checks.lab-restore`, et fait autorité pour ce document via
-`docs-coverage`). Les lots 2 à 4 se dérouleront au même rythme, un lot à la
+`docs-coverage`). Les lots suivants se dérouleront au même rythme, un lot à la
 fois.
