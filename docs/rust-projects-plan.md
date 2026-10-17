@@ -58,9 +58,11 @@ Douleur actuelle : retrouver ou restaurer un fichier se fait à coups de
    0.19.1, dépôt `traefik`).
 2. **Lot 2 — requêtes du catalogue.** Lot 2a (fait le 2026-10-15) : le temps
    typé — décision `jiff`, `Timestamp` (un instant, `Ord` entre offsets,
-   `Display` UTC) validé à la frontière comme l'`id`. Lot 2b (à faire) :
-   regroupement par repo, sélection typée (`SnapshotSelector`, `Resolution
-   { Unique, Ambiguous, Empty }`), requêtes `latest`/par tags/chemins.
+   `Display` UTC) validé à la frontière comme l'`id`. Lot 2b (fait le
+   2026-10-17) : `Target` (enum fermé `usb`/`hetzner`), `Repo`/`Catalog`,
+   sélection typée (`SnapshotSelector`, `Resolution { Unique, Ambiguous,
+   Empty }`), résolution par préférence de cible, éprouvée sur les fixtures
+   réelles.
 3. **Lot 3 — effets et plan.** Le typestate vit ici, où il y a des effets :
    `Repo<Locked>` → `unlock` → `Repo<Unlocked>`, parsing de `restic find`/`ls`,
    `RestorePlan` (on ne planifie que depuis un repo déverrouillé), exécution.
@@ -266,12 +268,18 @@ courant unique.
 | 4 | utilisateur | fixtures + `Snapshot` | fait (2026-10-14) |
 | 5 | assistant | câblage Nix (`lab-restore.nix`, stubs, `checks`) | fait (2026-10-15) |
 | 6 | utilisateur | lot 2a : `Timestamp` typé (`jiff`) et validation du champ `time` | fait (2026-10-15) |
-| 7 | utilisateur | lot 2b : catalogue & sélection typées | à faire |
+| 7 | utilisateur | lot 2b : catalogue & sélection typées + tests sur fixtures réelles | fait (2026-10-17) |
 
 Reliquats identifiés en relecture de l'étape 4, clos le 2026-10-15 :
 `ShortId::matches_str` reste `pub` (le binaire CLI du lot 4 sera un autre crate
 du paquet, qui ne voit pas les items `pub(crate)`), et le cas `"tags": null`
 est couvert par un test.
+
+Choix actés au lot 2b : `Target` en enum fermé (`usb` avant `hetzner` — la
+préférence de restauration est dans l'ordre du type) ; `Latest` rend
+`Ambiguous` sur égalité d'instants, plutôt que d'élire arbitrairement ;
+`Catalog::resolve` aplatit volontairement les trois cas en `Option` — la doc
+du type dit ce que son `None` ne distingue pas.
 
 Critère d'acceptation des lots : `cargo fmt` et `cargo clippy` sans
 avertissement, `cargo test` vert en devshell ; puis `nix flake check` (compile
