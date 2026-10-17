@@ -21,7 +21,9 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use lab_restore::{Snapshot, snapshots_from_str};
+use lab_restore::{
+    Catalog, Repo, Resolution, Snapshot, SnapshotSelector, Target, snapshots_from_str,
+};
 
 /// Dépôt local, disque externe dédié.
 const USB: &str = include_str!("fixtures/traefik-usb.json");
@@ -43,6 +45,15 @@ const MIN_RETENTION_SPAN: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// Les snapshots d'une fixture, ou échec du test.
 fn read(output: &str) -> Vec<Snapshot> {
     snapshots_from_str(output).expect("la sortie restic devait passer")
+}
+
+/// Les deux dépôts tels que le CLI les assemblerait : une cible, une sortie
+/// restic.
+fn catalog() -> Catalog {
+    let mut catalog = Catalog::default();
+    catalog.insert(Target::Usb, Repo::from(read(USB)));
+    catalog.insert(Target::Hetzner, Repo::from(read(HETZNER)));
+    catalog
 }
 
 /// Les snapshots des deux dépôts, nommés pour les messages d'échec.
@@ -217,4 +228,217 @@ fn both_repositories_describe_the_same_source() {
 #[test]
 fn reading_the_same_output_twice_gives_the_same_snapshots() {
     assert_eq!(read(USB), read(USB));
+}
+
+// ---------------------------------------------------------------------------
+// Résolution sur les dépôts réels. Les tests unitaires du module couvrent les
+// cas limites en JSON forgé ; ceux-ci vérifient que les sélecteurs répondent ce
+// qu'il faut sur les vingt snapshots que restic a réellement écrits.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn every_real_short_id_designates_exactly_one_snapshot() {
+    // Les vingt `short_id` des fixtures sont distincts, donc chacun tranche.
+    // `ShortId` n'est pourtant pas garanti unique — c'est précisément pour ça
+    // que le constater sur de vraies données a une valeur : le jour où une
+    // collision apparaît dans un dépôt rafraîchi, ce test le dira.
+    for (name, snapshots) in both() {
+        let repo = Repo::from(snapshots);
+
+        for snapshot in repo.snapshots() {
+            let selector = SnapshotSelector::ShortId(snapshot.short_id());
+            let found = repo
+                .resolve(&selector)
+                .unique()
+                .unwrap_or_else(|| panic!("dépôt {name} : {} est ambigu", snapshot.short_id()));
+
+            assert!(std::ptr::eq(found, snapshot), "dépôt {name}");
+        }
+    }
+}
+
+#[test]
+fn the_latest_snapshot_of_a_real_repository_is_unique() {
+    // Pas d'ex æquo dans la pratique : un timer par source exclut deux
+    // sauvegardes au même instant. C'est le pendant réel du test unitaire sur
+    // `Latest` ambigu.
+    for (name, snapshots) in both() {
+        let repo = Repo::from(snapshots);
+
+        let latest = repo
+            .resolve(&SnapshotSelector::Latest)
+            .unique()
+            .unwrap_or_else(|| panic!("dépôt {name} : plusieurs snapshots au même instant"));
+
+        // restic rend du plus ancien au plus récent : c'est le dernier.
+        assert!(std::ptr::eq(newest(&repo), latest), "dépôt {name}");
+    }
+}
+
+/// Le dernier snapshot du dépôt, dans l'ordre où restic l'a rendu.
+fn newest(repo: &Repo) -> &Snapshot {
+    repo.snapshots().last().expect("le dépôt n'est pas vide")
+}
+
+#[test]
+fn the_data_dir_designates_every_snapshot_of_the_repository() {
+    // Les dix snapshots couvrent le même chemin, donc le critère ne tranche
+    // pas — et c'est la bonne réponse, pas une erreur.
+    for (name, snapshots) in both() {
+        let repo = Repo::from(snapshots);
+        let selector = SnapshotSelector::ByPath(String::from(TRAEFIK_DATA_DIR));
+
+        match repo.resolve(&selector) {
+            Resolution::Ambiguous(found) => {
+                assert_eq!(SNAPSHOTS_PER_REPOSITORY, found.len(), "dépôt {name}")
+            }
+            other => panic!("dépôt {name} : attendu Ambiguous, obtenu {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_file_inside_the_data_dir_is_covered() {
+    // Le cas d'usage réel : on tape le fichier à récupérer, pas la racine du
+    // snapshot. `acme.json` est le fichier que la sauvegarde de traefik existe
+    // pour protéger.
+    let repo = Repo::from(read(USB));
+    let acme = SnapshotSelector::ByPath(format!("{TRAEFIK_DATA_DIR}/acme.json"));
+
+    assert_eq!(
+        SNAPSHOTS_PER_REPOSITORY,
+        repo.resolve(&acme).as_slice().len()
+    );
+}
+
+#[test]
+fn neither_the_parent_nor_a_sibling_of_the_data_dir_is_covered() {
+    let repo = Repo::from(read(USB));
+
+    // `/mnt/ultra` n'est couvert par aucun snapshot : seul son sous-répertoire
+    // traefik est sauvegardé.
+    let parent = SnapshotSelector::ByPath(String::from("/mnt/ultra"));
+    assert_eq!(Resolution::Empty, repo.resolve(&parent));
+
+    // Un préfixe d'octets dirait oui ici, la comparaison par composants dit
+    // non.
+    let sibling = SnapshotSelector::ByPath(format!("{TRAEFIK_DATA_DIR}2/acme.json"));
+    assert_eq!(Resolution::Empty, repo.resolve(&sibling));
+}
+
+#[test]
+fn the_host_designates_every_snapshot_of_the_repository() {
+    for (name, snapshots) in both() {
+        let repo = Repo::from(snapshots);
+        let selector = SnapshotSelector::ByHost(String::from("hyper"));
+
+        assert_eq!(
+            SNAPSHOTS_PER_REPOSITORY,
+            repo.resolve(&selector).as_slice().len(),
+            "dépôt {name}"
+        );
+    }
+}
+
+#[test]
+fn no_tag_designates_anything_in_our_repositories() {
+    // Conséquence de `no_snapshot_of_our_repositories_is_tagged`, vue depuis le
+    // résolveur : tant que `restic.nix` ne passe pas `--tag`, ce critère est
+    // inutilisable ici.
+    for (name, snapshots) in both() {
+        let repo = Repo::from(snapshots);
+        let selector = SnapshotSelector::ByTag(String::from("daily"));
+
+        assert_eq!(Resolution::Empty, repo.resolve(&selector), "dépôt {name}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Le catalogue des deux cibles.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_catalog_visits_the_local_disk_before_the_offsite() {
+    let catalog = catalog();
+
+    let targets: Vec<Target> = catalog.iter().map(|(target, _)| target).collect();
+
+    assert_eq!(vec![Target::Usb, Target::Hetzner], targets);
+}
+
+#[test]
+fn restoring_the_latest_prefers_the_local_disk() {
+    // Les deux cibles ont dix snapshots de la même source : c'est l'usb qui
+    // doit répondre, même si le snapshot le plus récent de l'offsite est
+    // postérieur de quelques secondes.
+    let catalog = catalog();
+
+    let (target, snapshot) = catalog
+        .resolve(&SnapshotSelector::Latest)
+        .expect("les deux cibles ont des snapshots");
+
+    assert_eq!(Target::Usb, target);
+    assert!(std::ptr::eq(
+        snapshot,
+        newest(catalog.repo(Target::Usb).expect("renseignée"))
+    ));
+}
+
+#[test]
+fn the_offsite_answers_when_the_local_disk_is_unplugged() {
+    // Le scénario pour lequel la cible hetzner existe : /mnt/usb n'est pas
+    // monté, son dépôt est donc lu vide, et la restauration doit basculer sur
+    // l'offsite sans que l'appelant ait à le demander.
+    let mut catalog = Catalog::default();
+    catalog.insert(Target::Usb, Repo::from(Vec::new()));
+    catalog.insert(Target::Hetzner, Repo::from(read(HETZNER)));
+
+    let (target, snapshot) = catalog
+        .resolve(&SnapshotSelector::Latest)
+        .expect("l'offsite répond");
+
+    assert_eq!(Target::Hetzner, target);
+    assert_eq!("hyper", snapshot.hostname());
+}
+
+#[test]
+fn an_ambiguous_criterion_resolves_on_neither_target() {
+    // La limite documentée de `Catalog::resolve` : le chemin de la source
+    // désigne les dix snapshots de chaque cible, donc aucune ne tranche et le
+    // résultat est `None` — alors qu'il y avait vingt candidats.
+    let catalog = catalog();
+    let selector = SnapshotSelector::ByPath(String::from(TRAEFIK_DATA_DIR));
+
+    assert_eq!(None, catalog.resolve(&selector).map(|(target, _)| target));
+
+    for (target, repo) in catalog.iter() {
+        assert_eq!(
+            SNAPSHOTS_PER_REPOSITORY,
+            repo.resolve(&selector).as_slice().len(),
+            "cible {target}"
+        );
+    }
+}
+
+#[test]
+fn a_real_short_id_resolves_on_its_own_target_only() {
+    // Les `short_id` des deux dépôts sont disjoints : celui d'un snapshot usb
+    // ne doit rien désigner côté offsite, et le catalogue doit le trouver sur
+    // l'usb.
+    let catalog = catalog();
+    let usb = catalog.repo(Target::Usb).expect("renseignée");
+    let short_id = newest(usb).short_id();
+    let selector = SnapshotSelector::ShortId(short_id);
+
+    assert_eq!(
+        Resolution::Empty,
+        catalog
+            .repo(Target::Hetzner)
+            .expect("renseignée")
+            .resolve(&selector)
+    );
+    assert_eq!(
+        Some(Target::Usb),
+        catalog.resolve(&selector).map(|(target, _)| target)
+    );
 }
