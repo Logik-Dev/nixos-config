@@ -201,6 +201,7 @@
           "meteo_france"
           "mqtt" # déclaré, délibérément non configuré avant la bascule
           "open_meteo"
+          "smartthings"
           "tplink"
 
           # découvertes par zeroconf/ssdp/dhcp
