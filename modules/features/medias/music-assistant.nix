@@ -3,6 +3,7 @@ _: {
     services.music-assistant = {
       enable = true;
       providers = [
+        "radiobrowser"
         "sonos"
         "opensubsonic"
         "spotify"
