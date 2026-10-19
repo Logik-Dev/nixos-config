@@ -1,0 +1,82 @@
+{
+  "Module de tests": {
+    "prefix": "tmod",
+    "description": "#[cfg(test)] mod tests avec un premier test",
+    "body": [
+      "#[cfg(test)]",
+      "mod tests {",
+      "\tuse super::*;",
+      "",
+      "\t#[test]",
+      "\tfn ${1:ce_que_le_test_prouve}() {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ]
+  },
+  "Fonction de test": {
+    "prefix": "test",
+    "description": "#[test] fn",
+    "body": [
+      "#[test]",
+      "fn ${1:ce_que_le_test_prouve}() {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "Test renvoyant un Result": {
+    "prefix": "testr",
+    "description": "#[test] fn -> Result, pour utiliser `?` dans le corps",
+    "body": [
+      "#[test]",
+      "fn ${1:ce_que_le_test_prouve}() -> Result<(), Box<dyn std::error::Error>> {",
+      "\t$0",
+      "",
+      "\tOk(())",
+      "}"
+    ]
+  },
+  "Test qui doit paniquer": {
+    "prefix": "tpanic",
+    "description": "#[test] + #[should_panic(expected = ...)]",
+    "body": [
+      "#[test]",
+      "#[should_panic(expected = \"${1:message attendu}\")]",
+      "fn ${2:ce_que_le_test_prouve}() {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "Test ignoré": {
+    "prefix": "tignore",
+    "description": "#[test] + #[ignore] avec sa raison",
+    "body": [
+      "#[test]",
+      "#[ignore = \"${1:pourquoi}\"]",
+      "fn ${2:ce_que_le_test_prouve}() {",
+      "\t$0",
+      "}"
+    ]
+  },
+  "assert_eq (attendu d'abord)": {
+    "prefix": "ae",
+    "description": "assert_eq!, attendu en premier argument — convention du dépôt",
+    "body": ["assert_eq!(${1:attendu}, ${2:obtenu});$0"]
+  },
+  "assert": {
+    "prefix": "ass",
+    "description": "assert! avec message",
+    "body": ["assert!(${1:condition}, \"${2:message}\");$0"]
+  },
+  "Test de documentation": {
+    "prefix": "dtest",
+    "description": "Bloc ``` dans un doc comment — testé par cargo test",
+    "body": [
+      "/// ```",
+      "/// use ${1:crate_name}::${2:Item};",
+      "///",
+      "/// $0",
+      "/// ```"
+    ]
+  }
+}
