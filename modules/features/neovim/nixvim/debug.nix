@@ -52,6 +52,18 @@ let
           adapters.rust = {
             enable = true;
             package = neotest-rust-patched;
+
+            # La stratégie `integrated` lance la commande dans un pty 120x40
+            # et enregistre *tout* le flux, barre de progression comprise :
+            # le journal contient alors les redessins (`\r`, `ESC[2K`,
+            # `ESC[9A`) et des lignes complétées à 120 colonnes. Rejoué plus
+            # tard dans un buffer terminal d'une autre largeur, ça s'affiche
+            # en bouillie. Sans la barre, nextest écrit un flux linéaire
+            # (seulement des couleurs SGR, rendues correctement).
+            settings.args = [
+              "--show-progress"
+              "none"
+            ];
           };
         };
       };
@@ -144,11 +156,21 @@ let
           action = "<Cmd>lua require('neotest').summary.toggle()<CR>";
           options.desc = "Test summary";
         }
+        # `short` = le message d'échec du test, extrait du XML junit par
+        # l'adaptateur (texte nu, sans ANSI). Sans lui, neotest n'a pas de
+        # sortie *par test* : le cœur retombe sur le journal du run entier
+        # (`result.output`), le même pour tous les tests.
         {
           mode = "n";
           key = "<leader>to";
+          action = "<Cmd>lua require('neotest').output.open({ enter = true, auto_close = true, short = true })<CR>";
+          options.desc = "Test output (failure)";
+        }
+        {
+          mode = "n";
+          key = "<leader>tO";
           action = "<Cmd>lua require('neotest').output.open({ enter = true, auto_close = true })<CR>";
-          options.desc = "Test output";
+          options.desc = "Test output (full run)";
         }
         {
           mode = "n";
