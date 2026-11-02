@@ -254,7 +254,14 @@
         # joint qBittorrent par la veth, comme `add`.
         systemd.services.classique-reaper = lib.mkIf (vpnCfg.enable && hasMusiqueSecret) {
           description = "Purger les seeds classique préparés (ratio ou délai atteint)";
-          unitConfig.RequiresMountsFor = [ "/mnt/storage" ];
+          unitConfig = {
+            RequiresMountsFor = [ "/mnt/storage" ];
+            # qBittorrent est brièvement indisponible pendant un switch ; le
+            # reaper est reporté et le prochain tick le reprend. Un retry court
+            # évite de laisser l'unité failed jusqu'au tick suivant.
+            StartLimitIntervalSec = "1h";
+            StartLimitBurst = 5;
+          };
           after = [
             "qbittorrent.service"
             "wireguard-wg0.service"
@@ -262,6 +269,8 @@
           wants = [ "qbittorrent.service" ];
           serviceConfig = {
             Type = "oneshot";
+            Restart = "on-failure";
+            RestartSec = "60s";
             # Comme musique-prepare : pas de root. Le secret arrive par
             # LoadCredential (systemd le lit en root) et le marqueur est
             # lisible par beets (groupe media).

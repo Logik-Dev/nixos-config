@@ -91,6 +91,14 @@ _: {
       # (Le `after = [ "network.target" ]` du module reste ; les listes
       # fusionnent.)
       systemd.services.n8n.after = [ "postgresql.target" ];
+      # Une erreur de configuration (ex. clé de chiffrement différente du
+      # fichier de config, 2026-10-09) faisait redémarrer n8n 64 fois. Fenêtre
+      # longue : au-delà de 5 échecs en 10 min, l'unité s'arrête et l'alerte
+      # pointe la vraie cause.
+      systemd.services.n8n.unitConfig = {
+        StartLimitIntervalSec = "10min";
+        StartLimitBurst = 5;
+      };
 
       # Import + publication des workflows versionnés à chaque démarrage, et
       # capture à la demande via `$N8N_USER_FOLDER/.export-request`. C'est ici

@@ -109,8 +109,17 @@ let
           pkgs.restic
           pkgs.coreutils
         ];
-        unitConfig.RequiresMountsFor = [ "/mnt/usb" ] ++ sourceValue.paths;
+        unitConfig = {
+          RequiresMountsFor = [ "/mnt/usb" ] ++ sourceValue.paths;
+          # Un switch dans la fenêtre annule le job (Job for … canceled). Un
+          # seul retry 30 min plus tard suffit ; au-delà, on laisse le run
+          # nocturne suivant reprendre plutôt que de boucler.
+          StartLimitIntervalSec = "2h";
+          StartLimitBurst = 2;
+        };
         serviceConfig = {
+          Restart = "on-failure";
+          RestartSec = "30min";
           ExecStart = lib.mkForce [
             (toString (mkScript sourceName sourceValue))
           ];

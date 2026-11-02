@@ -23,9 +23,17 @@
             "qbittorrent.service"
           ];
           wants = [ "qbittorrent.service" ];
-          unitConfig.RequiresMountsFor = [ "/mnt/storage" ];
+          unitConfig = {
+            RequiresMountsFor = [ "/mnt/storage" ];
+            # qBittorrent est brièvement indisponible pendant un switch ; un
+            # retry court évite de laisser l'unité failed jusqu'au tick suivant.
+            StartLimitIntervalSec = "1h";
+            StartLimitBurst = 5;
+          };
           serviceConfig = {
             Type = "oneshot";
+            Restart = "on-failure";
+            RestartSec = "60s";
             User = "cross-seed";
             Group = "media";
             LoadCredential = "crossSeedSecret:${config.age.secrets."cross-seed-secrets.json".path}";

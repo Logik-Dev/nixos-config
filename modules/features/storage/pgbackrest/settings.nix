@@ -3,10 +3,29 @@ let
   settingsModule =
     {
       config,
+      lib,
+      pkgs,
       ...
     }:
     let
       sb = config.constants.hosts.hyper.storageBox;
+
+      # archive-push can run before pgbackrest-stanza-create has written
+      # archive.info (PostgreSQL starts first): the command then fails with
+      # FileMissingError and increments pg_stat_archiver_failed_count, which
+      # fires PgWalArchiveFailures for an hour on every boot. Wait (bounded)
+      # for the stanza file, then delegate to the real archive-push. This does
+      # not block PostgreSQL: only the archiver process waits.
+      archivePush = pkgs.writeShellScript "pgbackrest-archive-push" ''
+        set -u
+        info=/mnt/usb/pgbackrest/archive/default/archive.info
+        i=0
+        while [ ! -f "$info" ] && [ "$i" -lt 60 ]; do
+          "${pkgs.coreutils}/bin/sleep" 2
+          i=$((i + 1))
+        done
+        exec "${lib.getExe pkgs.pgbackrest}" --stanza=default archive-push "$1"
+      '';
     in
     {
       # pgBackRest — postgres PITR to two repos: repo1 = USB (posix), repo2 =
@@ -111,6 +130,8 @@ let
           type = "full";
         };
       };
+
+      services.postgresql.settings.archive_command = lib.mkForce "${archivePush} '%p'";
     };
 in
 {
