@@ -204,9 +204,11 @@ seule, les deux hôtes ont leur propre `state.db`). Le profil hyper tourne
 
 > **État au 2026-10-02** : timers activés sur hyper
 > (`gmail-cleanup.timers.enable = true`), pas encore d'éval réelle enregistrée.
-> Tant qu'elle manque, `apply`/`purge` restent bloqués (fail-closed) : le run
-> nocturne `gmail-cleanup` échoue sur `apply` et notifie l'échec — c'est le
-> rappel volontaire qu'il faut labelliser `eval.csv` avant toute mutation.
+> Tant qu'elle manque, `apply`/`purge` restent bloqués (fail-closed). Depuis le
+> lot A du 2026-11-02, ce n'est plus un échec d'unité : le run sort en **75**
+> (traité en succès), expose `gmail_cleanup_mutation_blocked` et l'alerte
+> `GmailCleanupMutationBlocked` (`for: 6h`) ; relancer `sample`/`eval` reste le
+> seul moyen de débloquer les mutations.
 
 ## 5. Exploitation hyper
 

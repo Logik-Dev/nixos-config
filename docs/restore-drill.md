@@ -28,7 +28,7 @@ textfile node_exporter (dead-man `DrillStale`).
 
 | Service systemd | Quand | Ce qu'il prouve |
 |---|---|---|
-| `restic-verify` | dim. 10:00 | `restic check` structurel sur **tous** les repos + `--read-data` (blobs réels) sur tout sauf `immich`, qui reçoit `--read-data-subset=10%` — `--retry-lock 30m` ; puis restore réel de **Zigbee depuis Hetzner** (offsite) → `PRAGMA integrity_check` (échoue si `coordinator_backup.json` manquant). Écrit `restic_check_success{repository}` (textfile) pour `ResticCheckFailed`/Grafana |
+| `restic-verify` | dim. 10:00 | `restic check` structurel sur **tous** les repos + `--read-data` (blobs réels) sur tout sauf `immich`, qui reçoit `--read-data-subset=10%` — `--retry-lock 30m` ; puis restore réel de **Zigbee depuis Hetzner** (offsite) → validation JSON de `database.db` et `coordinator_backup.json` (`jq -e .`, échoue si l'un des deux manque ou est invalide). Écrit `restic_check_success{repository}` (textfile) pour `ResticCheckFailed`/Grafana |
 | `postgres-restore-drill` | dim. 11:00 | Contrôle d'âge (< 9 j) + `pgbackrest check` repo2, puis restore réel **depuis Hetzner (repo2)** → instance jetable → requêtes sur vaultwarden/prowlarr |
 
 Lancer un drill à la main :
