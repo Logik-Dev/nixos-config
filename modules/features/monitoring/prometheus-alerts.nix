@@ -297,11 +297,14 @@ _: {
                   {
                     alert = "SystemdUnitFailed";
                     expr = ''node_systemd_unit_state{state="failed"} == 1'';
-                    for = "5m";
+                    # 15 min : les jobs à timer de 10 min (classique-reaper,
+                    # freeleech-farmer) ont un retry 60 s et ne doivent pas
+                    # produire une alerte sur un échec transitoire unique.
+                    for = "15m";
                     labels.severity = "warning";
                     annotations = {
                       summary = "systemd unit {{ $labels.name }} failed";
-                      description = "Unit {{ $labels.name }} has been in the failed state for 5 minutes.";
+                      description = "Unit {{ $labels.name }} has been in the failed state for 15 minutes.";
                     };
                   }
                   # `node_hwmon_temp_celsius > 75` across every sensor was, on its
@@ -472,12 +475,14 @@ _: {
                     # so onFailure/notify could not have caught it either.
                     # Handshake timestamp is 0 when wg0 does not exist at all.
                     alert = "VpnTunnelDown";
-                    expr = "time() - vpn_tunnel_handshake_timestamp_seconds > 300";
+                    # Grâce de 15 min après le boot : un reboot recrée wg0 et
+                    # le handshake manque légitimement pendant la reprise.
+                    expr = "time() - vpn_tunnel_handshake_timestamp_seconds > 300 and on() (time() - node_boot_time_seconds > 900)";
                     for = "10m";
                     labels.severity = "critical";
                     annotations = {
                       summary = "VPN torrent tunnel down";
-                      description = "No WireGuard handshake for over 5 minutes (0 = wg0 absent). The download stack is fail-closed, so nothing leaks, but nothing downloads either. Check `journalctl -b` for \"ordering cycle\" and `systemctl status wireguard-wg0 netns-vpn`.";
+                      description = "No WireGuard handshake for over 5 minutes (0 = wg0 absent), 15 minutes after boot. The download stack is fail-closed, so nothing leaks, but nothing downloads either. Check `journalctl -b` for \"ordering cycle\" and `systemctl status wireguard-wg0 netns-vpn`.";
                     };
                   }
                   {
@@ -518,7 +523,9 @@ _: {
                     # timestamp the monitor writes on every run is the only thing
                     # that can distinguish fresh from frozen.
                     alert = "VpnMonitorMissing";
-                    expr = "absent(vpn_monitor_timestamp_seconds) or (time() - vpn_monitor_timestamp_seconds > 1800)";
+                    # 20 min de grâce après le boot : le timer (5 min) peut
+                    # échouer tant que le tunnel n'est pas remonté.
+                    expr = "((absent(vpn_monitor_timestamp_seconds) or (time() - vpn_monitor_timestamp_seconds > 1800)) and on() (time() - node_boot_time_seconds > 1200))";
                     for = "10m";
                     labels.severity = "warning";
                     annotations = {
@@ -602,7 +609,9 @@ _: {
                     # relevé arrêté laisse des valeurs figées qui paraissent
                     # saines — `absent()` seul ne se déclencherait jamais.
                     alert = "MqttMonitorMissing";
-                    expr = "absent(mqtt_monitor_timestamp_seconds) or (time() - mqtt_monitor_timestamp_seconds > 1800)";
+                    # 20 min de grâce après le boot : les clients MQTT se
+                    # reconnectent après mosquitto/HA.
+                    expr = "((absent(mqtt_monitor_timestamp_seconds) or (time() - mqtt_monitor_timestamp_seconds > 1800)) and on() (time() - node_boot_time_seconds > 1200))";
                     for = "10m";
                     labels.severity = "warning";
                     annotations = {
@@ -612,7 +621,9 @@ _: {
                   }
                   {
                     alert = "QbittorrentMonitorMissing";
-                    expr = "absent(qbt_monitor_timestamp_seconds) or (time() - qbt_monitor_timestamp_seconds > 1800)";
+                    # 20 min de grâce après le boot : qBittorrent et le netns
+                    # VPN redémarrent avant le premier relevé.
+                    expr = "((absent(qbt_monitor_timestamp_seconds) or (time() - qbt_monitor_timestamp_seconds > 1800)) and on() (time() - node_boot_time_seconds > 1200))";
                     for = "10m";
                     labels.severity = "warning";
                     annotations = {

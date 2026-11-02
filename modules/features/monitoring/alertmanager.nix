@@ -14,6 +14,16 @@
           group_interval = "5m";
           repeat_interval = "4h";
           receiver = "ntfy";
+          # Un échec d'unité persistant (oneshot qui reste `failed`) ne doit
+          # pas revenir toutes les 4 h : il est visible une fois, puis rappelé
+          # deux fois par jour tant qu'il dure. Les alertes de service
+          # proprement dites (disque, VPN, backups) gardent les 4 h.
+          routes = [
+            {
+              matchers = [ ''alertname="SystemdUnitFailed"'' ];
+              repeat_interval = "12h";
+            }
+          ];
         };
         # Chains where one alert is the CAUSE and the others are its shadow.
         # Written narrowly on purpose: an inhibition that is too broad turns a
