@@ -89,11 +89,11 @@ let
       # host-specific musique : import auto de la file (WP5). Un faux positif
       # se corrige via `beet-classique remove -d` (M16).
       { musique.autoImport = true; }
-      # gmail-cleanup : timers quotidiens actifs (scan/classify/apply 03:00,
-      # purge 05:00). Purge plafonnée (200/run, quarantaine 7 j) et bloquée tant
-      # que l'éval stratifiée n'est pas acceptée (digests épinglés) — fail-closed.
-      # Runbook : docs/gmail-cleanup-plan.md.
-      { gmail-cleanup.timers.enable = true; }
+      # gmail-cleanup : timers suspendus le 2026-11-02, le temps de le remplacer
+      # par n8n. Les unités et le CLI restent définis (runs manuels et lecture
+      # seule m4), mais aucun scan/purge automatique. Réactiver l'option suffit
+      # à reprendre — le runbook reste docs/gmail-cleanup-plan.md.
+      { gmail-cleanup.timers.enable = false; }
       # AirVPN WireGuard for torrenting
       (
         { config, ... }:

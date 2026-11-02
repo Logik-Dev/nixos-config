@@ -247,9 +247,9 @@ in
           default = false;
           description = ''
             Activer les timers systemd quotidiens (scan/classify/apply à 03:00,
-            purge à 05:00). Volontairement désactivés tant qu'une première éval
-            n'a pas validé les modèles et qu'aucune purge réelle n'a été
-            contrôlée.
+            purge à 05:00). Désactivés sur hyper depuis le 2026-11-02, le temps
+            du remplacement par n8n ; le défaut reste false et les unités/CLI
+            restent disponibles pour un run manuel.
           '';
         };
       };
@@ -285,6 +285,12 @@ in
           # Filet hors Gmail : l'archive .eml.gz de chaque message purgé, dans
           # une source restic (§ gmail-archive plus bas).
           "d ${archiveDir} 0750 gmail-cleanup logikdev - -"
+        ]
+        # Timers suspendus : le dernier .prom survivrait à l'arrêt des runs et
+        # laisserait `gmail_cleanup_mutation_blocked` (donc l'alerte) allumé
+        # indéfiniment. On retire la métrique ; un run manuel la recrée.
+        ++ lib.optionals (!cfg.timers.enable) [
+          "r ${textfileDir}/gmail-cleanup.prom"
         ];
 
         systemd.services.gmail-cleanup = {

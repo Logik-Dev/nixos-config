@@ -209,6 +209,12 @@ seule, les deux hôtes ont leur propre `state.db`). Le profil hyper tourne
 > (traité en succès), expose `gmail_cleanup_mutation_blocked` et l'alerte
 > `GmailCleanupMutationBlocked` (`for: 6h`) ; relancer `sample`/`eval` reste le
 > seul moyen de débloquer les mutations.
+>
+> **Suspension (2026-11-02)** : les timers sont désactivés sur hyper
+> (`gmail-cleanup.timers.enable = false`) en attendant le remplacement par n8n.
+> Les unités et le CLI restent disponibles pour un run manuel ; la métrique
+> `gmail-cleanup.prom` est retirée au switch pour ne pas laisser l'alerte de
+> gate allumée.
 
 ## 5. Exploitation hyper
 
