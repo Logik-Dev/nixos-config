@@ -119,7 +119,9 @@ def flake-dir [] {
     let dir = $env | get -o NH_OS_FLAKE | default ""
     let dir = if ($dir | is-empty) { $env.PWD } else { $dir }
     if not ($dir | path join "flake.nix" | path exists) {
-        error make {msg: $"aucun flake.nix dans ($dir) — NH_OS_FLAKE est-il bien posé ?"}
+        error make {
+            msg: $"aucun flake.nix dans ($dir) — NH_OS_FLAKE est-il bien posé ?"
+        }
     }
     $dir
 }
@@ -152,7 +154,9 @@ def nh-command [host: string, local: string, nom: bool] {
 
     if $host in (env-hosts "HOMELAB_DARWIN_HOSTS") {
         if $host != $local {
-            error make {msg: $"($host) est un hôte darwin : déploiement local seulement, or la machine courante est ($local)"}
+            error make {
+                msg: $"($host) est un hôte darwin : déploiement local seulement, or la machine courante est ($local)"
+            }
         }
         # `nh darwin switch` élève lui-même : sur m4 c'est Touch ID, donc un TTY
         # est requis — inutilisable depuis un agent.

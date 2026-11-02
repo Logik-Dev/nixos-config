@@ -12,7 +12,9 @@ let dir = $env.PGBACKREST_METRICS_DIR? | default "/var/lib/node-exporter-textfil
 let file = $"($dir)/pgbackrest.prom"
 let pgb = (^pgbackrest --stanza=default info --output=json | complete)
 if $pgb.exit_code != 0 {
-    error make {msg: $"pgbackrest info a échoué rc=($pgb.exit_code): ($pgb.stderr | str trim)"}
+    error make {
+        msg: $"pgbackrest info a échoué rc=($pgb.exit_code): ($pgb.stderr | str trim)"
+    }
 }
 let info = $pgb.stdout | from json
 

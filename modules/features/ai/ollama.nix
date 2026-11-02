@@ -13,7 +13,16 @@ _: {
         # Accélération CUDA sur la Quadro P4000 (Pascal) via le paquet
         # ollama-cuda (CUDA embarqué) — pas besoin de cudaSupport global.
         # (l'ancienne option `acceleration` a été retirée de nixpkgs.)
-        package = pkgs.ollama-cuda;
+        #
+        # nixpkgs 26.11 est passé à CUDA 13.4, qui ne compile plus sm_61
+        # (Pascal) ; on garde donc la dernière boîte à outils 12.x, seule à
+        # supporter la P4000 avec `cudaCapabilities = [ "6.1" ]` ci-dessus.
+        # `.override` ne convient pas : il faut évaluer le paquet d'origine
+        # (CUDA 13.4) pour l'atteindre, et son assertion échoue avant.
+        package = pkgs.callPackage "${pkgs.path}/pkgs/by-name/ol/ollama/package.nix" {
+          acceleration = "cuda";
+          cudaPackages = pkgs.cudaPackages_12_9;
+        };
 
         # API locale uniquement. Les futurs consommateurs (Paperless-AI, n8n)
         # tourneront sur hyper ; leur connectivité conteneur → hôte sera câblée

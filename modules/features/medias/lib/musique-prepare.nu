@@ -335,7 +335,12 @@ def main []: nothing -> nothing {
                     continue
                 }
                 if (($state | path join "prepared" | path join ($t.hash? | default "")) | path exists) { continue }
-                let result = prepare-torrent $cpath ($t.hash? | default "") $queue $state
+                let result = (prepare-torrent
+                    $cpath
+                    ($t.hash? | default "")
+                    $queue
+                    $state
+                )
                 if $result.status == "prepared" {
                     $prepared += 1
                 } else {

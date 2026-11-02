@@ -111,8 +111,11 @@ let
       };
 
       # Scrub errors are the only early warning that /mnt/usb (btrfs single,
-      # no self-heal) is corrupting — surface failures on ntfy.
-      notify.services = [ "btrfs-scrub-mnt-usb" ];
+      # no self-heal) is corrupting — surface failures on ntfy. Since nixpkgs
+      # 26.11 the module defines a template (`btrfs-scrub@.service`), not one
+      # concrete unit per mount: notify the template, `%n` carries the instance
+      # (`btrfs-scrub@mnt-usb.service`) into the notification.
+      notify.services = [ "btrfs-scrub@" ];
     };
 in
 {
