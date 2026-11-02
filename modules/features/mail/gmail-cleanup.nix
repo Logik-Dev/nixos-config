@@ -337,10 +337,12 @@ in
           };
         };
 
-        systemd.timers.gmail-cleanup = {
-          # Désactivé par défaut : la première purge réelle doit être
-          # plafonnée, contrôlée et annoncée (gmail-cleanup.timers.enable).
-          wantedBy = lib.optionals cfg.timers.enable [ "timers.target" ];
+        # Le timer n'existe que si l'option est active : le laisser défini mais
+        # non `wantedBy` ne suffit pas, un switch ne stoppe pas un timer déjà
+        # armé (vécu à la suspension du 2026-11-02). Le service reste définissable
+        # pour un run manuel.
+        systemd.timers.gmail-cleanup = lib.mkIf cfg.timers.enable {
+          wantedBy = [ "timers.target" ];
           timerConfig = {
             OnCalendar = "03:00";
             RandomizedDelaySec = "30min";
@@ -388,8 +390,8 @@ in
           };
         };
 
-        systemd.timers.gmail-cleanup-purge = {
-          wantedBy = lib.optionals cfg.timers.enable [ "timers.target" ];
+        systemd.timers.gmail-cleanup-purge = lib.mkIf cfg.timers.enable {
+          wantedBy = [ "timers.target" ];
           timerConfig = {
             OnCalendar = "05:00";
             RandomizedDelaySec = "30min";
