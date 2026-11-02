@@ -33,6 +33,13 @@
         dataDir = "/mnt/ultra/jellyfin";
       };
 
+      # Le plugin Webhook (état dans
+      # /mnt/ultra/jellyfin/plugins/configurations/Jellyfin.Plugin.Webhook.xml)
+      # doit viser http://127.0.0.1:8765/sync, pas le vhost public : Authelia
+      # répond 401 au POST et le plugin logue un échec à chaque ItemAdded.
+      # Le token x-rankoder-token reste vérifié par rankoder, et le fichier est
+      # sauvegardé par restic (source jellyfin).
+
       hardware.graphics = {
         extraPackages = with pkgs; [
           libva-vdpau-driver
