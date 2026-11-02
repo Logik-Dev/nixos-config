@@ -6,6 +6,10 @@ Ce document fige les projets candidats pour progresser en Rust par le
 pour une douleur réelle du homelab **et** pour un concept que les précédentes
 ne travaillent pas. Ordre d'ouverture conseillé en fin de document.
 
+Axe complémentaire : `rust-clones-plan.md` — des clones minimalistes de
+projets existants (`nom`, `sozu`, un exécuteur async) pour les mécaniques du
+langage, là où ce document-ci part toujours d'une douleur du homelab.
+
 Méthode de travail : l'utilisateur code, l'assistant supervise. À chaque étape,
 relecture des fichiers et validation contre les critères d'acceptation ; en cas
 d'écart, on discute du *pourquoi* (concept, invariant, test manquant) — jamais

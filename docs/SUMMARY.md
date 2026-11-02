@@ -38,6 +38,7 @@
 - [Nixvim sur m4 — le plan](nixvim-sur-m4-plan.md)
 - [Chantier homelab-tools](homelab-tools-plan.md)
 - [Plan — projets Rust d'apprentissage (type-driven design)](rust-projects-plan.md)
+- [Plan — clones minimalistes Rust (mécaniques du langage)](rust-clones-plan.md)
 - [Plan — documentation moderne (mdBook + Obsidian + accès 1 clic)](documentation-plan.md)
 - [Plan — `lab-doc` : la documentation dérivée du flake](lab-doc-plan.md)
 - [Plan — refonte graphique de lab-doc (« Encre & Lumière »)](lab-doc-ui-plan.md)
