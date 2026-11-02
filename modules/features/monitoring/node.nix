@@ -34,7 +34,6 @@ _: {
         "radarr"
         "sonarr"
         "prowlarr"
-        "sabnzbd"
         "immich"
         "restic"
         "rankoder"

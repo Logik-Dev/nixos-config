@@ -13,9 +13,9 @@ _: {
         image = "ghcr.io/vavallee/bindery:latest";
         autoStart = true;
         extraOptions = [
-          # host network: Bindery reaches Prowlarr (9696), qBittorrent (8090)
-          # and SABnzbd (8088) on loopback. The NixOS firewall blocks external
-          # access to 8787; Traefik proxies it from localhost.
+          # host network: Bindery reaches Prowlarr (9696) and qBittorrent
+          # (8090) on loopback. The NixOS firewall blocks external access to
+          # 8787; Traefik proxies it from localhost.
           "--network=host"
           "--user=${toString uid}:${toString gid}"
           # Group-writable library/download files (matches _media-service).
@@ -29,7 +29,7 @@ _: {
           # container*; separate bind mounts get different device IDs even when
           # they point at the same host fs, which would force a copy (double
           # disk, no torrent seeding). Matching the host paths also avoids any
-          # download-client path remap (qBittorrent/SABnzbd report host paths).
+          # download-client path remap (qBittorrent reports host paths).
           BINDERY_LIBRARY_DIR = "/mnt/storage/medias/books";
           BINDERY_AUDIOBOOK_DIR = "/mnt/storage/medias/audiobooks";
           BINDERY_DOWNLOAD_DIR = "/mnt/storage/medias/downloads";

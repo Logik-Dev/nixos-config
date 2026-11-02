@@ -49,7 +49,7 @@ _: {
       };
 
       systemd.tmpfiles.rules = lib.mkIf vpnCfg.enable [
-        "d /mnt/storage/medias/downloads 2755 logikdev media - -"
+        "d /mnt/storage/medias/downloads 2775 logikdev media - -"
         "d /mnt/storage/medias/downloads/incomplete 2775 logikdev media - -"
         "d /mnt/storage/medias/downloads/movies 2775 logikdev media - -"
         "d /mnt/storage/medias/downloads/series 2775 logikdev media - -"

@@ -39,8 +39,8 @@
         # pour que les imports héritent du groupe media.
         "d /mnt/storage/medias/musique 2775 logikdev media - -"
         # Racine Lidarr (doit exister avant d'être déclarée dans l'UI) et
-        # dossier de téléchargement commun SABnzbd/qBittorrent (catégorie
-        # `lidarr`, même motif que movies/series).
+        # dossier de téléchargement qBittorrent (catégorie `lidarr`, même
+        # motif que movies/series).
         "d /mnt/storage/medias/musique/populaire 2775 logikdev media - -"
         "d /mnt/storage/medias/downloads/lidarr 2775 logikdev media - -"
         "d /mnt/ultra 2755 logikdev media - -"
@@ -58,7 +58,6 @@
         navidrome
         prowlarr
         radarr
-        sabnzbd
         sonarr
       ];
     };
