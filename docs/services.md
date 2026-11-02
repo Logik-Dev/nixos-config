@@ -18,10 +18,9 @@ par défaut). URL = `https://<nom>.hyper.logikdev.fr`.
 | `navidrome` | 4533 | Médias | **non** (clients Subsonic + Music Assistant) | `/var/lib/navidrome` (SQLite), bibliothèque `/mnt/storage/medias/musique` montée en lecture seule dans son sandbox |
 | `music-assistant` | 8095 | Médias | **non** (auth propre MA) | **natif** ; providers Sonos/OpenSubsonic (Navidrome loopback)/Spotify/Spotify Connect ; flux `:8097` + découverte (5353/1900) + médias/pochettes `:8095` ouverts **sur `br-iot`** pour les Sonos ; état SQLite `/var/lib/private/music-assistant` (DynamicUser, sauvegardé) |
 | `prowlarr` | 9696 | Médias | oui | Postgres (socket Unix), **network namespace `vpn`** (joint sur `10.200.0.2:9696`) ; dataDir défaut `/var/lib/private/prowlarr` (DynamicUser) |
-| `sabnzbd` | 8088 | Médias | oui | `/mnt/storage/medias` |
 | `qbittorrent` | 8090 | Médias | oui | AirVPN, **network namespace `vpn`** (joint sur `10.200.0.2:8090`), `/mnt/storage/medias` ; catégorie `classique` (RuTracker) purgée par `classique-reaper` |
 | `audiobookshelf` | 13378 | Médias | **non** (apps natives) | `/var/lib/audiobookshelf` (DB/meta), bibliothèques `/mnt/storage/medias/{books,audiobooks}` |
-| `bindery` | 8787 | Médias | oui | **containeur podman** (`--network=host`, UID 1000:991) ; Prowlarr/qBittorrent/SABnzbd ; config `/mnt/ultra/bindery`, **mount unique** `/mnt/storage/medias` (hardlinks downloads→bibliothèques, chemins identiques à l'hôte → pas de remap) |
+| `bindery` | 8787 | Médias | oui | **containeur podman** (`--network=host`, UID 1000:991) ; Prowlarr/qBittorrent ; config `/mnt/ultra/bindery`, **mount unique** `/mnt/storage/medias` (hardlinks downloads→bibliothèques, chemins identiques à l'hôte → pas de remap) |
 | `rankoder` | 8765 | Médias | oui | MQTT, GPU, `/mnt/storage/medias/rankoder` |
 | `ha` | 8123 | Maison | **non** (auth propre) | **natif** sur l'hôte ; loopback + `br-iot` (1400 UPnP Sonos, 8123 média/TTS) ; recorder sur PostgreSQL |
 | `mealie` | 9999 | Maison | oui | Postgres, `/var/lib/private/mealie` |
@@ -39,14 +38,14 @@ Hors glossaire (non catégorisés) : `auth` (portail Authelia 9091) et `home`
 (Glance 3004) — exclus du dashboard.
 
 Stack livres : **Bindery** (containeur podman ; acquisition/renommage via Prowlarr +
-qBittorrent/SABnzbd existants) dépose ses imports dans
+qBittorrent existant) dépose ses imports dans
 `/mnt/storage/medias/{books,audiobooks}`, servis par **Audiobookshelf** (audiobooks +
 podcasts + ebooks). Bindery ne passe pas par le VPN (Prowlarr porte le trafic
 indexeurs) ; `BINDERY_DOWNLOAD_ALLOW_LOOPBACK=1` est requis car Prowlarr est sur
 loopback. Remplace **Readarr** (projet archivé le 2025-06-27, backend métadonnées mort).
 
 Stack musique : **Lidarr** (mainstream) importe dans
-`/mnt/storage/medias/musique/populaire` depuis SABnzbd/qBittorrent ; son serveur
+`/mnt/storage/medias/musique/populaire` depuis qBittorrent ; son serveur
 de métadonnées est **auto-hébergé** (containeur `lidarr-metadata`, réseau hôte,
 `:5001` fermé sur le LAN, dataset ~9 Go sur `/mnt/ultra/lidarr-metadata`,
 rafraîchi toutes les 72 h). La bascule de `metadataSource` est de l'état

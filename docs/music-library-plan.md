@@ -1,5 +1,9 @@
 # Plan — bibliothèque musicale locale (Lidarr, Soulseek, beets, Navidrome)
 
+> **Mise à jour 2026-11-02 — SABnzbd retiré** (plus d'abonnement). Toutes les
+> mentions « usenet/SAB » ci-dessous sont **historiques** ; l'acquisition passe
+> désormais par qBittorrent uniquement.
+>
 > Statut : **WP0 → WP7 déployés** (journal §10). Reste : réglages UI (compte
 > Navidrome, `Folder: lidarr` côté SAB), import interactif du premier album
 > préparé (`musique`, depuis m4), mesure du taux de match de l'auto-import
@@ -54,7 +58,7 @@ dépôt** — à revérifier après un bump.
 | WireGuard + namespace `vpn` fail-closed | **déjà là** | `modules/features/downloads/vpn.nix` |
 | cross-seed + freeleech-farmer | **déjà là** | `modules/features/downloads/{cross-seed,freeleech-farmer}.nix` |
 | Prowlarr (dans le netns) | **déjà là** | `modules/features/medias/prowlarr.nix:24` |
-| SABnzbd | **déjà là** | `modules/features/medias/sabnzbd.nix` |
+| SABnzbd | **retiré le 2026-11-02** | plus d'abonnement ; qBittorrent seul |
 | Pattern servarr (Postgres + env) | **déjà là** | `modules/features/medias/lib/_servarr.nix` |
 | UMask 0002 + groupe `media` | **déjà là** | `modules/features/medias/lib/_media-service.nix` |
 | Jellyfin (vidéo) | **déjà là** | `modules/features/medias/jellyfin.nix` |

@@ -38,7 +38,7 @@ suivre une redirection forward-auth :
   loopback derrière Traefik, mais flux (`8097`) et découverte (mDNS/SSDP)
   joignables **uniquement depuis `br-iot`** par les Sonos.
 
-Les \*arr (prowlarr/radarr/sonarr/sabnzbd) restent bien derrière Authelia, en
+Les \*arr (prowlarr/radarr/sonarr/lidarr) restent bien derrière Authelia, en
 `one_factor` depuis le LAN/tailnet.
 
 ## Surface réseau (hyper)

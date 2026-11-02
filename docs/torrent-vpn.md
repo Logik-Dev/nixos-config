@@ -1,14 +1,16 @@
 # Torrent + VPN (qBittorrent / AirVPN) — hôte hyper
 
 Stack d'acquisition torrent, isolée du reste de l'hôte par un **network
-namespace dédié** contenant le tunnel AirVPN. Usenet (SABnzbd) reste le chemin
-principal ; le torrent sert pour les trackers privés/alternatifs.
+namespace dédié** contenant le tunnel AirVPN. **SABnzbd a été retiré le
+2026-11-02** (plus d'abonnement) ; le torrent est désormais le seul chemin
+d'acquisition.
 
 ## Vue d'ensemble
 
 Stack d'acquisition torrent, isolée du reste de l'hôte par un **network
-namespace dédié** (`vpn`) dans lequel vit le tunnel AirVPN. Usenet (SABnzbd)
-reste le chemin principal ; le torrent sert pour les trackers privés/alternatifs.
+namespace dédié** (`vpn`) dans lequel vit le tunnel AirVPN. **SABnzbd a été
+retiré le 2026-11-02** (plus d'abonnement) ; le torrent est désormais le seul
+chemin d'acquisition.
 
 ```
                  namespace hôte                 │        namespace « vpn »
@@ -443,7 +445,7 @@ sudo journalctl -b | grep "ordering cycle"    # doit être vide
      dans `journalctl -u qbittorrent | grep -i "mot de passe temporaire"` ;
    - chemins : `/mnt/storage/medias/downloads` (complets),
      `.../downloads/incomplete` (incomplets) ;
-   - catégories `movies` / `series` avec save paths dédiés (miroir SABnzbd) ;
+   - catégories `movies` / `series` avec save paths dédiés ;
    - Seeding Limits : ratio atteint → « Remove torrent and its files »
      (le seed s'arrête, la copie bibliothèque reste).
 2. **Sonarr / Radarr** : Download Client qBittorrent (`127.0.0.1:8090`),

@@ -47,7 +47,6 @@ age maître est perdue.
 | `prowlarr` / `radarr` / `sonarr` | `/mnt/ultra/<app>` | usb + hetzner |
 | `qbittorrent` | profil + état | usb + hetzner |
 | `rankoder` | `/var/lib/rankoder` (état seul, pas le retentionDir) | usb + hetzner |
-| `sabnzbd` | `/var/lib/sabnzbd` | usb + hetzner |
 | `seerr` | `/var/lib/private/jellyseerr` | usb + hetzner |
 | `traefik` | `acme.json` (copie live) | usb + hetzner |
 | `unifi` | `/var/lib/unifi/data/backup/autobackup` (`.unf`) | usb + hetzner |
