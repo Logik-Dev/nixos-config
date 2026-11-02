@@ -252,6 +252,15 @@ class GmailCleanupError(Exception):
     """Erreur attendue : message propre, sortie code 1."""
 
 
+class MutationBlocked(GmailCleanupError):
+    """Mutation refusée par la gate d'évaluation (état attendu, code 75).
+
+    Ce n'est pas une panne : les timers doivent continuer à tourner et la
+    condition est exposée par une métrique dédiée plutôt que par un échec
+    d'unité qui resterait `failed` jusqu'au lendemain.
+    """
+
+
 class ConfigError(GmailCleanupError):
     """Configuration invalide (hôte inconnu, variable d'env illisible)."""
 
@@ -335,6 +344,11 @@ def log(message: str) -> None:
 
 def log_error(message: str) -> None:
     print(f"[{PROG}] erreur: {message}", file=sys.stderr, flush=True)
+
+
+def log_warning(message: str) -> None:
+    """État attendu (ex. gate de mutation) : stderr sans le préfixe `erreur:`."""
+    print(f"[{PROG}] {message}", file=sys.stderr, flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -2080,18 +2094,18 @@ def check_mutation_allowed(
     record = load_eval_record(conn)
     recorded = load_eval_digests(conn)
     if not record or not recorded:
-        raise GmailCleanupError(
+        raise MutationBlocked(
             "aucune évaluation enregistrée: lancer `sample` puis `eval` avant toute mutation"
         )
     if not record.get("accepted"):
-        raise GmailCleanupError(
+        raise MutationBlocked(
             "la dernière évaluation n'a pas tenu le critère "
             "(0 important classé NOT_IMPORTANT) — mutation refusée"
         )
     live = fetch_model_digests(cfg) if live_digests is None else dict(live_digests)
     changed = changed_digests(recorded, live, cfg.models)
     if changed:
-        raise GmailCleanupError(
+        raise MutationBlocked(
             "digest modifié depuis l'évaluation pour "
             + ", ".join(changed)
             + " — relancer `gmail-cleanup eval` avant toute mutation"
@@ -3815,6 +3829,12 @@ def run(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         log("arrêt demandé (SIGINT) — reprise possible au prochain run")
         return 130
+    except MutationBlocked as exc:
+        # État attendu (gate fail-closed) : le run n'est pas en panne. Le
+        # code 75 est reconnu par runPhases, qui le convertit en succès +
+        # métrique au lieu de laisser l'unité failed jusqu'au prochain timer.
+        log_warning(f"mutation bloquée: {exc}")
+        return 75
     except GmailCleanupError as exc:
         log_error(str(exc))
         return 1

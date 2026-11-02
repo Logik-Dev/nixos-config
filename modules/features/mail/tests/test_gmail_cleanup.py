@@ -41,6 +41,7 @@ from gmail_cleanup import (
     ModelError,
     ModelResponseError,
     ModelTransportError,
+    MutationBlocked,
     ScanRecord,
     StateError,
     StopRequested,
@@ -1567,20 +1568,20 @@ class DigestGateTest(unittest.TestCase):
         set_meta(self.conn, "eval_acceptance", json.dumps({"accepted": accepted}))
 
     def test_refuses_without_eval(self):
-        with self.assertRaises(GmailCleanupError) as ctx:
+        with self.assertRaises(MutationBlocked) as ctx:
             check_mutation_allowed(self.conn, self.cfg, live_digests=self.digests)
         self.assertIn("aucune évaluation", str(ctx.exception))
 
     def test_refuses_when_criterion_not_met(self):
         self.accept(accepted=False)
-        with self.assertRaises(GmailCleanupError) as ctx:
+        with self.assertRaises(MutationBlocked) as ctx:
             check_mutation_allowed(self.conn, self.cfg, live_digests=self.digests)
         self.assertIn("critère", str(ctx.exception))
 
     def test_refuses_on_changed_digest(self):
         self.accept()
         changed = {**self.digests, "modele-b": "sha256:bbb2"}
-        with self.assertRaises(GmailCleanupError) as ctx:
+        with self.assertRaises(MutationBlocked) as ctx:
             check_mutation_allowed(self.conn, self.cfg, live_digests=changed)
         self.assertIn("modele-b", str(ctx.exception))
 
@@ -2913,7 +2914,7 @@ class RunTest(unittest.TestCase):
 
     def test_apply_on_hyper_requires_accepted_eval(self):
         code, _, err = self._run(["apply"])
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 75)
         self.assertIn("aucune évaluation", err)
 
     def test_apply_real_run_quarantines_with_accepted_eval(self):
@@ -2948,7 +2949,7 @@ class RunTest(unittest.TestCase):
 
     def test_purge_on_hyper_requires_accepted_eval(self):
         code, _, err = self._run(["purge"])
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 75)
         self.assertIn("aucune évaluation", err)
 
     def test_purge_real_run_moves_to_trash_with_accepted_eval(self):

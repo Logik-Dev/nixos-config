@@ -655,6 +655,22 @@ _: {
                       description = "Plus de 100 messages purgés vers \\Trash en 24 h ({{ $value }}), soit la moitié du plafond par run : vérifier qu'il s'agit bien d'un arriéré et échantillonner `gmail-cleanup status` / `journalctl -u gmail-cleanup-purge` avant de laisser tourner.";
                     };
                   }
+                  {
+                    # La gate fail-closed (éval absente, critère non tenu ou
+                    # digest de modèle modifié) est un état *attendu* : le run
+                    # sort en 75, l'unité réussit, et cette alerte dédiée
+                    # remplace le bruit quotidien `SystemdUnitFailed` +
+                    # service-failure. `for: 6h` laisse le temps de relancer
+                    # `sample`/`eval` dans la journée sans noyer le canal.
+                    alert = "GmailCleanupMutationBlocked";
+                    expr = "gmail_cleanup_mutation_blocked == 1";
+                    for = "6h";
+                    labels.severity = "warning";
+                    annotations = {
+                      summary = "gmail-cleanup : mutations bloquées par la gate d'évaluation";
+                      description = "apply/purge sont refusés depuis plus de 6 h (évaluation absente, critère non tenu ou digest d'un modèle modifié). Le scan/classify continuent ; relancer `sample` puis `eval` sur la DB d'hyper et accepter le résultat, sinon la quarantaine s'accumule sans purge. Voir docs/gmail-cleanup-plan.md § 4.";
+                    };
+                  }
                 ];
               }
             ];

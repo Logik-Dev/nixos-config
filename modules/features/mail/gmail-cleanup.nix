@@ -40,12 +40,22 @@ in
         export GMAIL_CLEANUP_SECRET="$CREDENTIALS_DIRECTORY/gmail-app-password"
 
         errors=0
+        blocked=0
+        blocked_reason=""
         for phase in "$@"; do
           log="$(mktemp)"
           if "${cli}/bin/gmail-cleanup" "$phase" >"$log" 2>&1; then
             :
           else
-            errors=$((errors + 1))
+            rc=$?
+            if [ "$rc" -eq 75 ]; then
+              # Gate fail-closed : état attendu, pas une panne. On continue
+              # (scan/classify ont pu aboutir) et on publie une métrique.
+              blocked=1
+              blocked_reason="$(grep 'mutation bloquée' "$log" | tail -1 || true)"
+            else
+              errors=$((errors + 1))
+            fi
           fi
           cat "$log"
           n="$(grep -c '\[gmail-cleanup\] erreur:' "$log" 2>/dev/null || true)"
@@ -55,6 +65,8 @@ in
         done
 
         printf '%s\n' "$errors" > "$STATE_DIRECTORY/last-errors"
+        printf '%s\n' "$blocked" > "$STATE_DIRECTORY/last-blocked"
+        printf '%s\n' "$blocked_reason" > "$STATE_DIRECTORY/last-blocked-reason"
         [ "$errors" -eq 0 ]
       '';
 
@@ -90,6 +102,25 @@ in
         case "$errors" in "" | *[!0-9]*) errors=0 ;; esac
         if [ "''${SERVICE_RESULT:-success}" != success ] && [ "$errors" -eq 0 ]; then
           errors=1
+        fi
+
+        # Gate fail-closed : runPhases écrit 1 dans last-blocked quand
+        # apply/purge ont été refusés (éval absente, non tenue ou digest
+        # modifié). C'est un état attendu, pas une panne.
+        blocked=0
+        if [ -r "$state/last-blocked" ]; then
+          read -r blocked < "$state/last-blocked"
+        fi
+        case "$blocked" in 1) ;; *) blocked=0 ;; esac
+        # Un run mort avant d'écrire last-blocked garderait la valeur du run
+        # précédent : sur un vrai échec, c'est notify-failure qui parle, pas
+        # la métrique de gate.
+        if [ "''${SERVICE_RESULT:-success}" != success ]; then
+          blocked=0
+        fi
+        blocked_reason=""
+        if [ -r "$state/last-blocked-reason" ]; then
+          blocked_reason="$(cat "$state/last-blocked-reason" 2>/dev/null)"
         fi
 
         count() {
@@ -140,6 +171,10 @@ in
           echo "# TYPE gmail_cleanup_errors gauge"
           echo "gmail_cleanup_errors $errors"
 
+          echo "# HELP gmail_cleanup_mutation_blocked 1 si apply/purge sont refusés par la gate d'évaluation (état attendu)."
+          echo "# TYPE gmail_cleanup_mutation_blocked gauge"
+          echo "gmail_cleanup_mutation_blocked $blocked"
+
           echo "# HELP gmail_cleanup_last_run_timestamp_seconds Horodatage du dernier relevé (interrupteur d'homme mort)."
           echo "# TYPE gmail_cleanup_last_run_timestamp_seconds gauge"
           echo "gmail_cleanup_last_run_timestamp_seconds $now"
@@ -147,11 +182,19 @@ in
         mv -f "$tmp" "$file"
 
         if [ "''${SERVICE_RESULT:-success}" = success ]; then
-          body="$(printf 'messages suivis : %s\nen quarantaine : %s\npurgés (cumul) : %s\nrescapés (cumul) : %s' \
-            "$scanned" "$quarantined" "$purged" "$rescued")"
+          if [ "$blocked" -eq 1 ]; then
+            title="📬 ''${GMAIL_CLEANUP_RUN_NAME:-gmail-cleanup} — mutations bloquées"
+            reason="''${blocked_reason:-évaluation absente ou périmée}"
+            body="$(printf 'Les mutations sont refusées par la gate d’évaluation.\n%s\n\nmessages suivis : %s\nen quarantaine : %s\npurgés (cumul) : %s\nrescapés (cumul) : %s' \
+              "$reason" "$scanned" "$quarantined" "$purged" "$rescued")"
+          else
+            title="📬 ''${GMAIL_CLEANUP_RUN_NAME:-gmail-cleanup} — fin OK"
+            body="$(printf 'messages suivis : %s\nen quarantaine : %s\npurgés (cumul) : %s\nrescapés (cumul) : %s' \
+              "$scanned" "$quarantined" "$purged" "$rescued")"
+          fi
           printf '%s' "$body" \
             | "${homelabTools}/bin/homelab-tools" ntfy publish \
-              --topic mail --title "📬 ''${GMAIL_CLEANUP_RUN_NAME:-gmail-cleanup} — fin OK" --tags envelope --priority low || true
+              --topic mail --title "$title" --tags envelope --priority low || true
         fi
       '';
 

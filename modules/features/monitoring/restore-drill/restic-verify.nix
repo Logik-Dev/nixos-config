@@ -29,7 +29,7 @@ let
         path = [
           pkgs.restic
           pkgs.openssh
-          pkgs.sqlite
+          pkgs.jq
         ]
         ++ commonPath;
         unitConfig.RequiresMountsFor = [
@@ -89,17 +89,22 @@ let
           restic -r ${lib.escapeShellArg canaryRepo} restore latest --target "$DEST"
           add "snapshot ${canarySource} restauré depuis Hetzner ✓"
 
+          # zigbee2mqtt's database.db is the legacy *JSON* database (the live
+          # file starts with `{"id":...}`), not SQLite: `sqlite3 … integrity_
+          # check` always fails with "file is not a database". Validate the
+          # JSON syntax instead, and keep the companion coordinator backup.
           DB="$(find "$DEST" -name database.db | head -1)"
           [ -n "$DB" ] || { add "database.db introuvable"; exit 1; }
-          RES="$(sqlite3 "$DB" 'PRAGMA integrity_check;')"
-          add "database.db integrity_check: $RES"
+          if jq -e . "$DB" >/dev/null 2>&1; then RES=ok; else RES=invalid; fi
+          add "database.db (JSON) integrity_check: $RES"
 
           CB="$(find "$DEST" -name coordinator_backup.json | head -1)"
           [ -n "$CB" ] || { add "coordinator_backup.json introuvable"; exit 1; }
-          add "coordinator_backup.json présent ✓"
+          if jq -e . "$CB" >/dev/null 2>&1; then CBOK=ok; else CBOK=invalid; fi
+          add "coordinator_backup.json (JSON) integrity_check: $CBOK"
 
           rm -rf "$DEST"
-          [ "$RES" = ok ] || exit 1
+          [ "$RES" = ok ] && [ "$CBOK" = ok ] || exit 1
           exit $FAILED
         '';
       };

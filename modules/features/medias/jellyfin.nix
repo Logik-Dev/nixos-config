@@ -2,6 +2,7 @@
   flake.modules.nixos.jellyfin =
     {
       config,
+      lib,
       pkgs,
       ...
     }:
@@ -43,6 +44,11 @@
         environment = {
           LD_LIBRARY_PATH = "/run/opengl-driver/lib";
         };
+        # Le module nixpkgs laisse 15 s. Un job trickplay ffmpeg peut durer
+        # plus longtemps : systemd SIGKILLait Jellyfin (2026-10-11), puis la
+        # base SQLite était corrompue (`no such table: __EFMigrationsHistory`)
+        # et le service bouclait en core-dump. Laisser l'arrêt se terminer.
+        serviceConfig.TimeoutStopSec = lib.mkForce "5min";
       };
 
       notify.services = [ "jellyfin" ];
