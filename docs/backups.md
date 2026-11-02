@@ -130,3 +130,9 @@ Remède : une fois le switch terminé, relancer les unités en échec
 `systemctl --failed` (vide) et que les applis ont bien été redémarrées par
 l'`ExecStopPost`. Vécu le 2026-10-08 (activation à 06:07 pile pendant les
 timers ; 3 sources relancées avec succès).
+
+Depuis le lot B (2026-11-02), les unités `restic-backups-*` ont
+`Restart=on-failure` + `RestartSec=30min` (2 tentatives max par 2 h) : un switch
+isolé se rattrape tout seul. Vérifier quand même `systemctl --failed` et que le
+service applicatif a bien été redémarré ; si les deux tentatives ont échoué, le
+run nocturne suivant reprend.
