@@ -421,7 +421,7 @@ def main []: nothing -> nothing {
             # beets.nix rattrape le reste au boot).
             if $beet_dir != "" {
                 let _ = (
-                    ^find $beet_dir -type f -name 'cover.*' -user (^id -un | str trim) "!" -perm -040 -exec chmod g+r {} +
+                    ^find $beet_dir -type f -name 'cover.*' -user (^id -un | str trim) "!" -perm -040 -exec chmod g+r '{}' +
                     | complete
                 )
             }

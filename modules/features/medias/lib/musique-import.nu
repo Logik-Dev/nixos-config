@@ -150,7 +150,7 @@ def lock-busy [lock: string]: nothing -> bool {
 def cover-sweep [beet_dir: string] {
     let me = (^id -un | str trim)
     let _ = (
-        ^find $beet_dir -type f -name 'cover.*' -user $me "!" -perm -040 -exec chmod g+r {} +
+        ^find $beet_dir -type f -name 'cover.*' -user $me "!" -perm -040 -exec chmod g+r '{}' +
         | complete
     )
 }
