@@ -18,6 +18,7 @@ _: {
         # (cf. phase 5 de docs/lab-doc-plan.md). `docs-coverage` vérifie que
         # toute règle sérialisée porte bien un `runbook_url` du bon préfixe.
         labBase = "https://lab.${config.networking.hostName}.${config.constants.domain}";
+        docsBase = "https://docs.${config.networking.hostName}.${config.constants.domain}";
         withRunbook =
           rule:
           rule
@@ -624,6 +625,33 @@ _: {
                     annotations = {
                       summary = "MQTT client monitor not reporting";
                       description = "mqtt_monitor_timestamp_seconds is missing or older than 30 minutes — mqtt-monitor.timer may have stopped, which would leave MqttClientDisconnected reading frozen values.";
+                    };
+                  }
+                  {
+                    # Le routeur EdgeOS est hors Nix et les ACL Tailscale
+                    # bloquent hyper -> router : hyper lit donc l'état du pair
+                    # dans tailscaled (router_tailscale_online), pas via un
+                    # probe réseau. Le WebUI LAN reste joignable séparément.
+                    alert = "RouterTailscaleOffline";
+                    expr = "router_tailscale_online == 0";
+                    for = "15m";
+                    labels.severity = "warning";
+                    annotations = {
+                      summary = "Routeur EdgeOS absent du tailnet";
+                      description = "hyper's tailscaled reports the `router` peer offline (router_tailscale_online=0). Le WebUI LAN peut rester joignable sur https://192.168.20.1 ou https://192.168.10.1 : vérifier tailscaled sur le routeur et l'expiration de clé. Runbook : ${docsBase}/edgerouter.html#depannage";
+                    };
+                  }
+                  {
+                    # Même logique que VpnMonitorMissing : le textfile survit
+                    # au moniteur, donc un arrêt laisserait la jauge figée à 1
+                    # et RouterTailscaleOffline muette.
+                    alert = "RouterTailscaleMonitorMissing";
+                    expr = "((absent(router_tailscale_monitor_timestamp_seconds) or (time() - router_tailscale_monitor_timestamp_seconds > 1800)) and on() (time() - node_boot_time_seconds > 1200))";
+                    for = "10m";
+                    labels.severity = "warning";
+                    annotations = {
+                      summary = "Le moniteur Tailscale du routeur ne rapporte plus";
+                      description = "router_tailscale_monitor_timestamp_seconds est absent ou vieux de plus de 30 minutes — router-tailscale-monitor.timer s'est arrêté, ce qui laisserait RouterTailscaleOffline lire une valeur figée.";
                     };
                   }
                   {

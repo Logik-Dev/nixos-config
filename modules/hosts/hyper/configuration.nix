@@ -52,6 +52,7 @@ let
       rankoder
       restic
       restoreDrill
+      router-tailscale
       seedbox
       slskd
       smartd
