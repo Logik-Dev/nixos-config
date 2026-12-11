@@ -21,13 +21,15 @@ _: {
       # resolved conflicts with adguard port
       services.resolved.enable = false;
 
-      # Configure nameservers to use AdGuard Home, with Quad9 as a last-resort
+      # Configure nameservers to use AdGuard Home, with 1.1.1.1 as a last-resort
       # fallback: if AdGuard itself is down the host still resolves (plaintext
       # and unfiltered — better than a DNS outage; LAN clients are unaffected).
+      # Quad9 plain DNS (9.9.9.9:53) is blocked on this network — verified from
+      # hyper and m4 — so it is useless as a fallback.
       # Known limitation: browsers using DoH/Private Relay bypass both anyway.
       networking.nameservers = [
         "127.0.0.1"
-        "9.9.9.9"
+        "1.1.1.1"
       ];
 
       networking.firewall.allowedUDPPorts = [ 53 ];
@@ -41,16 +43,17 @@ _: {
         mutableSettings = true;
         settings = {
           dns = {
-            # DNS-over-TLS upstreams (Quad9 filtered: dns.quad9.net → 9.9.9.9,
-            # dns10.quad9.net → 149.112.112.112); the plain addresses are only
-            # the bootstrap used to resolve the DoT hostnames.
+            # DNS-over-HTTPS via Cloudflare. Sur ce réseau, le port 53 en
+            # clair vers Quad9 est bloqué et le DoT Quad9:853 échoue à la
+            # poignée de main (EOF) ; Cloudflare DoH sur 443 est joignable
+            # (vérifié depuis hyper et m4). Le bootstrap 1.1.1.1/8.8.8.8
+            # résout le hostname de l'endpoint.
             upstream_dns = [
-              "tls://dns.quad9.net"
-              "tls://dns10.quad9.net"
+              "https://cloudflare-dns.com/dns-query"
             ];
             bootstrap_dns = [
-              "9.9.9.9"
-              "149.112.112.112"
+              "1.1.1.1"
+              "8.8.8.8"
             ];
             enable_dnssec = true;
           };
