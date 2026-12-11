@@ -105,6 +105,14 @@ exposées à Prometheus (exporter `fail2ban`, port 9191).
 10001/3478. Backend Traefik en HTTPS self-signed (`insecureSkipVerify`).
 Sauvegarde via les `.unf` auto (copie live, contrôleur non arrêté).
 
+## Routeur EdgeOS X (hors Nix) {#edgerouter}
+
+Le LAN infra `192.168.10.0/24` et le LAN clients `192.168.20.0/24` sont portés
+par le **même EdgeRouter X** (`192.168.10.1` / `192.168.20.1`). Le routeur est
+hors Nix ; Tailscale y est installé via le fork `EdgeOS_3xx` et supervisé par
+`router-tailscale-monitor` sur hyper. Accès, pièges et dépannage :
+[edgerouter.md](edgerouter.md).
+
 ## DDNS (Cloudflare)
 
 `networking/ddns.nix` — module nixpkgs `services.cloudflare-dyndns` (plus

@@ -50,7 +50,7 @@ suit la redirection et valide le portail, **pas** le backend (couvert par les
 
 ## Alertes
 
-28 règles (27 noms) dans `monitoring/prometheus-alerts.nix`, toutes groupées dans
+Les règles sont dans `monitoring/prometheus-alerts.nix`, toutes groupées dans
 Alertmanager → ntfy :
 
 - **Disponibilité** : `ServiceDown` (`up == 0`), `ProbeFailure`,
@@ -65,6 +65,8 @@ Alertmanager → ntfy :
 - **Backups** : `ResticBackupStale` (max par repo), `ResticCheckFailed`,
   `ResticRepoEmpty`, `ResticMetricsMissing` (dead-man des métriques push), `DrillStale` (dead-man des drills).
 - **MQTT (MON-11)** : `MqttClientDisconnected`, `MqttMonitorMissing` (dead-man).
+- **Routeur EdgeOS** : `RouterTailscaleOffline`, `RouterTailscaleMonitorMissing`
+  (dead-man du moniteur).
 
 ### Clients MQTT (`monitoring/mqtt-clients.nix`) {#clients-mqtt}
 
@@ -94,6 +96,21 @@ présent**. Elle compte trois entrées depuis le 2026-09-29 —
 Vérifié par test négatif le 2026-09-29 (arrêt bref de rankoder) : la jauge tombe
 bien à 0 pour le client coupé **et reste à 1 pour l'autre** — la règle discrimine
 au lieu d'échouer en bloc.
+
+### Routeur EdgeOS (Tailscale) {#routeur-tailscale}
+
+`monitoring/router-tailscale.nix` — le routeur est hors Nix et les ACL Tailscale
+bloquent hyper → router, donc pas de probe réseau. `router-tailscale-monitor.timer`
+(5 min) lit `tailscale status --json` sur hyper et publie :
+
+| Métrique | Sens |
+|---|---|
+| `router_tailscale_online{host="router"}` | 1 si le pair `router` est online |
+| `router_tailscale_monitor_timestamp_seconds` | fraîcheur du relevé |
+
+`RouterTailscaleOffline` alerte après 15 min hors ligne ;
+`RouterTailscaleMonitorMissing` rattrape un moniteur arrêté (timestamp figé,
+même logique que `VpnMonitorMissing`). Procédure : [edgerouter.md](edgerouter.md#depannage).
 
 ## Notification (`notify.services`) {#notifications}
 

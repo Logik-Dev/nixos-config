@@ -14,6 +14,10 @@ qu'elle soit auditable et reproductible (audit 2026-09, SEC-11).
 - **Pas de Tailscale SSH** : `--ssh` a été retiré de la config de hyper. L'admin
   passe par `sshd` (clé-only + fail2ban) sur l'IP tailnet, pas par le serveur SSH
   Tailscale (qui contournerait sshd/fail2ban).
+- **router** (EdgeOS, `100.95.230.79`) est un nœud feuille. Les ACL actuelles
+  n'autorisent pas `router:443` depuis hyper/m4 : le WebUI distant passe par le
+  subnet route de hyper (`https://192.168.10.1`). Pour un accès direct, ajouter
+  une règle `router:443` (et éventuellement `router:22` pour hyper).
 
 ## ACL à coller (console → Access Controls)
 
@@ -50,6 +54,9 @@ Notes :
   `tag:server`).
 - Les nœuds eux-mêmes ne sont pas ouverts hors des destinations listées : le
   trafic inter-nœuds direct (hors routes) reste régi par ces règles.
+- La supervision du routeur (`RouterTailscaleOffline`) lit `tailscale status`
+  sur hyper, pas un probe réseau : aucune ACL `router:*` n'est nécessaire pour
+  cette alerte.
 
 ## Procédure d'application
 
