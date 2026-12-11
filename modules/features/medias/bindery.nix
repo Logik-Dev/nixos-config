@@ -1,6 +1,6 @@
 _: {
   flake.modules.nixos.bindery =
-    { config, ... }:
+    { config, pkgs, ... }:
     let
       # Bindery's image is distroless and cannot switch users, so the UID must
       # be set at runtime (--user) and match the host owner of /config and the
@@ -40,6 +40,9 @@ _: {
           # 127.0.0.1 and are rejected by the SSRF guard unless allowed.
           BINDERY_DOWNLOAD_ALLOW_LOOPBACK = "1";
           BINDERY_LOG_LEVEL = "info";
+          # Ignored by the current image; upstream added it to stop creating
+          # 0750 library folders (inherit = parent setgid + --umask=0002).
+          BINDERY_DIR_MODE = "inherit";
         };
         volumes = [
           "/mnt/ultra/bindery:/config"
@@ -51,6 +54,61 @@ _: {
       systemd.tmpfiles.rules = [
         "d /mnt/ultra/bindery 2755 logikdev media - -"
       ];
+
+      # Bindery creates import folders with 0750 (its MoveDirCtx/CopyDirCtx
+      # default), ignoring --umask, so ABS (group media) cannot write
+      # metadata.json/cover.jpg next to imported files. Normalize the library
+      # trees to group-writable dirs/files; the timer catches every new import.
+      systemd.services.bindery-library-perms = {
+        description = "Make Bindery library files group-writable for media services";
+        after = [ "podman-bindery.service" ];
+        requires = [ "podman-bindery.service" ];
+        wantedBy = [ "multi-user.target" ];
+        unitConfig.RequiresMountsFor = [ "/mnt/storage" ];
+        serviceConfig.Type = "oneshot";
+        script = ''
+          # Bindery writes a throwaway .bindery-write-check-* in each root;
+          # a race with it must not fail the pass (the next timer run retries).
+          ${pkgs.findutils}/bin/find -ignore_readdir_race /mnt/storage/medias/books /mnt/storage/medias/audiobooks -type d -exec ${pkgs.coreutils}/bin/chmod g+ws {} + 2>/dev/null || true
+          ${pkgs.findutils}/bin/find -ignore_readdir_race /mnt/storage/medias/books /mnt/storage/medias/audiobooks -type f -exec ${pkgs.coreutils}/bin/chmod g+w {} + 2>/dev/null || true
+        '';
+      };
+
+      systemd.timers.bindery-library-perms = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "5min";
+          OnUnitActiveSec = "15min";
+        };
+      };
+
+      # The timer above is only a backstop: Bindery triggers an ABS scan as
+      # soon as it finishes an import, long before the next 15-minute pass.
+      # Chmod new entries as they appear so the scan can already write its
+      # metadata/cover files (an EACCES there crashed ABS once).
+      systemd.services.bindery-library-perms-watch = {
+        description = "Fix permissions of new Bindery library entries";
+        after = [ "podman-bindery.service" ];
+        requires = [ "podman-bindery.service" ];
+        wantedBy = [ "multi-user.target" ];
+        unitConfig.RequiresMountsFor = [ "/mnt/storage" ];
+        serviceConfig = {
+          Restart = "always";
+          RestartSec = "5s";
+        };
+        script = ''
+          ${pkgs.inotify-tools}/bin/inotifywait -m -r -q \
+            -e create -e moved_to --format '%w%f' \
+            /mnt/storage/medias/books /mnt/storage/medias/audiobooks |
+          while IFS= read -r path; do
+            if [ -d "$path" ]; then
+              ${pkgs.coreutils}/bin/chmod g+ws "$path" 2>/dev/null || true
+            elif [ -f "$path" ]; then
+              ${pkgs.coreutils}/bin/chmod g+w "$path" 2>/dev/null || true
+            fi
+          done
+        '';
+      };
 
       traefik.services.bindery = {
         port = 8787;
@@ -68,7 +126,11 @@ _: {
         };
       };
 
-      notify.services = [ "podman-bindery" ];
+      notify.services = [
+        "podman-bindery"
+        "bindery-library-perms"
+        "bindery-library-perms-watch"
+      ];
 
       backups.sources.bindery = {
         paths = [ "/mnt/ultra/bindery" ];
