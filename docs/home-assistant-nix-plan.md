@@ -1275,6 +1275,77 @@ que les entités se distinguent seules : « TV — commande », « TV — diffus
 « TV — télécommande » disent ce que chacune fait, là où « TV Google » répété deux
 fois n'apprend rien.
 
+## 17. Intégration Pronote (composant custom packagé, 2026-11-09)
+
+`modules/features/home/home-assistant-pronote.nix` + `home/pronote/_*.nix` :
+**hass-pronote 2.7.0**, **pronotepy 2.15.7**, cartes **lovelace-pronote 2.6.2**
+(agenda + devoirs de Lou).
+
+### Pourquoi pas HACS
+
+HACS a été retiré (§1.2) et `configWritable` reste `false` : un composant
+installé depuis l'UI ne survivrait pas au lien de `configuration.yaml` vers le
+store. Le composant est donc packagé, comme `alexa_media_player` aurait dû
+l'être. Conséquence assumée : la mise à jour est une édition de version + hash,
+pas un clic.
+
+### Trois dérivations couplées
+
+| Fichier | Rôle |
+|---|---|
+| `pronote/_pronotepy.nix` | la dépendance Python, **absente de nixpkgs** |
+| `pronote/_component.nix` | `buildHomeAssistantComponent` (hass-pronote) |
+| `pronote/_lovelace.nix` | bundle `pronote.js` déclaré en `customLovelaceModules` |
+
+Le point de couplage est le `manifest.json` de hass-pronote : il épingle
+`pronotepy==2.15.7` **exactement**. Le hook `manifest-requirements-check` de
+`buildHomeAssistantComponent` compare les deux au build — bumper l'un sans
+l'autre casse, ce qui est le garde-fou voulu. `dependencies = [ pronotepy ]`
+suffit pour que le module nixpkgs ajoute la bibliothèque au `PYTHONPATH` du
+service (via `propagatedBuildInputs` → `extraPackages`).
+
+### Identifiants hors nix
+
+La configuration se fait à l'UI : *Paramètres → Appareils et services → Ajouter
+une intégration → Pronote*, compte **parent** puis sélection de l'enfant. Le
+config flow accepte identifiants + ENT (si le collège en utilise un) ou un QR
+code + PIN. HA stocke le tout dans `.storage`, donc dans le backup restic de
+`/var/lib/hass` — **jamais dans le dépôt**, et aucun secret agenix. Rien à
+ouvrir au pare-feu : l'intégration ne fait que du HTTPS sortant.
+
+### Entités créées
+
+- `calendar.pronote_<slug>` — l'emploi du temps (l'« agenda ») ;
+- `sensor.pronote_<slug>_devoirs` et `..._devoirs_de_la_periode` ;
+- `..._emploi_du_temps_du_jour[_de_demain|_du_jour_suivant]`,
+  `..._prochaine_alarme`, notes/absences/moyennes, etc.
+
+Le préfixe dépend du **nom complet** de l'enfant (`sensor_prefix` dérivé de
+`child_info.name`) et les libellés sont en français : les `entity_id` ne sont
+donc connus qu'après la configuration. Rafraîchissement toutes les 15 min.
+
+### Vue « Lou »
+
+Ajoutée au tableau de bord déclaratif le 2026-11-11, après la configuration de
+l'intégration, quand les `entity_id` réels ont été connus (préfixe
+`pronote_maunier_lou`, vérifié dans `core.entity_registry`) : carte `calendar`
+sur `calendar.pronote_maunier_lou`, `custom:pronote-timetable-card` sur
+`..._period_s_timetable` (5 jours, semaine courante), `custom:pronote-homework-card`
+sur `..._period_s_homework`, plus trois tuiles (prochaine alarme, période
+actuelle, état du serveur). Le bundle est servi sous
+`/local/nixos-lovelace-modules/pronote.js` par `customLovelaceModules` (vérifié
+en 200). Le contrôle d'existence des entités du §15 a été rejoué : les 6
+entités citées existent.
+
+### Mise à jour
+
+1. bumper `version` + `hash` dans `_component.nix` ;
+2. lire la contrainte `pronotepy` du nouveau `manifest.json` et, si elle a
+   changé, bumper `_pronotepy.nix` (version + hash PyPI) ;
+3. bumper si besoin `_lovelace.nix` (asset de release, hash direct) ;
+4. `nix fmt`, `nix flake check`, redéployer. Le build du composant est le test
+   qui tranche (hook de manifest).
+
 ## Références internes
 
 - `docs/legacy-haos/` (YAML du `/config` de la VM, archive) — pointeur vers
