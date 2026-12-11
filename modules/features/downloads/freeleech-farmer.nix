@@ -27,8 +27,13 @@
             RequiresMountsFor = [ "/mnt/storage" ];
             # qBittorrent est brièvement indisponible pendant un switch ; un
             # retry court évite de laisser l'unité failed jusqu'au tick suivant.
+            #
+            # 12, pas 5 : systemd compte TOUS les démarrages (y compris réussis)
+            # dans la fenêtre. Le timer à 15 min en produit 4-5/h ; avec burst 5,
+            # le 6e tick était refusé (`start-limit-hit`) et déclenchait
+            # `OnFailure` → notification alors que l'unité était saine.
             StartLimitIntervalSec = "1h";
-            StartLimitBurst = 5;
+            StartLimitBurst = 12;
           };
           serviceConfig = {
             Type = "oneshot";
@@ -63,7 +68,7 @@
         systemd.timers.freeleech-farmer = {
           wantedBy = [ "timers.target" ];
           timerConfig = {
-            OnCalendar = "*:0/10";
+            OnCalendar = "*:0/15";
             RandomizedDelaySec = "2m";
             Persistent = true;
           };

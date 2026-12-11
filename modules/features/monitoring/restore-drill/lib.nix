@@ -40,7 +40,9 @@ let
         _finish() {
           rc=$?
           if [ "$rc" -eq 0 ]; then
-            head="✅ ''${TITLE:-drill} — OK"; prio=default; tags=white_check_mark
+            # Succès silencieux : low ne sonne/vibre pas, mais le message reste
+            # dans l'historique ntfy (heartbeat lisible, zéro bruit en santé).
+            head="✅ ''${TITLE:-drill} — OK"; prio=low; tags=white_check_mark
           else
             head="❌ ''${TITLE:-drill} — ÉCHEC (rc=$rc)"; prio=high; tags=rotating_light
           fi

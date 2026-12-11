@@ -68,8 +68,13 @@ let
           done
           add "recovery terminé (in_recovery=$st)"
 
-          VW="$("$P"/psql -h "$SOCK" -p 5433 -d vaultwarden -tAc 'select count(*) from users' 2>&1 | tr -d '[:space:]')"
-          PW="$("$P"/psql -h "$SOCK" -p 5433 -d 'prowlarr-main' -tAc "select count(*) from information_schema.tables where table_schema='public'" 2>&1 | tr -d '[:space:]')"
+          # stderr → /dev/null : après une mise à jour de glibc, PostgreSQL
+          # préfixe chaque connexion d'un WARNING « database ... has a collation
+          # version mismatch ». Avec 2>&1, ce texte était collé au nombre et les
+          # gardes numériques échouaient alors que le restore était bon. Une
+          # vraie erreur psql laisse la sortie vide → l'échec est toujours vu.
+          VW="$("$P"/psql -h "$SOCK" -p 5433 -d vaultwarden -tAc 'select count(*) from users' 2>/dev/null | tr -d '[:space:]')"
+          PW="$("$P"/psql -h "$SOCK" -p 5433 -d 'prowlarr-main' -tAc "select count(*) from information_schema.tables where table_schema='public'" 2>/dev/null | tr -d '[:space:]')"
           add "vaultwarden users: $VW"
           add "prowlarr tables: $PW"
 

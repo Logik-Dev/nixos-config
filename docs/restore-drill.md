@@ -22,9 +22,10 @@ chiffrés : `/mnt/usb/pgbackrest` (repo1) et la Storage Box Hetzner en sftp
 ## 1. Vérifications automatiques (hebdo, dimanche)
 
 Module : `modules/features/monitoring/restore-drill/` (`lib.nix`, `restic-verify.nix`,
-`postgres-drill.nix`). Résultats postés (succès **et** échec, en heartbeat) sur le
-topic ntfy **`backup-verify`**. Chaque drill écrit aussi son horodatage dans le
-textfile node_exporter (dead-man `DrillStale`).
+`postgres-drill.nix`). Résultats postés sur le topic ntfy **`backup-verify`** :
+échec en `high` (audible), succès en `low` (silencieux mais conservé dans
+l'historique — heartbeat sans bruit en santé). Chaque drill écrit aussi son
+horodatage dans le textfile node_exporter (dead-man `DrillStale`).
 
 | Service systemd | Quand | Ce qu'il prouve |
 |---|---|---|
@@ -42,6 +43,39 @@ journalctl -u restic-verify.service -f
 > `restic-verify` ne lit qu'un sous-ensemble `--read-data-subset=10%` (tirage
 > aléatoire) à chaque passage → couverture probabiliste. Trafic Hetzner gratuit ;
 > coût = ~10 % de la bande passante + I/O disque local.
+
+### Collation version mismatch (glibc)
+
+Après une mise à jour de glibc, PostgreSQL préfixe chaque connexion d'un
+`WARNING: database "…" has a collation version mismatch` (ex. 2.42 → 2.44).
+Les index texte peuvent être dans l'ancien ordre de tri : il faut **reconstruire
+les index avant** de rafraîchir la version (un `REFRESH` seul masque le warning
+sans réparer les index).
+
+Procédure, après un full pgBackRest de sécurité (`systemctl start
+pgbackrest-default-weekly.service`) et pendant une fenêtre calme :
+
+```sh
+# Pour chaque base connectable (hors template0)
+for db in $(sudo -u postgres psql -d postgres -Atc \
+  "SELECT datname FROM pg_database WHERE datallowconn AND datname <> 'template0' ORDER BY 1"); do
+  echo "=== $db ==="
+  sudo -u postgres psql -d "$db" -v ON_ERROR_STOP=1 -c "REINDEX DATABASE CONCURRENTLY \"$db\";"
+  sudo -u postgres psql -d "$db" -v ON_ERROR_STOP=1 -c "REINDEX SYSTEM \"$db\";"
+  sudo -u postgres psql -d postgres -v ON_ERROR_STOP=1 -c \
+    "ALTER DATABASE \"$db\" REFRESH COLLATION VERSION;"
+
+  # Un index `_ccnew`/`_ccold` INVALID doit être corrigé avant de continuer.
+  sudo -u postgres psql -d "$db" -Atc \
+    "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE NOT i.indisvalid;"
+done
+```
+
+`REINDEX DATABASE CONCURRENTLY` couvre les index utilisateur (sans bloquer les
+écritures) ; `REINDEX SYSTEM` couvre les catalogues système (non concurrent,
+bref). Vérifier ensuite `datcollversion =` version courante partout, relancer un
+full pgBackRest (le drill doit restaurer un backup déjà en 2.44), puis
+`postgres-restore-drill`.
 
 ---
 

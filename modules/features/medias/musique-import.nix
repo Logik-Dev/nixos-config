@@ -259,8 +259,13 @@
             # qBittorrent est brièvement indisponible pendant un switch ; le
             # reaper est reporté et le prochain tick le reprend. Un retry court
             # évite de laisser l'unité failed jusqu'au tick suivant.
+            #
+            # 12, pas 5 : systemd compte TOUS les démarrages (y compris réussis)
+            # dans la fenêtre. Le timer OnUnitInactiveSec=10min en produit 6/h ;
+            # avec burst 5, le 6e tick était refusé (`start-limit-hit`) et
+            # déclenchait `OnFailure` alors que l'unité était saine.
             StartLimitIntervalSec = "1h";
-            StartLimitBurst = 5;
+            StartLimitBurst = 12;
           };
           after = [
             "qbittorrent.service"

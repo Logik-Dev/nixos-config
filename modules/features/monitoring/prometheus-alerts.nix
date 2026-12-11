@@ -215,12 +215,19 @@ _: {
                   }
                   {
                     alert = "PgWalArchiveFailures";
-                    expr = "increase(pg_stat_archiver_failed_count[1h]) > 0";
+                    # Un échec isolé est banal : le push async attend le lock
+                    # /run/pgbackrest pendant un full/stanza-create et peut
+                    # expirer une fois (vécu 2026-12-11). Le retry suivant du
+                    # WAL réussit ; deux échecs dans l'heure signalent une
+                    # vraie panne d'archivage.
+                    # > 1.5 et non > 1 : `increase()` extrapole sur la fenêtre
+                    # (un seul échec vaut ~1.003), donc > 1 ne filtrait pas.
+                    expr = "increase(pg_stat_archiver_failed_count[1h]) > 1.5";
                     for = "10m";
                     labels.severity = "warning";
                     annotations = {
                       summary = "WAL archiving failures";
-                      description = "archive-push failed at least once in the last hour.";
+                      description = "archive-push failed at least twice in the last hour.";
                     };
                   }
                   {

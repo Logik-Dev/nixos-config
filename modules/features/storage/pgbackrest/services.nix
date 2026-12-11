@@ -29,6 +29,12 @@ let
             "${lib.getExe pkgs.pgbackrest} --stanza=default --repo=1 backup --type=full"
             "${lib.getExe pkgs.pgbackrest} --stanza=default --repo=2 backup --type=full"
           ];
+          # The generated ExecStartPre (stanza-create) and the async
+          # archive-push share /run/pgbackrest: a collision fails the job once
+          # (exit 50, "unable to acquire lock", vécu 2026-12-11). Retry after
+          # 30 s instead of waiting a whole week and paging on a transient.
+          Restart = "on-failure";
+          RestartSec = "30s";
         };
       };
 

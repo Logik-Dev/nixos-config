@@ -182,7 +182,10 @@
                     core-dump)       glyph="💥"; prio=urgent; tag=boom ;;
                     watchdog)        glyph="🐕"; prio=urgent; tag=dog ;;
                     timeout)         glyph="⏱";  prio=high;   tag=hourglass ;;
-                    start-limit-hit) glyph="🔁"; prio=high;   tag=repeat ;;
+                    # Rate-limit hit = l'unité a déjà échoué (l'échec initial
+                    # est parti en high) ; le tick refusé n'est pas un nouvel
+                    # incident. low évite de re-sonner toutes les 30 min.
+                    start-limit-hit) glyph="🔁"; prio=low;    tag=repeat ;;
                     exit-code)       glyph="❌"; prio=high;   tag=x ;;
                     signal)          glyph="⛔"; prio=high;   tag=no_entry ;;
                     resources)       glyph="🚧"; prio=high;   tag=construction ;;
