@@ -7,7 +7,7 @@
 # tableau de bord créé par défaut à l'onboarding reste disponible à côté, pour
 # bricoler.
 #
-# Cinq vues, construites sur l'inventaire réel des entités du 2026-09-30, pas
+# Six vues, construites sur l'inventaire réel des entités, pas
 # sur ce qu'on aimerait avoir. Chaque entité citée ici existe.
 #
 # Deux choses à savoir si on le modifie :
@@ -28,6 +28,11 @@ let
       # la ville configurée dans l'intégration. S'il change, c'est ici.
       mf = "sensor.meteo_france_forecast_for_city_leognan_aquitaine_33_fr_leognan";
       meteo = "weather.meteo_france_forecast_for_city_leognan_aquitaine_33_fr_leognan";
+
+      # Préfixe des entités Pronote de Lou. Il dérive du nom complet de
+      # l'enfant (vérifié dans le registre HA le 2026-11-09) : si Lou change
+      # de nom dans Pronote, c'est ici — et nulle part ailleurs.
+      lou = "pronote_maunier_lou";
 
       vanne = "switch.vanne_sonoff";
       priseTele = "prise_de_la_tele";
@@ -242,7 +247,59 @@ let
             ];
           }
 
-          # ── 2 ────────────────────────────────────────────── arrosage ──
+          # ── 2 ──────────────────────────────────────────────────── Lou ──
+          {
+            title = "Lou";
+            path = "lou";
+            icon = "mdi:school";
+            type = "sections";
+            max_columns = 2;
+
+            sections = [
+              (grille [
+                (heading "mdi:calendar-week" "Agenda")
+                {
+                  type = "calendar";
+                  entities = [ "calendar.${lou}" ];
+                  initial_view = "listWeek";
+                }
+                (sousTitre "Repères")
+                (tuileNommee "sensor.${lou}_next_alarm" "Prochaine alarme")
+                (tuileNommee "sensor.${lou}_current_period" "Période actuelle")
+                (tuileNommee "sensor.${lou}_server_status" "Serveur Pronote")
+              ])
+
+              (grille [
+                (heading "mdi:notebook-edit-outline" "Devoirs")
+                {
+                  type = "custom:pronote-homework-card";
+                  entity = "sensor.${lou}_period_s_homework";
+                  display_header = true;
+                  display_done_homework = true;
+                  reduce_done_homework = true;
+                  current_week_only = true;
+                }
+              ])
+
+              (grille [
+                (heading "mdi:table-clock" "Emploi du temps")
+                {
+                  type = "custom:pronote-timetable-card";
+                  entity = "sensor.${lou}_period_s_timetable";
+                  display_header = true;
+                  display_lunch_break = true;
+                  display_classroom = true;
+                  display_teacher = true;
+                  display_day_hours = true;
+                  dim_ended_lessons = true;
+                  current_week_only = true;
+                  max_days = 5;
+                }
+              ])
+            ];
+          }
+
+          # ── 3 ────────────────────────────────────────────── arrosage ──
           {
             title = "Arrosage";
             path = "arrosage";
@@ -307,7 +364,7 @@ let
             ];
           }
 
-          # ── 3 ─────────────────────────────────────────────── énergie ──
+          # ── 4 ─────────────────────────────────────────────── énergie ──
           {
             title = "Énergie";
             path = "energie";
@@ -379,7 +436,7 @@ let
             ];
           }
 
-          # ── 4 ────────────────────────────────────────────── rankoder ──
+          # ── 5 ────────────────────────────────────────────── rankoder ──
           {
             title = "Rankoder";
             path = "rankoder";
@@ -451,7 +508,7 @@ let
             ];
           }
 
-          # ── 5 ─────────────────────────────────────────────── système ──
+          # ── 6 ─────────────────────────────────────────────── système ──
           {
             title = "Système";
             path = "systeme";
