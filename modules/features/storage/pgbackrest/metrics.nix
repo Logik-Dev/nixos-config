@@ -26,7 +26,9 @@ let
       # Daily export of the last successful full backup per repo, consumed by
       # the node-exporter textfile collector (PgbackrestBackupStale /
       # PgbackrestMetricsMissing alerts). Runs as root: the env file is
-      # root-only and root can traverse the postgres-owned repo dirs.
+      # root-only and root can traverse the postgres-owned repo dirs. Depuis
+      # pgBackRest 2.60, `info` refuse root (rc=31) : le script passe
+      # `--allow-root`, licite puisque `info` ne fait que lire.
       notify.services = [ "pgbackrest-metrics" ];
 
       systemd.services.pgbackrest-metrics = {

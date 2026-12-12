@@ -26,6 +26,22 @@ let
         inputs.agenix-rekey.nixosModules.default
       ];
 
+      # agenix-rekey copie chaque `secrets/rekeyed/<hôte>` dans le store via
+      # `builtins.path`. Ces copies ne sont référencées par aucune génération
+      # des hôtes qui n'ont pas été déployés depuis longtemps : un
+      # `nix-collect-garbage` les supprime, et `nix flake check` échoue alors
+      # sur `<hôte>-eval` (« path '…-sonicmaster' is not valid », puis
+      # « context with the different path »). On les épingle dans la closure :
+      # le chemin étant content-addressed (même NAR, même nom), c'est
+      # exactement celui que calcule agenix-rekey.
+      system.extraDependencies =
+        map (host: builtins.path { path = inputs.self + "/secrets/rekeyed/${host}"; })
+          (
+            builtins.filter (
+              name: (builtins.readDir (inputs.self + "/secrets/rekeyed")).${name} == "directory"
+            ) (builtins.attrNames (builtins.readDir (inputs.self + "/secrets/rekeyed")))
+          );
+
       # agenix only derives identityPaths from services.openssh.hostKeys when
       # sshd is enabled; hosts without sshd (sonicmaster) still get their host
       # keys generated (sshd-keygen is independent of enable) and need them to

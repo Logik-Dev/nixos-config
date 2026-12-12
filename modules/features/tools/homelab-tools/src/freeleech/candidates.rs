@@ -16,6 +16,9 @@ pub struct TorrentInfo {
     pub ratio: f64,
     pub added_on: i64,
     pub size: i64,
+    /// Chemin réel du contenu (fichier ou dossier) ; sert à retrouver les
+    /// doublons cross-seed qui pointent dedans avant purge.
+    pub content_path: String,
 }
 
 pub fn is_candidate(item: &Item, filters: &Filters, have: &HashSet<String>) -> bool {
@@ -177,6 +180,7 @@ mod tests {
             TorrentInfo {
                 hash: "old".into(),
                 name: "old".into(),
+                content_path: String::new(),
                 ratio: 0.0,
                 added_on: now - 31 * 86400,
                 size: 10,
@@ -184,6 +188,7 @@ mod tests {
             TorrentInfo {
                 hash: "ratio".into(),
                 name: "ratio".into(),
+                content_path: String::new(),
                 ratio: 3.0,
                 added_on: now,
                 size: 10,
@@ -191,6 +196,7 @@ mod tests {
             TorrentInfo {
                 hash: "young".into(),
                 name: "young".into(),
+                content_path: String::new(),
                 ratio: 2.99,
                 added_on: now - 29 * 86400,
                 size: 10,
@@ -198,6 +204,7 @@ mod tests {
             TorrentInfo {
                 hash: "exact".into(),
                 name: "exact".into(),
+                content_path: String::new(),
                 ratio: 0.0,
                 added_on: now - 30 * 86400,
                 size: 0,
@@ -212,6 +219,7 @@ mod tests {
         let info = vec![TorrentInfo {
             hash: "x".into(),
             name: "x".into(),
+            content_path: String::new(),
             ratio: 0.0,
             added_on: 1_000_000,
             size: 0,

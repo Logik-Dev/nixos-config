@@ -19,6 +19,9 @@ pub struct Settings {
     pub fresh_weight: f64,
     pub fresh_halflife_h: f64,
     pub save_path: String,
+    /// Répertoires des liens cross-seed : un contenu purgé qui est leur cible
+    /// doit aussi voir ses doublons supprimés (sinon liens morts → `error`).
+    pub cross_link_dirs: Vec<std::path::PathBuf>,
     pub allowed_prefixes: Vec<String>,
     pub storage_path: String,
     pub add_delay_ms: u64,
@@ -105,6 +108,20 @@ pub fn from_secret(
             .get("FARMER_SAVE_PATH")
             .cloned()
             .unwrap_or_else(|| "/mnt/storage/medias/downloads/freeleech".into()),
+        cross_link_dirs: env
+            .get("FARMER_CROSS_LINKS")
+            .map(|raw| {
+                raw.split(':')
+                    .filter(|s| !s.is_empty())
+                    .map(std::path::PathBuf::from)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|dirs| !dirs.is_empty())
+            .unwrap_or_else(|| {
+                crate::classique::config::DEFAULT_CROSS_LINKS
+                    .map(std::path::PathBuf::from)
+                    .to_vec()
+            }),
         allowed_prefixes,
         storage_path: "/mnt/storage".into(),
         add_delay_ms: 1000,
@@ -233,6 +250,13 @@ mod tests {
         assert_eq!(s.fresh_weight, 2.0);
         assert_eq!(s.fresh_halflife_h, 6.0);
         assert_eq!(s.save_path, "/mnt/storage/medias/downloads/freeleech");
+        assert_eq!(
+            s.cross_link_dirs,
+            vec![
+                std::path::PathBuf::from("/mnt/medias1/cross-seed-links"),
+                std::path::PathBuf::from("/mnt/medias2/cross-seed-links")
+            ]
+        );
         assert_eq!(s.allowed_prefixes, ["2", "3", "5", "7"]);
         assert_eq!(s.storage_path, "/mnt/storage");
         assert_eq!(s.add_delay_ms, 1000);
@@ -250,6 +274,7 @@ mod tests {
                 ("FARMER_CLEAN_RATIO", "3.0"),
                 ("FARMER_CLEAN_DAYS", "30"),
                 ("FARMER_SAVE_PATH", "/autre/chemin"),
+                ("FARMER_CROSS_LINKS", "/tmp/l1:/tmp/l2"),
                 ("FARMER_CAT_PREFIXES", "2,7"),
             ]),
             true,
@@ -261,6 +286,13 @@ mod tests {
         assert_eq!(s.clean_ratio, 3.0);
         assert_eq!(s.clean_days, 30.0);
         assert_eq!(s.save_path, "/autre/chemin");
+        assert_eq!(
+            s.cross_link_dirs,
+            vec![
+                std::path::PathBuf::from("/tmp/l1"),
+                std::path::PathBuf::from("/tmp/l2")
+            ]
+        );
         assert_eq!(s.allowed_prefixes, ["2", "7"]);
         assert!(s.dry_run);
     }

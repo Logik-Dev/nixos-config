@@ -122,11 +122,16 @@ fn run_adds_candidates_cleans_old_and_skips_known_hashes() {
     );
 
     let info = stub.requests_to("/api/v2/torrents/info");
-    assert_eq!(info.len(), 1);
-    assert_eq!(info[0].method, "POST");
+    assert_eq!(info.len(), 2, "freeleech + cross-seed-link");
+    let freeleech = info
+        .iter()
+        .find(|r| String::from_utf8_lossy(&r.body).contains("category=freeleech"))
+        .expect("requête freeleech");
+    assert_eq!(freeleech.method, "POST");
     assert!(
-        String::from_utf8_lossy(&info[0].body).contains("category=freeleech"),
-        "l'info doit filtrer sur la catégorie freeleech"
+        info.iter()
+            .any(|r| String::from_utf8_lossy(&r.body).contains("category=cross-seed-link")),
+        "la purge couplée interroge les doublons cross-seed"
     );
 
     let deletes = stub.requests_to("/api/v2/torrents/delete");
@@ -197,4 +202,71 @@ fn low_disk_space_skips_fetching_entirely() {
 
     assert!(stub.requests_to("/torznab").is_empty());
     assert!(stub.requests_to("/api/v2/torrents/add").is_empty());
+}
+
+/// Purge couplée : un doublon cross-seed dont le lien résout dans le contenu
+/// freeleech purgé doit partir avec lui (sinon symlink mort → `error`).
+#[test]
+fn cleanup_purges_cross_seed_duplicates_of_the_purged_content() {
+    let base = std::env::temp_dir().join(format!("homelab-fl-cs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let freeleech = base.join("freeleech/OLD");
+    let links = base.join("links");
+    std::fs::create_dir_all(&freeleech).unwrap();
+    std::fs::create_dir_all(links.join("OLD")).unwrap();
+    let episode = freeleech.join("E01.mkv");
+    std::fs::write(&episode, b"x").unwrap();
+    std::os::unix::fs::symlink(&episode, links.join("OLD/E01.mkv")).unwrap();
+
+    let now = 1_800_000_000i64;
+    let purged = freeleech.display().to_string();
+    let dup_cp = links.join("OLD").display().to_string();
+    let stub = Stub::start(move |req: &Request| {
+        let path = req.target.split('?').next().unwrap_or("");
+        let body = String::from_utf8_lossy(&req.body).into_owned();
+        match path {
+            "/api/v2/auth/login" => {
+                Response::ok("Ok.").with_header("Set-Cookie", "SID=abc123; HttpOnly")
+            }
+            "/api/v2/torrents/createCategory" => Response::ok(""),
+            "/api/v2/torrents/info" if body.contains("cross-seed-link") => {
+                Response::ok(format!(r#"[{{"hash":"DUP","content_path":"{dup_cp}"}}]"#))
+            }
+            "/api/v2/torrents/info" => Response::ok(format!(
+                r#"[{{"hash":"OLDCLEAN","name":"vieux","ratio":4.0,"added_on":{now},"size":1000,"content_path":"{purged}"}}]"#
+            )),
+            "/api/v2/torrents/delete" => Response::ok(""),
+            "/torznab" => Response::ok(
+                r#"<?xml version="1.0"?><rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel></channel></rss>"#,
+            ),
+            _ => Response {
+                status: 404,
+                headers: Vec::new(),
+                body: b"not found".to_vec(),
+            },
+        }
+    });
+
+    let mut settings = settings(&stub, false);
+    settings.cross_link_dirs = vec![links.clone()];
+    run(&settings).unwrap();
+
+    let deletes = stub.requests_to("/api/v2/torrents/delete");
+    assert_eq!(deletes.len(), 2, "doublon cross-seed + torrent freeleech");
+    let bodies: Vec<String> = deletes
+        .iter()
+        .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+        .collect();
+    assert!(
+        bodies
+            .iter()
+            .any(|b| b.contains("hashes=DUP") && b.contains("deleteFiles=true"))
+    );
+    assert!(
+        bodies
+            .iter()
+            .any(|b| b.contains("hashes=OLDCLEAN") && b.contains("deleteFiles=true"))
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
 }

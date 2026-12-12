@@ -135,8 +135,62 @@ pub fn parse_torrents(json: &str, now: i64) -> Result<Vec<TorrentInfo>, String> 
                 })
                 .unwrap_or(now),
             size: torrent.get("size").and_then(|v| v.as_i64()).unwrap_or(0),
+            content_path: torrent
+                .get("content_path")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
         })
         .collect())
+}
+
+/// Doublon cross-seed : seul le couple (hash, chemin du lien) est utile pour
+/// la purge couplée.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Duplicate {
+    pub hash: String,
+    pub content_path: String,
+}
+
+pub fn parse_duplicates(json: &str) -> Result<Vec<Duplicate>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("JSON qBittorrent invalide : {e}"))?;
+    let array = value
+        .as_array()
+        .ok_or("JSON qBittorrent inattendu (tableau attendu)")?;
+    Ok(array
+        .iter()
+        .map(|torrent| Duplicate {
+            hash: torrent
+                .get("hash")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            content_path: torrent
+                .get("content_path")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+        })
+        .collect())
+}
+
+/// Torrents de la catégorie `cross-seed-link` (doublons qui seedent via des
+/// symlinks vers la bibliothèque ou les downloads).
+pub fn cross_seed_duplicates(
+    agent: &Agent,
+    base: &str,
+    sid: &str,
+) -> Result<Vec<Duplicate>, String> {
+    let body = agent
+        .post(&format!("{base}/api/v2/torrents/info"))
+        .header("Cookie", sid)
+        .send_form([("category", "cross-seed-link")])
+        .map_err(|e| e.to_string())?
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    parse_duplicates(&body)
 }
 
 fn random_boundary() -> String {
@@ -197,6 +251,7 @@ mod tests {
             TorrentInfo {
                 hash: "AbCd".into(),
                 name: "un".into(),
+                content_path: String::new(),
                 ratio: 2.5,
                 added_on: 1000,
                 size: 42,
@@ -211,5 +266,22 @@ mod tests {
     fn torrents_json_rejects_non_array() {
         assert!(parse_torrents("{}", 0).is_err());
         assert!(parse_torrents("pas du json", 0).is_err());
+    }
+
+    #[test]
+    fn duplicates_json_keeps_hash_and_content_path() {
+        let json = r#"[
+            {"hash":"aa","content_path":"/mnt/medias1/cross-seed-links/X"},
+            {"hash":"bb"}
+        ]"#;
+        let dups = parse_duplicates(json).unwrap();
+        assert_eq!(
+            dups[0],
+            Duplicate {
+                hash: "aa".into(),
+                content_path: "/mnt/medias1/cross-seed-links/X".into(),
+            }
+        );
+        assert_eq!(dups[1].content_path, "");
     }
 }

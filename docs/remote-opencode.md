@@ -24,6 +24,26 @@ iPhone (Tailscale)
   `~/.local/share/opencode/` sur hyper. Le TUI local peut s'y attacher avec
   `opencode --server http://127.0.0.1:4096` (même mot de passe).
 
+## Redéploiement sans couper la session
+
+L'agent tourne dans le cgroup de `opencode-remote` : redémarrer ce service
+tue la session en cours (et la commande `homelab-deploy` elle-même). L'unité
+pose donc `restartIfChanged = false` et `stopIfChanged = false` (même idiome
+que `systemd-logind`) : **un `nixos-rebuild switch` ne la redémarre jamais**,
+même quand le binaire opencode, le `PATH` ou `ExecStartPre` changent.
+
+Conséquence : une mise à jour du serveur ne s'applique qu'au prochain
+redémarrage explicite (`sudo systemctl restart opencode-remote`) ou au reboot.
+L'état est persisté dans `opencode.db` : après reconnexion de l'app la
+conversation reprend, seul le tour interrompu est perdu — redémarrer hors
+d'une session.
+
+Le `PATH` de l'unité met `/run/wrappers/bin` en tête (sinon `sudo` résout le
+binaire non-setuid de `sw/bin` et échoue). `ExecStartPre` exécute
+`opencode --version` : un artefact mal patchelfé échoue avant l'état actif,
+donc `StartLimitBurst` s'applique vraiment (le 12/12, un crash-loop a fait 56
+redémarrages en 5 min sans être coupé).
+
 ## Mise en route
 
 1. Installer l'app OpenCode (App Store / Play Store).

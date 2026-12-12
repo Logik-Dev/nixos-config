@@ -45,6 +45,16 @@ pub fn hits(cpath: &Path, targets: &[PathBuf], storage_root: &Path, branches: &[
 /// `find "$dir" -type l -exec readlink -f` récursif ; cibles irrésolues
 /// (liens morts) ignorées, dossiers absents sautés.
 pub fn collect_targets(link_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    collect_links(link_dirs)
+        .into_iter()
+        .map(|(_, target)| target)
+        .collect()
+}
+
+/// Comme `collect_targets`, mais conserve le chemin du lien : nécessaire pour
+/// retrouver le torrent cross-seed qui possède le lien (purge couplée du
+/// farmer freeleech).
+pub fn collect_links(link_dirs: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
     let mut out = Vec::new();
     for dir in link_dirs {
         walk(dir, &mut out);
@@ -52,7 +62,7 @@ pub fn collect_targets(link_dirs: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+fn walk(dir: &Path, out: &mut Vec<(PathBuf, PathBuf)>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -63,7 +73,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         };
         if file_type.is_symlink() {
             if let Ok(target) = fs::canonicalize(&path) {
-                out.push(target);
+                out.push((path, target));
             }
         } else if file_type.is_dir() {
             walk(&path, out);

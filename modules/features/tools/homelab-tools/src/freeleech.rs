@@ -1,5 +1,6 @@
 pub mod candidates;
 pub mod config;
+pub mod cross_seed;
 pub mod parse;
 pub mod qbt;
 pub mod score;
@@ -8,6 +9,7 @@ use candidates::Filters;
 use config::Settings;
 use qbt::AddError;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CATEGORY: &str = "freeleech";
@@ -58,8 +60,22 @@ pub fn run(settings: &Settings) -> Result<(), String> {
     let mut have: HashSet<String> = info.iter().map(|t| t.hash.to_lowercase()).collect();
     let mut total: i64 = info.iter().map(|t| t.size).sum();
 
-    for index in candidates::cleanup_indexes(&info, now, settings.clean_ratio, settings.clean_days)
-    {
+    let cleanup =
+        candidates::cleanup_indexes(&info, now, settings.clean_ratio, settings.clean_days);
+
+    // Purge couplée : un contenu freeleech peut être la cible de liens
+    // cross-seed. Supprimer la source sans ses doublons laisse des symlinks
+    // morts → torrents en `error` (vécu le 2026-12-12 : 4 doublons C411).
+    let (links, dups) = if cleanup.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            crate::classique::cross_seed::collect_links(&settings.cross_link_dirs),
+            qbt::cross_seed_duplicates(&agent, &settings.qbt_base, &sid)?,
+        )
+    };
+
+    for index in cleanup {
         let torrent = &info[index];
         let days = (now - torrent.added_on) as f64 / 86400.0;
         log(&format!(
@@ -68,6 +84,22 @@ pub fn run(settings: &Settings) -> Result<(), String> {
             torrent.ratio,
             days
         ));
+
+        let dup_hashes =
+            cross_seed::duplicates_for(Path::new(&torrent.content_path), &links, &dups);
+        if !dup_hashes.is_empty() {
+            log(&format!(
+                "cleanup cross-seed: {} doublon(s) pour {}",
+                dup_hashes.len(),
+                truncate(&torrent.name, 60)
+            ));
+            if !settings.dry_run {
+                for hash in &dup_hashes {
+                    qbt::delete_torrents(&agent, &settings.qbt_base, &sid, hash)?;
+                }
+            }
+        }
+
         if !settings.dry_run {
             qbt::delete_torrents(&agent, &settings.qbt_base, &sid, &torrent.hash)?;
         }

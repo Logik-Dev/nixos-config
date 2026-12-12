@@ -31,22 +31,29 @@
       # de syntaxe n'échouait qu'à l'exécution dans une unité systemd sur
       # hyper (cf. `docs/nixvim-sur-m4-plan.md` §05). Le script de métriques
       # est en plus testé sur son contrat (golden `.prom`, échec restic → 0).
-      nuFiles = lib.filter (lib.hasSuffix ".nu") (lib.filesystem.listFilesRecursive ../../modules);
-
       nuCheck =
         pkgs.runCommand "nu-check"
           {
-            nativeBuildInputs = [ pkgs.nushell ];
+            nativeBuildInputs = [
+              pkgs.nushell
+              pkgs.findutils
+            ];
+            # Le source est un *path* (entrée réelle de la dérivation). La
+            # liste calculée à l'éval (`escapeShellArg (toString f)`) perdait
+            # le contexte : la dérivation ne déclarait aucune entrée .nu et
+            # échouait en « File not found » dès qu'on la construisait — le
+            # `--no-build` ne le voyait pas. Même périmètre (arbre git).
+            nuSrc = ../../modules;
           }
           ''
             export HOME=$TMPDIR
             fail=0
-            for f in ${lib.concatMapStringsSep " " (f: lib.escapeShellArg (toString f)) nuFiles}; do
+            while IFS= read -r f; do
               if ! nu --no-config-file --commands "nu-check --debug $f"; then
                 echo "nu-check: échec pour $f" >&2
                 fail=1
               fi
-            done
+            done < <(find "$nuSrc" -type f -name '*.nu')
             [ "$fail" = 0 ]
             touch $out
           '';

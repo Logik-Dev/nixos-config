@@ -10,7 +10,10 @@
 # `PGBACKREST_METRICS_DIR` n'est qu'un seam de test : l'unité laisse le défaut.
 let dir = $env.PGBACKREST_METRICS_DIR? | default "/var/lib/node-exporter-textfile"
 let file = $"($dir)/pgbackrest.prom"
-let pgb = (^pgbackrest --stanza=default info --output=json | complete)
+# L'unité tourne en root (env file root-only, traversée des dépôts postgres).
+# pgBackRest ≥ 2.60 refuse `info` en root (rc=31) : `--allow-root` est licite
+# pour cette commande en lecture seule.
+let pgb = (^pgbackrest --stanza=default --allow-root info --output=json | complete)
 if $pgb.exit_code != 0 {
     error make {
         msg: $"pgbackrest info a échoué rc=($pgb.exit_code): ($pgb.stderr | str trim)"

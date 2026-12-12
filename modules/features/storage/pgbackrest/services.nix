@@ -50,12 +50,24 @@ let
         after = [
           "postgresql.service"
           "network-online.target"
+          # MagicDNS (100.100.100.100) n'est résolu qu'une fois tailscaled
+          # connecté : au boot, stanza-create partait avant et échouait en
+          # « Temporary failure in name resolution » (rc=49, ntfy à chaque
+          # reboot). L'ordre réduit la fenêtre, le retry couvre le reste.
+          "tailscaled.service"
         ];
         wants = [ "network-online.target" ];
-        unitConfig.RequiresMountsFor = [ "/mnt/usb" ];
+        unitConfig = {
+          RequiresMountsFor = [ "/mnt/usb" ];
+          StartLimitIntervalSec = 3600;
+          StartLimitBurst = 5;
+        };
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
+          # DNS transitoire au boot : réessayer plutôt que notifier un échec.
+          Restart = "on-failure";
+          RestartSec = "30s";
           User = "postgres";
           Group = "postgres";
           EnvironmentFile = config.age.secrets."pgbackrest.env".path;

@@ -13,7 +13,13 @@ _: {
       # l'agent doit pouvoir lancer sudo, homelab-deploy et nixos-rebuild, qui
       # écrivent hors du home. Le périmètre de sécurité est donc le compte
       # logikdev + les approbations de l'app, pas le bac à sable systemd.
-      servicePath = "/home/logikdev/.nix-profile/bin:/run/current-system/sw/bin:/run/wrappers/bin";
+      # `/run/wrappers/bin` en tête : le service héberge l'agent, qui lance
+      # `sudo` (homelab-deploy, systemctl). Le `sudo` de
+      # `/run/current-system/sw/bin` est un lien vers le binaire non-setuid de
+      # sudo 1.9 et échoue (« doit être la propriété du uid 0 ») ; seul le
+      # wrapper setuid de /run/wrappers fonctionne, et l'ordre du PATH décide
+      # lequel est résolu.
+      servicePath = "/run/wrappers/bin:/home/logikdev/.nix-profile/bin:/run/current-system/sw/bin";
 
       startScript = pkgs.writeShellScript "opencode-remote-start" ''
         set -eu
@@ -59,6 +65,17 @@ _: {
           wants = [ "network-online.target" ];
           wantedBy = [ "multi-user.target" ];
 
+          # Le serveur héberge les sessions de l'agent — et l'agent est un
+          # enfant du service, donc de son cgroup. Un switch qui le
+          # redémarrerait tuerait la session en cours, y compris la commande
+          # de déploiement en train de tourner. Même idiome que
+          # systemd-logind : ni stop ni restart sur changement de
+          # configuration. Le nouveau binaire et la nouvelle unit prennent
+          # effet au prochain redémarrage explicite
+          # (`sudo systemctl restart opencode-remote`) ou au reboot.
+          restartIfChanged = false;
+          stopIfChanged = false;
+
           unitConfig = {
             AssertPathExists = cfg.workspace;
             # StartLimit* vit dans [Unit], pas [Service] : y mettre dans
@@ -79,10 +96,22 @@ _: {
               "LOGNAME=logikdev"
               "PATH=${servicePath}"
               "OPENCODE_DISABLE_AUTOUPDATE=true"
+              # `homelab-deploy`/`nh` lisent NH_OS_FLAKE ; le service n'hérite
+              # pas des variables de session home-manager, donc `nh os switch`
+              # échouait en « no flake found ». Le workspace EST le flake.
+              "NH_OS_FLAKE=${cfg.workspace}"
             ];
 
             LoadCredential = "server-password:${cfg.passwordFile}";
             ExecStart = startScript;
+
+            # Préflight : l'artefact opencode est lié dynamiquement. S'il n'a
+            # pas été patchelfé, `--version` échoue *avant* que le serveur
+            # n'atteigne l'état actif, donc le rate-limiter compte l'échec.
+            # Sans ça, un crash-loop en Type=simple repasse actif à chaque
+            # tentative, remet StartLimit à zéro et n'est jamais coupé (vécu
+            # le 12/12 : 56 redémarrages en 5 min malgré StartLimitBurst=10).
+            ExecStartPre = "${lib.getExe pkgs.opencode} --version";
 
             # Pas de ProtectSystem/NoNewPrivileges : sudo et nixos-rebuild sont
             # des enfants de ce service et doivent pouvoir écrire /etc et /nix.
