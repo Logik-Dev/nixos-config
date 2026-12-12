@@ -38,6 +38,11 @@ existants (des appareils sont déjà `tagged-devices`, ex. iPhone/Android).
     },
     {
       "action": "accept",
+      "src": ["tag:client"],
+      "dst": ["hyper:443"]
+    },
+    {
+      "action": "accept",
       "src": ["autogroup:member"],
       "dst": ["192.168.10.0/24:*", "192.168.21.0/24:*"]
     }
@@ -49,9 +54,14 @@ existants (des appareils sont déjà `tagged-devices`, ex. iPhone/Android).
 Notes :
 
 - `ssh: []` désactive explicitement Tailscale SSH pour tout le monde.
-- La 2ᵉ règle autorise les membres à joindre le LAN/IoT **via** hyper (subnet
-  router). Retirer/adapter si l'on veut cloisonner (par ex. IoT réservé à
-  `tag:server`).
+- La règle `tag:client → hyper:443` ouvre **Tailscale Serve** (OpenCode
+  distant, app iPhone) aux appareils taggés (`tagged-devices`, ex. iPhone).
+  `autogroup:member` ne couvre pas les appareils taggés : adapter le tag
+  (`tag:client` ici) à celui de l'iPhone dans la console. La même règle pour
+  `m4:443` si l'on ajoute plus tard un profil m4 dans l'app.
+- La règle suivante autorise les membres à joindre le LAN/IoT **via** hyper
+  (subnet router). Retirer/adapter si l'on veut cloisonner (par ex. IoT réservé
+  à `tag:server`).
 - Les nœuds eux-mêmes ne sont pas ouverts hors des destinations listées : le
   trafic inter-nœuds direct (hors routes) reste régi par ces règles.
 - La supervision du routeur (`RouterTailscaleOffline`) lit `tailscale status`
@@ -74,3 +84,5 @@ Notes :
 ## Historique
 
 - 2026-09-26 : `--ssh` retiré de hyper, politique ci-dessus (audit SEC-11).
+- 2026-12-12 : règle `tag:client → hyper:443` pour Tailscale Serve / OpenCode
+  distant (app iPhone).

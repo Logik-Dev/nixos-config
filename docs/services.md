@@ -37,6 +37,11 @@ par défaut). URL = `https://<nom>.hyper.logikdev.fr`.
 Hors glossaire (non catégorisés) : `auth` (portail Authelia 9091) et `home`
 (Glance 3004) — exclus du dashboard.
 
+Hors Traefik : **OpenCode distant** (`opencode-remote.service`, loopback `:4096`
+exposé uniquement au tailnet par Tailscale Serve sur
+`https://hyper.bream-toad.ts.net`) — voir
+[remote-opencode.md](remote-opencode.md).
+
 Stack livres : **Bindery** (containeur podman ; acquisition/renommage via Prowlarr +
 qBittorrent existant) dépose ses imports dans
 `/mnt/storage/medias/{books,audiobooks}`, servis par **Audiobookshelf** (audiobooks +

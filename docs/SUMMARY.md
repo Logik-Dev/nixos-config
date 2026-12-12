@@ -25,6 +25,7 @@
 - [Restore drill — vérification & restauration des backups](restore-drill.md)
 - [Ajouter un hôte](add-host.md)
 - [ACL Tailscale — versionner et appliquer](tailscale-acl.md)
+- [OpenCode distant (iPhone) — serveur hyper + app officielle](remote-opencode.md)
 - [EdgeRouter X — accès, Tailscale et dépannage](edgerouter.md)
 
 # Plans & historique

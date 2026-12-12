@@ -5,24 +5,27 @@ let
   # recalculer un hash bun install. On prend plutôt l'artefact binaire officiel
   # publié par opencode (le même que le script `curl | bash`), ce qui rend le
   # maintien trivial : version + hashes ci-dessous.
-  version = "1.18.32";
+  #
+  # 2.5.1 est la version qui parle l'API V2 attendue par l'app iPhone officielle
+  # (et par `session import --directory`, utile pour transplanter une session).
+  version = "2.5.1";
 
   assets = {
     aarch64-darwin = {
       file = "opencode-darwin-arm64.zip";
-      hash = "sha256-+mQ/k0AcE1CNjVE3gOVM6cwBID1QERS+m4jWJAi4EB8=";
+      hash = "sha256-8kuxfHF2qQZIJ7UJjZU1g67U34mwFDKumav+PmBo5co=";
     };
     x86_64-darwin = {
       file = "opencode-darwin-x64.zip";
-      hash = "sha256-okvxBJk4L4hV4Z0qCBuGg+SrmcfCr/sy3ImxfIoAzNY=";
+      hash = "sha256-78DwhckYMMHeJskCKx4PTmIGlaZvD/TcYHCvoCNtFKI=";
     };
     x86_64-linux = {
       file = "opencode-linux-x64.tar.gz";
-      hash = "sha256-MEbgQE/cYPuAMH56R4JLoHR3NkF4pNCbqoVISW3W1Ds=";
+      hash = "sha256-RPufs95hHJjqQqH1tfwBaVIET2mvr9OSuG+Ge2QpHe8=";
     };
     aarch64-linux = {
       file = "opencode-linux-arm64.tar.gz";
-      hash = "sha256-VoRht9TYwZhlyX6aEQLmEwScYDnQH+dyFU3oc8GGWEA=";
+      hash = "sha256-avwblTEnOBUYCCYi4ziuxT1PEfSEDZnDEj47iEXyM3I=";
     };
   };
 
@@ -33,6 +36,7 @@ let
         assets.${pkgs.stdenv.hostPlatform.system}
           or (throw "opencode: unsupported system ${pkgs.stdenv.hostPlatform.system}");
       isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+      isLinux = pkgs.stdenv.hostPlatform.isLinux;
     in
     pkgs.stdenvNoCC.mkDerivation (_finalAttrs: {
       pname = "opencode";
@@ -48,7 +52,18 @@ let
       ]
       ++ lib.optionals isDarwin [ pkgs.unzip ]
       # `codesign` a besoin de codesign_allocate.
-      ++ lib.optionals isDarwin [ pkgs.darwin.sigtool ];
+      ++ lib.optionals isDarwin [ pkgs.darwin.sigtool ]
+      # L'artefact Linux publié par opencode est lié dynamiquement à un
+      # interpréteur générique ; sans autoPatchelf, NixOS refuse de l'exécuter
+      # (« Could not start dynamically linked executable »). Le paquet nixpkgs
+      # compile depuis les sources pour éviter ça ; ici on patche le binaire.
+      ++ lib.optionals isLinux [ pkgs.autoPatchelfHook ];
+
+      buildInputs = lib.optionals isLinux [
+        pkgs.stdenv.cc.cc.lib
+        pkgs.zlib
+        pkgs.openssl
+      ];
 
       dontConfigure = true;
       dontBuild = true;
@@ -101,16 +116,28 @@ let
   };
 in
 {
+  # Paquet flake pour les home-manager qui n'héritent pas des paquets système
+  # (`useGlobalPkgs = false`, cas de hyper). Le nom `opencode` correspond à
+  # l'attribut de l'overlay : les deux pointent la même version 2.5.1.
+  perSystem =
+    { pkgs, ... }:
+    {
+      packages.opencode = opencodeBin pkgs;
+    };
+
   flake.modules = {
     nixos.common.imports = [ applyOverlay ];
     darwin.common.imports = [ applyOverlay ];
 
     homeManager.opencode =
-      { lib, pkgs, ... }:
+      { lib, ... }:
       {
+        # Le paquet reste le défaut (`pkgs.opencode`, alimenté par l'overlay
+        # v2.5.1). hyper, dont le home-manager n'utilise pas les paquets
+        # système (`useGlobalPkgs = false`), surcharge avec le paquet flake
+        # `opencode` (cf. hosts/hyper/home.nix).
         programs.opencode = {
           enable = true;
-          package = pkgs.opencode;
 
           settings = {
             # Modèle par défaut (build) : DeepSeek V4.1 Flash.
@@ -155,13 +182,40 @@ in
                 variant = "high";
               };
 
-              # EDITOR : invocation depuis l'éditeur (opencode-nvim), en lecture
-              # seule. `permission.edit` est globalement `allow` et un keymap est
-              # une frappe, pas une supervision : l'agent par défaut du serveur
-              # lancé par l'éditeur ne doit jamais être `build`. Même profil que
-              # reviewer/synth (bash compris : un `tee` suffirait à écrire).
+              # OPS : maintenance distante de hyper depuis l'app iPhone.
+              # Les approbations viennent du bloc `permission` global ; ce
+              # prompt ne fait que cadrer le contexte et le workflow de deploy.
+              # `default_agent = "ops"` est posé par hosts/hyper/home.nix.
+              ops = {
+                description = "Maintenance de hyper à distance, avec approbations.";
+                mode = "primary";
+                model = "opencode-go/deepseek-v4.1-flash";
+                variant = "high";
+                prompt = ''
+                  Tu opères le serveur hyper à distance depuis l'app OpenCode.
+
+                  - Travaille dans /home/logikdev/Homelab/Nixos.
+                  - Lis AGENTS.md et respecte ses conventions (jj/git, treefmt,
+                    checks de doc, pièges restic/pgBackRest).
+                  - Planifie d'abord ; n'édite qu'après avoir compris l'état.
+                  - Avant un deploy, vérifie `systemctl --failed` et les timers
+                    restic/pgBackRest ; évite la fenêtre des backups.
+                  - Utilise `homelab-deploy` (qui lance `nix flake check`) plutôt
+                    que `nixos-rebuild` directement. Un nouvel objet .nix doit
+                    être `git add`-é avant le check/deploy.
+                  - Ne touche pas aux secrets. Ne commit/push que si on te le
+                    demande explicitement.
+                  - Pour sudo, deploy, restart, rm ou push : explique la commande
+                    et attends l'approbation dans l'app.
+                '';
+              };
+
+              # EDITOR : profil lecture seule conservé pour un usage manuel
+              # (`opencode --agent editor`). nixvim ne lance plus opencode
+              # depuis le lot « app iPhone » (le plugin opencode.nvim est
+              # v1-only). Même profil que reviewer/synth (bash compris).
               editor = {
-                description = "Invocation depuis l'éditeur, lecture seule. Aucune modification.";
+                description = "Profil lecture seule (inspection, plan). Aucune modification.";
                 model = "opencode-go/deepseek-v4.1-flash";
                 variant = "low";
                 tools = {
@@ -222,6 +276,11 @@ in
             # L'agent PROPOSE le message conventionnel (cf. AGENTS.md), il ne
             # committe pas. OpenCode applique la dernière règle qui matche, donc
             # le catch-all "*" doit précéder les règles spécifiques (DAG).
+            #
+            # Les règles d'administration (sudo, deploy, restart, purge) sont
+            # globales : l'agent `ops` de hyper les hérite, et les sessions m4
+            # en profitent aussi. Les commandes disque destructrices sont
+            # refusées, pas seulement demandées.
             permission = {
               edit = "allow";
               bash = {
@@ -229,16 +288,86 @@ in
                   "jj describe*"
                   "jj commit*"
                   "jj squash*"
+                  "jj abandon*"
+                  "jj git push*"
                   "git commit*"
                   "git push*"
+                  "git reset --hard*"
+                  "git clean*"
                   "rm *"
+                  "sudo *"
+                  "nh *"
+                  "nixos-rebuild *"
+                  "darwin-rebuild *"
+                  "home-manager *"
+                  "homelab-deploy *"
+                  "systemctl restart *"
+                  "systemctl stop *"
+                  "systemctl start *"
+                  "systemctl enable *"
+                  "systemctl disable *"
+                  "systemctl reload *"
+                  "systemctl daemon-reload"
+                  "systemctl mask *"
+                  "systemctl unmask *"
+                  "podman *"
+                  "docker *"
+                  "nix-collect-garbage *"
+                  "nix-store --delete *"
+                  "reboot"
+                  "poweroff"
+                  "shutdown"
+                  "mkfs*"
+                  "wipefs*"
+                  "parted*"
+                  "fdisk*"
+                  "sgdisk*"
+                  "zpool destroy*"
+                  "zfs destroy*"
+                  "dd if=*of=/dev/*"
+                  "cryptsetup*"
                 ] "allow";
                 "jj describe*" = "ask";
                 "jj commit*" = "ask";
                 "jj squash*" = "ask";
+                "jj abandon*" = "ask";
+                "jj git push*" = "ask";
                 "git commit*" = "ask";
                 "git push*" = "ask";
+                "git reset --hard*" = "ask";
+                "git clean*" = "ask";
                 "rm *" = "ask";
+                "sudo *" = "ask";
+                "nh *" = "ask";
+                "nixos-rebuild *" = "ask";
+                "darwin-rebuild *" = "ask";
+                "home-manager *" = "ask";
+                "homelab-deploy *" = "ask";
+                "systemctl restart *" = "ask";
+                "systemctl stop *" = "ask";
+                "systemctl start *" = "ask";
+                "systemctl enable *" = "ask";
+                "systemctl disable *" = "ask";
+                "systemctl reload *" = "ask";
+                "systemctl daemon-reload" = "ask";
+                "systemctl mask *" = "ask";
+                "systemctl unmask *" = "ask";
+                "podman *" = "ask";
+                "docker *" = "ask";
+                "nix-collect-garbage *" = "ask";
+                "nix-store --delete *" = "ask";
+                "reboot" = "ask";
+                "poweroff" = "ask";
+                "shutdown" = "ask";
+                "mkfs*" = "deny";
+                "wipefs*" = "deny";
+                "parted*" = "deny";
+                "fdisk*" = "deny";
+                "sgdisk*" = "deny";
+                "zpool destroy*" = "deny";
+                "zfs destroy*" = "deny";
+                "dd if=*of=/dev/*" = "deny";
+                "cryptsetup*" = "deny";
               };
             };
           };

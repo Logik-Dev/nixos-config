@@ -43,6 +43,7 @@ let
       cgroup-pressure
       nvidia
       ollama
+      opencode-remote
       paperless
       pgbackrest
       postgres
@@ -87,6 +88,10 @@ let
           (inputs.self + "/secrets/id_ed25519.pub")
         ];
       }
+      # Serveur OpenCode distant pour l'app iPhone. Le mot de passe vient du
+      # secret agenix `opencode-server-password` (LoadCredential) ; Tailscale
+      # Serve expose le loopback sur https://hyper.bream-toad.ts.net.
+      { opencode.remote.enable = true; }
       # host-specific musique : import auto de la file (WP5). Un faux positif
       # se corrige via `beet-classique remove -d` (M16).
       { musique.autoImport = true; }

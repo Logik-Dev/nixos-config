@@ -36,7 +36,7 @@ let
             folds.open = true;
           };
 
-          # Requis par opencode-nvim, remplace dressing.
+          # Remplace dressing (prompts de pickers/select).
           input.enabled = true;
 
           # Principe 2 : le scope actif est mis en valeur, pas seulement les
