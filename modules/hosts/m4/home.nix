@@ -9,6 +9,7 @@ let
       desktop
       dev
       dev-rust
+      dictation
       gmail-cleanup
       multi-agent-plan
       musique
