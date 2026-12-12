@@ -63,19 +63,11 @@ in
               };
             };
             folders = {
-              # Repo Mac <-> hyper. ID figé (oouz4-6lgje) : le modifier ferait
-              # supprimer l'ancien folder (overrideFolders) et casserait la
-              # synchro existante des deux côtés. paperless-consume est déclaré
-              # dans home/paperless.nix et fusionne ici.
-              nixos = {
-                id = "oouz4-6lgje";
-                label = "Nixos";
-                path = "/home/logikdev/Homelab/Nixos";
-                devices = [
-                  "hyper"
-                  "m4"
-                ];
-              };
+              # Le folder `nixos` (« Repo Mac <-> hyper ») a été retiré le
+              # 2026-12-12 : le transport du dépôt est git (clone indépendant
+              # par hôte + deploy key), plus Syncthing. `overrideFolders = true`
+              # supprime le folder au prochain switch sans toucher aux fichiers.
+              # `paperless-consume` reste déclaré dans home/paperless.nix.
             };
           };
         };

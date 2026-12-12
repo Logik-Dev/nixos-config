@@ -18,6 +18,22 @@ let
             programs.opencode.settings.default_agent = "ops";
           }
         )
+        # Routage git de hyper : seul cet hôte a la deploy key repo-scoped.
+        # m4 et sonicmaster n'ont pas de `github-deploy-key` — l'alias et le
+        # `insteadOf` restent donc locaux à hyper.
+        {
+          programs.ssh.settings."github-nixos" = {
+            hostname = "github.com";
+            user = "git";
+            identityFile = "/run/agenix/github-deploy-key";
+            identitiesOnly = true;
+            # hyper n'a pas de known_hosts pré-rempli et `opencode-remote`
+            # tourne sans TTY.
+            StrictHostKeyChecking = "accept-new";
+          };
+          programs.git.settings.url."git@github-nixos:Logik-Dev/nixos-config".insteadOf =
+            "git@github.com:Logik-Dev/nixos-config";
+        }
       ];
   };
 

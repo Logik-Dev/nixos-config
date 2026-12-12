@@ -51,6 +51,7 @@ let
       prometheus
       qbittorrent
       rankoder
+      repo-sync
       restic
       restoreDrill
       router-tailscale
@@ -87,6 +88,22 @@ let
           (inputs.self + "/secrets/m4.pub")
           (inputs.self + "/secrets/id_ed25519.pub")
         ];
+      }
+      # Clés git dédiées à hyper : deploy key (push du dépôt) et clé de
+      # signature (commits vérifiés). Lues par `git`/`jj` en logikdev.
+      {
+        age.secrets."github-deploy-key" = {
+          owner = "logikdev";
+          mode = "0400";
+        };
+        age.secrets."github-signing-key" = {
+          owner = "logikdev";
+          mode = "0400";
+        };
+        # Le clone d'hyper se met à jour tout seul (lab-doc lit docs/ par
+        # chemin). Fetch toutes les 10 min ; rebase seulement si la working
+        # copy est vide, pour ne pas concurrencer une session opencode.
+        homelab.repoSync.enable = true;
       }
       # Serveur OpenCode distant pour l'app iPhone. Le mot de passe vient du
       # secret agenix `opencode-server-password` (LoadCredential) ; Tailscale

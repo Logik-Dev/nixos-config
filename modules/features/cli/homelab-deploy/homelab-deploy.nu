@@ -16,6 +16,7 @@
 def main [
   host?: string@hosts # hôte cible ; par défaut la machine locale
   --skip-check        # sauter le `nix flake check` préalable
+  --skip-sync         # ne pas fetch/rebase le clone avant le déploiement
   --nom               # garder nix-output-monitor (TTY interactif seulement)
   --dry               # afficher la commande `nh` sans rien exécuter
   --force             # passer outre un build déjà en cours sur la cible
@@ -51,6 +52,7 @@ def main [
         return
     }
 
+    if not $skip_sync { sync-repo $flake }
     if not $skip_check { ^nix flake check $flake }
 
     try {
@@ -108,6 +110,52 @@ def remote-builds [host: string] {
         let f = $l | split row --regex '\s+'
         { pid: $f.0, age: ($f.1 | into int) }
       }
+}
+
+# Met le clone à jour avant de construire. `jj git fetch` est en lecture ; le
+# rebase n'a lieu que si la working copy est vide, pour ne jamais déplacer du
+# travail en cours.
+def sync-repo [flake: string] {
+    # Chaque hôte a son clone : un fetch avant de construire évite de déployer
+    # un état en retard sur origin. Le rebase est conditionnel — une working
+    # copy non vide signifie qu'une session écrit, on ne la déplace pas.
+    if not ($flake | path join ".jj" | path exists) { return }
+
+    let fetch = (^jj --repository $flake git fetch | complete)
+    if $fetch.exit_code != 0 {
+        print -e "jj git fetch a échoué : clone non synchronisé (réseau ou deploy key ?)."
+        print -e ($fetch.stderr | str trim)
+        return
+    }
+
+    let log = (
+        ^jj --repository $flake log -r "@-..main@origin" --no-graph \
+            -T 'commit_id.short() ++ "\n"' | complete
+    )
+    let behind = (
+        $log.stdout
+        | lines
+        | where {|l| $l | is-not-empty }
+        | length
+    )
+    if $behind == 0 { return }
+
+    let empty = (
+        ^jj --repository $flake log -r @ --no-graph -T "empty" \
+            | complete | get stdout | str trim
+    )
+    if $empty != "true" {
+        print -e $"clone en retard de ($behind) commit(s) et working copy non vide : pas de rebase automatique."
+        return
+    }
+
+    let rebase = (^jj --repository $flake rebase -d "main@origin" | complete)
+    if $rebase.exit_code != 0 {
+        print -e "jj rebase a échoué : le clone reste en retard (conflit ?)."
+        print -e ($rebase.stderr | str trim)
+        return
+    }
+    print $"clone mis à jour : ($behind) commit(s) intégré(s) depuis origin."
 }
 
 # Racine du dépôt. `nix flake check` résout son argument depuis le répertoire

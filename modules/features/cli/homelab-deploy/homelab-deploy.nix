@@ -27,6 +27,10 @@ let
         (pkgs.lib.makeBinPath [
           pkgs.nh
           pkgs.nix
+          # Synchronisation du clone avant le check (fetch + rebase seulement
+          # si la working copy est vide). `git` est requis par jj.
+          pkgs.jujutsu
+          pkgs.git
         ])
         "--set"
         "HOMELAB_DARWIN_HOSTS"

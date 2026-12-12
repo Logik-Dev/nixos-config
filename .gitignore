@@ -16,3 +16,6 @@ __pycache__/
 target/
 book/
 .obsidian/
+
+# jj workspaces (isolation des plans/agents)
+.worktrees/
