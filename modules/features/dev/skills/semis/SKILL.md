@@ -56,14 +56,27 @@ dans la spec. La fiche fait ensuite autorité (skill `ddd`).
 attendre l'approbation, puis :
 
 ```bash
-nix run . -- ticket --spec S-nnnn --titre "…" [--depends T-nnnn]
+nix run . -- ticket --spec S-nnnn --titre "…" [--type bug|evolution|tache] [--depends T-nnnn]
 nix run . -- link T-nnnn --commit <sha>
 nix run . -- status T-nnnn fait
+nix run . -- release S-nnnn        # quand plus rien n'est ouvert
 ```
+
+Après la livraison :
+
+- un **bug** ou une **évolution** constatés → ticket typé sur la même spec
+  (`--type bug|evolution`), jamais une nouvelle spec ; la spec repasse
+  `en-cours` toute seule ;
+- plus rien d'ouvert → `release S-nnnn` inscrit la livraison et clôt le cycle ;
+- un **besoin qui change de sens** → `new "<titre>" --suite-de I-nnnn`, puis
+  maturation complète ; l'ancienne spec reste livrée, jamais réécrite ;
+- `en-cours` et `livree` ne se posent jamais à la main (`status` les refuse) ;
+  un ticket livré est figé, on corrige par un nouveau ticket.
 
 ## Règles
 
-- Ne jamais éditer `statut`, `spec`, `idee`, `tickets`, `commits` à la main.
+- Ne jamais éditer `statut`, `spec`, `idee`, `tickets`, `releases`, `commits`
+  ni `suite_de` à la main.
 - Une commande mutante exige une working copy propre : committer le travail en
   cours avant.
 - **Push seulement sur demande explicite** ; signaler les commits locaux non

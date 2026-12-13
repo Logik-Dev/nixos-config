@@ -227,7 +227,11 @@ in
                   - Promotion : `nix run . -- promote <I-id>` crée le fichier de
                     spec ; écrire la prose dedans, ne jamais créer ce fichier.
                   - Statuts et liens uniquement via la CLI (`status`, `promote`,
-                    `ticket`, `link`) ; ne jamais éditer le frontmatter à la main.
+                    `ticket`, `link`, `release`) ; ne jamais éditer le frontmatter à la main.
+                  - Après exécution : `status <T-id> fait` puis `release <S-id>` quand
+                    plus rien n'est ouvert. `en-cours` et `livree` sont déduits, jamais posés.
+                  - Bug ou évolution après livraison : ticket `--type` sur la même spec ;
+                    besoin changé : `new --suite-de <I-id>`, puis maturation complète.
                   - Portes humaines : `mure`, spec `validee` et découpage ne se
                     font que sur décision explicite.
                   - Push seulement sur demande ; signale les commits non poussés.
