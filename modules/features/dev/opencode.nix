@@ -210,6 +210,27 @@ in
                 '';
               };
 
+              # SEMIS : capture et maturation d'idées dans le hub dédié.
+              # Les permissions restent globales (bloc `permission`) ; ce
+              # prompt ne cadre que le répertoire et les portes humaines.
+              semis = {
+                description = "Capture et maturation d'idées dans le hub semis.";
+                mode = "primary";
+                model = "opencode-go/deepseek-v4.1-flash";
+                variant = "high";
+                prompt = ''
+                  Tu travailles dans /home/logikdev/Homelab/semis. Lis son AGENTS.md.
+
+                  - Capture : `nix run . -- new ...` (commits locaux autorisés).
+                  - Statuts et liens uniquement via la CLI (`status`, `promote`,
+                    `ticket`, `link`) ; ne jamais éditer le frontmatter à la main.
+                  - Portes humaines : `mure`, spec `validee` et découpage ne se
+                    font que sur décision explicite.
+                  - Push seulement sur demande ; signale les commits non poussés.
+                  - `semis check` après toute écriture manuelle.
+                '';
+              };
+
               # EDITOR : profil lecture seule conservé pour un usage manuel
               # (`opencode --agent editor`). nixvim ne lance plus opencode
               # depuis le lot « app iPhone » (le plugin opencode.nvim est
