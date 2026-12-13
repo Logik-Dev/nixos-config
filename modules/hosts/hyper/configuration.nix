@@ -114,6 +114,10 @@ let
             name = "semis";
             path = "/home/logikdev/Homelab/semis";
           }
+          {
+            name = "semis_cli";
+            path = "/home/logikdev/Homelab/semis-cli";
+          }
         ];
         homelab.semis.enable = true;
       }
