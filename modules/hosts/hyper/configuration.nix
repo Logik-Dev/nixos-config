@@ -101,6 +101,10 @@ let
           owner = "logikdev";
           mode = "0400";
         };
+        age.secrets."github-semis-deploy-key" = {
+          owner = "logikdev";
+          mode = "0400";
+        };
         # Le clone d'hyper se met à jour tout seul (lab-doc lit docs/ par
         # chemin). Fetch toutes les 10 min ; rebase seulement si la working
         # copy est vide, pour ne pas concurrencer une session opencode.
