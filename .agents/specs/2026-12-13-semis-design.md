@@ -185,6 +185,7 @@ titre: Hub d'idées et de specs
 statut: brouillon       # brouillon | validee | en-cours | livree | abandonnee
 idee: ideas/2026-12-13-hub-idees.md
 date: 2026-12-20
+maj: 2026-12-20
 origine: session        # session | iphone | import
 tickets: [T-0001, T-0002]
 ```
@@ -197,6 +198,7 @@ statut: todo            # todo | doing | bloque | fait | abandonne
 spec: specs/2026-12-20-hub-idees.md
 projet: semis
 origine: session        # session | iphone | import
+maj: 2026-12-20
 depends: [T-0000]
 commits: ["9c41763"]
 ```
@@ -220,12 +222,13 @@ ticket `fait` (avertissement), repasser un ticket `fait` en `todo` sans
 - une idée `promue` a une spec, une spec a une idée ;
 - dépendances de tickets acycliques et existantes ;
 - pas de ticket orphelin ; un ticket `fait` a au moins un commit ;
-- avertissements (non bloquants) : spec `validee` sans ticket, idée `graine`
+- avertissements (jamais bloquants) : spec `validee` sans ticket, idée `graine`
   inchangée depuis 14 j, ticket `doing` depuis 7 j.
 
-`--strict` ne durcit que les **invariants structurels** (frontmatter, unicité,
-liens, transitions) et tourne dans le flake check. La fraîcheur reste au
-digest : une graine qui dort 15 jours est un état normal, pas un build rouge.
+Pas de mode `--strict` : `check` échoue sur les erreurs structurelles et
+n'émet que des avertissements pour la fraîcheur et les états de pipeline. Une
+graine qui dort 15 jours est un état normal, pas un build rouge. Le flake check
+du hub exécute `semis check`.
 
 ### Surface CLI
 
@@ -237,7 +240,7 @@ semis promote <I-id>                                        # graine → mure �
 semis ticket --spec <S-id> --titre "<titre>"                # crée T-nnnn
 semis status <id> <statut> [--force]
 semis link <T-id> --commit <sha>
-semis check [--strict]
+semis check
 semis digest [--json]                                       # état des files
 ```
 
