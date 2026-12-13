@@ -71,6 +71,17 @@ Always run `nix flake check` before committing.
 - Module arg order canon: `{ config, lib, pkgs, ... }`.
 - State versions: all pinned to `25.05` (both nixos and home-manager), darwin state version `5`.
 
+## Domaines (DDD léger)
+
+- Vocabulaire d'une application : `~/Homelab/semis/domains/<app>.md`, source
+  unique (aucune copie dans un dépôt). Le lire avant de coder une application
+  ou une règle métier ; la skill `ddd` décrit le geste complet.
+- Noms de types/fonctions/tests pris dans le glossaire, un module par contexte
+  délimité, chaque invariant figé par son test ; tout terme nouveau ou
+  synonyme passe par la fiche, jamais d'invention silencieuse.
+- La fiche naît à la validation d'une spec (section `## Domaine`, `semis
+  domain new <app>`), puis vit avec le code (`maj` et termes mis à jour).
+
 ## Audit & suivi
 
 - Audit complet (2026-09-24) et feuille de route multi-sessions dans `docs/audit-2026-09.md` — IDs `P0-*`/`SEC-*`/`MON-*`/`BAK-*`/`CLN-*`/`FAC-*`/`ADD-*`/`DOC-*`. Mettre à jour la colonne `Statut` + le journal de sessions à chaque correction.

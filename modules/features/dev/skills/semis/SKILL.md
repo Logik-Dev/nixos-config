@@ -31,6 +31,10 @@ passe de questions (skill `brainstorming`), ajouter une section
 `## <date> — maturation` au journal, mettre à jour les questions ouvertes. Le
 statut `mure` seulement sur décision explicite : `nix run . -- status I-0012 mure`.
 
+La passe couvre aussi le vocabulaire du domaine (termes, voisins, frontières,
+invariants) : brouillon sous `## Domaine` de la future spec, puis fiche
+`domains/<app>.md` (skill `ddd`).
+
 ## Promotion
 
 « fais la spec » : dérouler le rituel `brainstorming` (approches → doc →
@@ -41,6 +45,10 @@ nix run . -- promote I-0012        # alloue S-nnnn, crée specs/<date>-<slug>.md
 # écrire la prose DANS ce fichier (celui que promote vient de créer)
 nix run . -- status S-nnnn validee # seulement après approbation
 ```
+
+À la validation, matérialiser le vocabulaire : `nix run . -- domain new <app>`
+si la fiche n'existe pas, y déplacer le brouillon `## Domaine`, laisser le lien
+dans la spec. La fiche fait ensuite autorité (skill `ddd`).
 
 ## Découpage et exécution
 

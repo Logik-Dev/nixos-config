@@ -10,7 +10,7 @@ encodent les pièges du dépôt. Tout est **déclaratif et épinglé** (aucun
 |---|---|---|
 | Superpowers 7.1.0 (plugin) | `modules/features/dev/superpowers.nix` | 14 skills : brainstorm, plans, TDD, debug, review, vérification |
 | mattpocock/skills | `modules/features/dev/agent-skills.nix` | `retro`, `handoff`, `wizard` (les seuls non redondants ici) |
-| Skills maison | `modules/features/dev/skills/` | `homelab-deploy`, `systemd-forensics`, `nix-module-change`, `docs-sync`, `rust-crate-change`, `jj-sync`, `using-git-worktrees`, `semis` |
+| Skills maison | `modules/features/dev/skills/` | `homelab-deploy`, `systemd-forensics`, `nix-module-change`, `docs-sync`, `rust-crate-change`, `jj-sync`, `using-git-worktrees`, `semis`, `ddd` |
 
 Le plugin Superpowers injecte `using-superpowers` à chaque tour : l'agent
 **cherche une skill avant de répondre**. Les instructions d'`AGENTS.md` priment
@@ -38,6 +38,16 @@ dérivation échoue bruyamment (pas de dérive silencieuse).
 - Plans/specs hors `docs/` (voir ci-dessus).
 - TDD réel uniquement sur `homelab-tools`, `lab-doc`, l'orchestrateur Python ;
   ailleurs la boucle de test est `nix flake check`.
+
+## Domaines (DDD léger)
+
+Le vocabulaire d'une application vit dans **semis** (`~/Homelab/semis/domains/<app>.md`),
+source unique : les dépôts applicatifs n'en gardent aucune copie. La fiche naît
+à la validation d'une spec (section `## Domaine`), via `semis domain new <app>`,
+puis vit avec le code. La skill `ddd` impose de la lire avant d'écrire, de
+nommer types/fonctions/tests d'après le glossaire, d'isoler chaque contexte
+délimité et de figer chaque invariant par un test ; `semis check` valide la
+structure des fiches.
 
 ## Clés git (choix « B » : moindre privilège sur l'hôte agent)
 
