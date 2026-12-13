@@ -43,6 +43,9 @@
           description = "Digest hebdomadaire du hub semis";
           after = [ "network-online.target" ];
           wants = [ "network-online.target" ];
+          # Le clone peut manquer au premier déploiement : sauter l'unité
+          # plutôt que faire échouer l'activation.
+          unitConfig.ConditionPathExists = cfg.home;
           path = [
             pkgs.nix
             pkgs.git

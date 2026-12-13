@@ -103,6 +103,11 @@
         {
           inherit description;
           path = servicePath;
+          # Un dépôt supplémentaire peut ne pas être cloné au premier
+          # déploiement : l'unité doit être sautée, pas échouer (sinon
+          # l'activation entière est marquée en échec et la génération n'est
+          # pas persistée).
+          unitConfig.ConditionPathExists = path;
           environment = {
             HOME = "/home/logikdev";
             SYNC_PROM = promFile;
