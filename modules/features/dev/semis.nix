@@ -41,7 +41,10 @@
       config = lib.mkIf cfg.enable {
         systemd.services.semis-digest = {
           description = "Digest hebdomadaire du hub semis";
-          after = [ "network-online.target" ];
+          after = [
+            "network-online.target"
+            "ntfy-sh.service"
+          ];
           wants = [ "network-online.target" ];
           # Le clone peut manquer au premier déploiement : sauter l'unité
           # plutôt que faire échouer l'activation.

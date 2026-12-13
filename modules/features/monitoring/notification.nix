@@ -369,6 +369,8 @@
                   # gmail-cleanup : notification de fin de run (notify.services
                   # ne câble que l'échec).
                   ${ntfy} access everyone mail write-only
+                  # Digest hebdomadaire du hub semis.
+                  ${ntfy} access everyone semis write-only
 
                   # Read-only account for the phone (password from agenix).
                   # add is a no-op if the user exists; change-pass keeps the
