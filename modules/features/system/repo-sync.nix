@@ -15,8 +15,14 @@
         # comme saine.
         set +e
 
-        prom=/var/lib/node-exporter-textfile
-        mkdir -p "$prom"
+        # Le dépôt et le préfixe des métriques sont paramétrés par l'unité :
+        # l'instance principale garde exactement `nixos_config_*` et
+        # `/var/lib/node-exporter-textfile/repo-sync.prom` (alertes et
+        # dashboards inchangés) ; chaque `extraRepos` écrit son propre fichier
+        # avec le préfixe `repo_sync_<nom>`.
+        prom_file="''${SYNC_PROM:-/var/lib/node-exporter-textfile/repo-sync.prom}"
+        prefix="''${SYNC_PREFIX:-nixos_config}"
+        mkdir -p "$(dirname "$prom_file")"
 
         now=$(date +%s)
         fetch_ok=0
@@ -55,26 +61,93 @@
           fi
         fi
 
-        tmp="$prom/repo-sync.prom.tmp"
+        tmp="$prom_file.tmp"
         cat > "$tmp" <<EOF
-        # HELP nixos_config_fetch_ok Dernier fetch jj réussi (1) ou non (0).
-        # TYPE nixos_config_fetch_ok gauge
-        # HELP nixos_config_behind_commits Commits de main@origin absents de main local.
-        # TYPE nixos_config_behind_commits gauge
-        # HELP nixos_config_sync_skipped Rebase automatique sauté (working copy non vide).
-        # TYPE nixos_config_sync_skipped gauge
-        # HELP nixos_config_sync_rebased Un rebase automatique a eu lieu lors de ce run.
-        # TYPE nixos_config_sync_rebased gauge
-        # HELP nixos_config_sync_timestamp Horodatage du dernier run.
-        # TYPE nixos_config_sync_timestamp gauge
-        nixos_config_fetch_ok $fetch_ok
-        nixos_config_behind_commits $behind
-        nixos_config_sync_skipped $skipped
-        nixos_config_sync_rebased $rebased
-        nixos_config_sync_timestamp $now
+        # HELP ''${prefix}_fetch_ok Dernier fetch jj réussi (1) ou non (0).
+        # TYPE ''${prefix}_fetch_ok gauge
+        # HELP ''${prefix}_behind_commits Commits de main@origin absents de main local.
+        # TYPE ''${prefix}_behind_commits gauge
+        # HELP ''${prefix}_sync_skipped Rebase automatique sauté (working copy non vide).
+        # TYPE ''${prefix}_sync_skipped gauge
+        # HELP ''${prefix}_sync_rebased Un rebase automatique a eu lieu lors de ce run.
+        # TYPE ''${prefix}_sync_rebased gauge
+        # HELP ''${prefix}_sync_timestamp Horodatage du dernier run.
+        # TYPE ''${prefix}_sync_timestamp gauge
+        ''${prefix}_fetch_ok $fetch_ok
+        ''${prefix}_behind_commits $behind
+        ''${prefix}_sync_skipped $skipped
+        ''${prefix}_sync_rebased $rebased
+        ''${prefix}_sync_timestamp $now
         EOF
-        mv "$tmp" "$prom/repo-sync.prom"
+        mv "$tmp" "$prom_file"
       '';
+
+      servicePath = [
+        pkgs.jujutsu
+        pkgs.git
+        # `git fetch` délègue à `ssh` : le `path` d'une unité REMPLACE le
+        # PATH ambiant, donc sans openssh le fetch échoue en silence.
+        pkgs.openssh
+        pkgs.coreutils
+        pkgs.findutils
+        pkgs.gnugrep
+      ];
+
+      mkService =
+        {
+          description,
+          path,
+          promFile,
+          prefix,
+        }:
+        {
+          inherit description;
+          path = servicePath;
+          environment = {
+            HOME = "/home/logikdev";
+            SYNC_PROM = promFile;
+            SYNC_PREFIX = prefix;
+          };
+          serviceConfig = {
+            Type = "oneshot";
+            User = "logikdev";
+            Group = "users";
+            WorkingDirectory = path;
+            ExecStart = syncScript;
+            # Le timer ne doit pas concurrencer un déploiement ou un rebase manuel.
+            Nice = 10;
+            IOSchedulingClass = "idle";
+          };
+        };
+
+      mkTimer = description: {
+        inherit description;
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "5min";
+          OnUnitActiveSec = cfg.interval;
+          RandomizedDelaySec = "30s";
+          Persistent = false;
+        };
+      };
+
+      extraServices = lib.listToAttrs (
+        map (repo: {
+          name = "repo-sync-${repo.name}";
+          value = mkService {
+            description = "Fetch jj + rebase conditionnel de ${repo.name}";
+            inherit (repo) path;
+            promFile = "/var/lib/node-exporter-textfile/repo-sync-${repo.name}.prom";
+            prefix = "repo_sync_${repo.name}";
+          };
+        }) cfg.extraRepos
+      );
+      extraTimers = lib.listToAttrs (
+        map (repo: {
+          name = "repo-sync-${repo.name}";
+          value = mkTimer "Timer de synchronisation de ${repo.name}";
+        }) cfg.extraRepos
+      );
     in
     {
       options.homelab.repoSync = {
@@ -83,52 +156,50 @@
         repo = lib.mkOption {
           type = lib.types.str;
           default = "/home/logikdev/Homelab/Nixos";
-          description = "Chemin du clone (même sur tous les hôtes).";
+          description = "Chemin du clone principal (même sur tous les hôtes).";
         };
 
         interval = lib.mkOption {
           type = lib.types.str;
           default = "10min";
-          description = "Période du timer (le fetch tourne en lecture, le rebase seulement si la working copy est vide).";
+          description = "Période des timers (le fetch tourne en lecture, le rebase seulement si la working copy est vide).";
+        };
+
+        extraRepos = lib.mkOption {
+          type = lib.types.listOf (
+            lib.types.submodule {
+              options = {
+                name = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Nom court du dépôt (sert au nom d'unité et au préfixe des métriques).";
+                };
+                path = lib.mkOption {
+                  type = lib.types.str;
+                  description = "Chemin du clone à synchroniser.";
+                };
+              };
+            }
+          );
+          default = [ ];
+          description = "Dépôts supplémentaires recevant leur propre fetch/rebase (métriques `repo_sync_<nom>_*`).";
         };
       };
 
       config = lib.mkIf cfg.enable {
-        systemd.services.repo-sync = {
-          description = "Fetch jj + rebase conditionnel du clone Nixos";
-          path = [
-            pkgs.jujutsu
-            pkgs.git
-            # `git fetch` délègue à `ssh` : le `path` d'une unité REMPLACE le
-            # PATH ambiant, donc sans openssh le fetch échoue en silence.
-            pkgs.openssh
-            pkgs.coreutils
-            pkgs.findutils
-            pkgs.gnugrep
-          ];
-          environment.HOME = "/home/logikdev";
-          serviceConfig = {
-            Type = "oneshot";
-            User = "logikdev";
-            Group = "users";
-            WorkingDirectory = cfg.repo;
-            ExecStart = syncScript;
-            # Le timer ne doit pas concurrencer un déploiement ou un rebase manuel.
-            Nice = 10;
-            IOSchedulingClass = "idle";
+        systemd.services = {
+          repo-sync = mkService {
+            description = "Fetch jj + rebase conditionnel du clone Nixos";
+            path = cfg.repo;
+            promFile = "/var/lib/node-exporter-textfile/repo-sync.prom";
+            prefix = "nixos_config";
           };
-        };
+        }
+        // extraServices;
 
-        systemd.timers.repo-sync = {
-          description = "Timer de synchronisation du clone Nixos";
-          wantedBy = [ "timers.target" ];
-          timerConfig = {
-            OnBootSec = "5min";
-            OnUnitActiveSec = cfg.interval;
-            RandomizedDelaySec = "30s";
-            Persistent = false;
-          };
-        };
+        systemd.timers = {
+          repo-sync = mkTimer "Timer de synchronisation du clone Nixos";
+        }
+        // extraTimers;
       };
     };
 }

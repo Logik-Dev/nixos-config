@@ -56,6 +56,7 @@ let
       restoreDrill
       router-tailscale
       seedbox
+      semis
       slskd
       smartd
       syncthing
@@ -104,6 +105,13 @@ let
         # chemin). Fetch toutes les 10 min ; rebase seulement si la working
         # copy est vide, pour ne pas concurrencer une session opencode.
         homelab.repoSync.enable = true;
+        homelab.repoSync.extraRepos = [
+          {
+            name = "semis";
+            path = "/home/logikdev/Homelab/semis";
+          }
+        ];
+        homelab.semis.enable = true;
       }
       # Serveur OpenCode distant pour l'app iPhone. Le mot de passe vient du
       # secret agenix `opencode-server-password` (LoadCredential) ; Tailscale

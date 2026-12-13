@@ -31,6 +31,14 @@ let
             # tourne sans TTY.
             StrictHostKeyChecking = "accept-new";
           };
+          # Deploy key repo-scoped du hub semis (créée au Task 12).
+          programs.ssh.settings."github-semis" = {
+            hostname = "github.com";
+            user = "git";
+            identityFile = "/run/agenix/github-semis-deploy-key";
+            identitiesOnly = true;
+            StrictHostKeyChecking = "accept-new";
+          };
           programs.git.settings.url."git@github-nixos:Logik-Dev/nixos-config".insteadOf =
             "git@github.com:Logik-Dev/nixos-config";
         }
