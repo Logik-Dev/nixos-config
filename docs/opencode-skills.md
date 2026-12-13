@@ -106,7 +106,7 @@ le dépôt.
 | Quoi | Comment |
 |---|---|
 | Superpowers | bumper `version` + `hash` dans `superpowers.nix` (`nix flake prefetch github:obra/superpowers/vX.Y.Z --json`) |
-| mattpocock/skills | bumper `rev`/`hash` (`rev = "main"` + hash = contenu épinglé) |
+| mattpocock/skills | bumper `rev` (sha de commit, **jamais** une branche) + `hash` : `nix flake prefetch github:mattpocock/skills/<sha> --json` |
 | Skill maison | éditer `modules/features/dev/skills/<id>/SKILL.md`, `nix fmt`, rebuild |
 
 ## Vérifier

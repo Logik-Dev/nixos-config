@@ -7,11 +7,15 @@
       # `handoff` (travail multi-sessions), `wizard` (étapes humaines : Yubikey,
       # app iPhone, EdgeOS). Le reste du dépôt Matt suppose un issue tracker et
       # doublonne brainstorm/TDD/debug/review → non importé.
+      # `rev` DOIT être un sha de commit, jamais une branche : avec `rev = "main"`
+      # le hash de contenu casse à chaque push amont, et tout le rebuild de m4
+      # échoue en `hash mismatch` sur une dérivation fixed-output (vécu le
+      # 2026-12-13). Bumper rev + hash explicitement (cf. docs/opencode-skills.md).
       matt = pkgs.fetchFromGitHub {
         owner = "mattpocock";
         repo = "skills";
-        rev = "main";
-        hash = "sha256-bP71OFKDmF7CRKS2glHeLjGwFMB/+DvgpOgayekyYTA=";
+        rev = "7dd7987c1ed67ba8703b93955830fc755546ec21";
+        hash = "sha256-XdcE8AtB1Dfo+TeKo3cHxEHLbrZ8tkifE7/4ZStBIWo=";
       };
 
       selected = [
