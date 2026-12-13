@@ -11,7 +11,6 @@ let
       dev-rust
       dictation
       gmail-cleanup
-      multi-agent-plan
       musique
     ];
   };

@@ -36,7 +36,6 @@
 - [Plan — isoler le trafic VPN dans un network namespace dédié](vpn-netns-plan.md)
 - [Dossier — Home Assistant vers une approche nix déclarative](home-assistant-nix-plan.md)
 - [Plan — FLAC 16 bits uniquement (Lidarr + slskd)](lidarr-flac16-plan.md)
-- [multi-agent-plan — protocole de mesure tokens/coût](multi-agent-plan.md)
 - [Plan — refonte des notifications sur hyper](notifications-plan.md)
 - [Plan — maîtrise des ressources sur hyper](resource-control-plan.md)
 - [Nixvim sur m4 — le plan](nixvim-sur-m4-plan.md)

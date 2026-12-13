@@ -1,6 +1,6 @@
 ---
 name: Modifier un crate Rust
-description: Use when changing modules/features/tools/homelab-tools, lab-doc, lab-core, or the multi-agent-plan orchestrator - workspace stubs, tests and flake checks
+description: Use when changing modules/features/tools/homelab-tools, lab-doc or lab-core - workspace stubs, tests and flake checks
 ---
 
 # Modifier un crate Rust

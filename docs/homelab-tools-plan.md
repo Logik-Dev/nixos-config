@@ -123,7 +123,7 @@ risque ●●○
 
 #### Le crate `homelab-tools`, in-repo et multi-call
 
-Un seul binaire, des sous-commandes, exposé exactement là où vivent déjà `gmail-cleanup` et `multi-agent-plan` : `perSystem.packages`, consommé via `inputs.self.packages.${system}`. C'est l'action structurante — tout le reste en dépend.
+Un seul binaire, des sous-commandes, exposé exactement là où vit déjà `gmail-cleanup` : `perSystem.packages`, consommé via `inputs.self.packages.${system}`. C'est l'action structurante — tout le reste en dépend.
 
 **Layout à fixer :** le crate vit dans son propre dossier (`modules/features/tools/homelab-tools/`, avec `Cargo.toml`, `Cargo.lock` **commité**, `src/` et le fichier module) pour que le `fileset` reste local et qu'aucun `.nix` étranger ne soit aspiré au passage.
 

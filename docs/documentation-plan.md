@@ -66,8 +66,8 @@ Starlight/Astro (toolchain Node), Docusaurus (lourd), wikis DB
    - Runbooks : `restore-drill.md`, `add-host.md`, `tailscale-acl.md`
    - Plans & historique : `audit-2026-09.md`, `vpn-netns-plan.md`,
      `home-assistant-nix-plan.md`, `lidarr-flac16-plan.md`,
-     `multi-agent-plan.md`, `notifications-plan.md`,
-     `resource-control-plan.md`, `legacy-haos/README.md`,
+     `notifications-plan.md`, `resource-control-plan.md`,
+     `legacy-haos/README.md`,
      `documentation-plan.md`
 
 3. **`docs/index.md`** — page d'accueil courte : rôle du repo, pointeurs vers

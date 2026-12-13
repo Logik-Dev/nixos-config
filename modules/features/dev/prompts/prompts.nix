@@ -6,17 +6,12 @@ let
   #
   #   opencode-nvim  `@this`, `@buffer`, `@diagnostics`, `@jj`…
   #   claude-code    frontmatter YAML, `$ARGUMENTS`, `!`cmd``
-  #   orchestrateur  `{{repo}}`, `{{task}}`, `{{context_pack}}`
   #
   # Ce qui est réellement partageable est donc le CORPS — méthode, priorités,
   # contrat de sortie — pas l'en-tête. Les corps vivent en markdown dans
   # `bodies/`, lisibles et diffables ; chaque fonction ci-dessous y colle
   # l'en-tête attendu par un consommateur. Une seule formulation de « comment
   # relire », deux points d'entrée.
-  #
-  # L'orchestrateur (`multi-agent-plan/prompts/*.md`) n'est PAS encore branché
-  # dessus : ses prompts portent un gabarit `{{…}}` et des marqueurs de sortie
-  # (`<<<REVIEW>>>`) couverts par ses tests unitaires — migration à part.
 
   body = name: lib.removeSuffix "\n" (builtins.readFile (./bodies + "/${name}.md"));
 

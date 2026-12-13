@@ -192,7 +192,7 @@ Usages
 
 **Le contexte vient du buffer, pas de ta description.** Sélection visuelle dans `freeleech/score.rs`, keymap, l'agent reçoit la sélection et le fichier. Le gain se situe sur les tâches courtes, là où expliquer le contexte coûte plus cher que la tâche elle-même.
 
-**`settings.prompts` rend tes prompts déclaratifs et invocables.** C'est le point le plus spécifique à ton repo. Tu as déjà `modules/features/dev/multi-agent-plan/prompts/` avec `plan.claude.md`, `review.claude.md`, `synth.opencode.md`, `capture.opencode.md`. L'option `prompts` prend des entrées nommées `{ description, prompt }` : tu peux exposer ton prompt de review derrière un keymap, appliqué au buffer courant, avec le texte lu depuis le même fichier markdown qu'aujourd'hui via `builtins.readFile`. Un seul endroit de vérité, deux points d'entrée.
+**`settings.prompts` rend tes prompts déclaratifs et invocables.** C'est le point le plus spécifique à ton repo. Tu as déjà le corpus `modules/features/dev/prompts/bodies/` (`review.md`, `commit.md`, `test.md`, `fix.md`, `explain.md`). L'option `prompts` prend des entrées nommées `{ description, prompt }` : tu peux exposer ton prompt de review derrière un keymap, appliqué au buffer courant, avec le texte lu depuis le même fichier markdown qu'aujourd'hui via `builtins.readFile`. Un seul endroit de vérité, deux points d'entrée.
 
 **`auto_reload = true` avec `opts.autoread = true`** — la doc du plugin insiste sur la paire. Sans ça, tu travailles sur une vue périmée dès que l'agent a touché un fichier ouvert.
 
