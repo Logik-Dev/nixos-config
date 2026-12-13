@@ -8,6 +8,11 @@ description: Use when capturing an idea, maturing an idea, promoting it to a spe
 Le hub est un dépôt autonome : `~/Homelab/semis` (clones m4 et hyper). S'il
 manque, s'arrêter et le dire ; ne pas recréer de structure ailleurs.
 
+**Toutes les commandes ci-dessous se lancent depuis le hub, avec
+`nix run . --`.** Il n'y a pas de binaire `semis` installé globalement ; c'est
+la cause n°1 d'un agent qui improvise. `./result/bin/semis` fonctionne aussi
+après un `nix build`.
+
 ## Capture
 
 Quand l'utilisateur dit « note une idée : … » :
@@ -18,23 +23,23 @@ nix run . -- new "<titre court>" --note "<phrase verbatim>"
 ```
 
 Aucune question, aucun tri. La CLI écrit, committe et affiche `I-nnnn`.
-Si `result/bin/semis` existe, l'utiliser directement (plus rapide).
 
 ## Maturation
 
-« on travaille l'idée I-0012 » : lire `semis show I-0012`, mener une passe de
-questions (skill `brainstorming`), ajouter une section `## <date> — maturation`
-au journal, mettre à jour les questions ouvertes. Le statut `mure` seulement sur
-décision explicite : `semis status I-0012 mure`.
+« on travaille l'idée I-0012 » : lire `nix run . -- show I-0012`, mener une
+passe de questions (skill `brainstorming`), ajouter une section
+`## <date> — maturation` au journal, mettre à jour les questions ouvertes. Le
+statut `mure` seulement sur décision explicite : `nix run . -- status I-0012 mure`.
 
 ## Promotion
 
 « fais la spec » : dérouler le rituel `brainstorming` (approches → doc →
-approbation). Écrire la spec **dans `specs/`** (jamais `.agents/specs/`), puis :
+approbation). **`promote` crée le fichier — ne jamais le créer à la main** :
 
 ```bash
-semis promote I-0012          # crée S-nnnn et lie l'idée
-semis status S-nnnn validee   # seulement après approbation
+nix run . -- promote I-0012        # alloue S-nnnn, crée specs/<date>-<slug>.md, lie l'idée
+# écrire la prose DANS ce fichier (celui que promote vient de créer)
+nix run . -- status S-nnnn validee # seulement après approbation
 ```
 
 ## Découpage et exécution
@@ -43,9 +48,9 @@ semis status S-nnnn validee   # seulement après approbation
 attendre l'approbation, puis :
 
 ```bash
-semis ticket --spec S-nnnn --titre "…" [--depends T-nnnn]
-semis link T-nnnn --commit <sha>
-semis status T-nnnn fait
+nix run . -- ticket --spec S-nnnn --titre "…" [--depends T-nnnn]
+nix run . -- link T-nnnn --commit <sha>
+nix run . -- status T-nnnn fait
 ```
 
 ## Règles
@@ -55,7 +60,5 @@ semis status T-nnnn fait
   cours avant.
 - **Push seulement sur demande explicite** ; signaler les commits locaux non
   poussés en fin de session.
-- `semis check` après toute écriture manuelle ; les avertissements de fraîcheur
-  ne bloquent pas.
-- Invocation : `nix run . --` depuis le hub, ou
-  `SEMIS_HOME=~/Homelab/semis semis …`.
+- `nix run . -- check` après toute écriture manuelle ; les avertissements de
+  fraîcheur ne bloquent pas.

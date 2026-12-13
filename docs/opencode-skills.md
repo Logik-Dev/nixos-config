@@ -10,7 +10,7 @@ encodent les pièges du dépôt. Tout est **déclaratif et épinglé** (aucun
 |---|---|---|
 | Superpowers 7.1.0 (plugin) | `modules/features/dev/superpowers.nix` | 14 skills : brainstorm, plans, TDD, debug, review, vérification |
 | mattpocock/skills | `modules/features/dev/agent-skills.nix` | `retro`, `handoff`, `wizard` (les seuls non redondants ici) |
-| Skills maison | `modules/features/dev/skills/` | `homelab-deploy`, `systemd-forensics`, `nix-module-change`, `docs-sync`, `rust-crate-change`, `jj-sync`, `using-git-worktrees` |
+| Skills maison | `modules/features/dev/skills/` | `homelab-deploy`, `systemd-forensics`, `nix-module-change`, `docs-sync`, `rust-crate-change`, `jj-sync`, `using-git-worktrees`, `semis` |
 
 Le plugin Superpowers injecte `using-superpowers` à chaque tour : l'agent
 **cherche une skill avant de répondre**. Les instructions d'`AGENTS.md` priment
@@ -44,17 +44,19 @@ dérivation échoue bruyamment (pas de dérive silencieuse).
 | Hôte | Authentification | Signature |
 |---|---|---|
 | **m4** | clé de compte personnelle (tous les dépôts) | `github-signing-key` (compte) |
-| **hyper** | `github-deploy-key` — deploy key **repo-scoped** (write), ce dépôt seulement | `github-signing-key` (compte) |
+| **hyper** | `github-deploy-key` (dépôt Nixos) + `github-semis-deploy-key` (hub semis) — deploy keys **repo-scoped** (write), une par dépôt | `github-signing-key` (compte) |
 
 - Les deux clés de signature sont en agenix (`secrets/hosts/{m4,hyper}/github-signing-key.age`, `owner = logikdev`, `mode = 0400`), clés publiques dans
   `secrets/github-{m4,hyper}-signing.pub`.
-- La deploy key d'hyper : `secrets/hosts/hyper/github-deploy-key.age`, clé
-  publique `secrets/github-hyper-deploy.pub`, enregistrée dans **dépôt →
+- Les deploy keys d'hyper : `secrets/hosts/hyper/github-deploy-key.age` (dépôt
+  Nixos, clé publique `secrets/github-hyper-deploy.pub`) et
+  `secrets/hosts/hyper/github-semis-deploy-key.age` (hub `semis`, clé publique
+  `secrets/github-hyper-semis-deploy.pub`), enregistrées chacune dans **dépôt →
   Settings → Deploy keys** avec write access. Une deploy key ne peut pas signer.
-- Auth hyper : alias `github-nixos` (`modules/hosts/hyper/home.nix`) +
-  `url."git@github-nixos:…".insteadOf` — **hyper uniquement**. m4 et
-  sonicmaster n'ont ni l'alias ni la deploy key : m4 utilise sa clé de compte,
-  sonicmaster n'a pas d'accès GitHub.
+- Auth hyper : alias `github-nixos` + `url."git@github-nixos:…".insteadOf`
+  (`modules/hosts/hyper/home.nix`) et alias `github-semis` pour le hub —
+  **hyper uniquement**. m4 et sonicmaster n'ont ni les alias ni les deploy keys :
+  m4 utilise sa clé de compte, sonicmaster n'a pas d'accès GitHub.
 - Signature : `signing.key = /run/agenix/github-signing-key` dans git **et** jj.
   `~/.config/git/allowed_signers` contient les deux clés publiques de signature
   (vérification locale ; GitHub vérifie de son côté).
@@ -74,9 +76,20 @@ le dépôt.
   fetch, puis rebase conditionnel (working copy vide). Working copy non vide =
   une session écrit → pas de rebase, métrique
   `nixos_config_sync_skipped`.
+- `homelab.repoSync.extraRepos` ajoute le hub `semis` :
+  `repo-sync-semis.timer` (même cadence) écrit
+  `/var/lib/node-exporter-textfile/repo-sync-semis.prom` avec les métriques
+  `repo_sync_semis_*`. Les noms `nixos_config_*` du dépôt principal sont
+  inchangés (le script lit `SYNC_PROM`/`SYNC_PREFIX`).
+- **Digest semis** : `semis-digest.timer` (lundi 08:00) lance
+  `nix run . -- digest` depuis le clone et publie sur le topic ntfy `semis`
+  (grant `write-only` dans `ntfy-setup`) ; les deux unités `repo-sync-semis` et
+  `semis-digest` ont `ConditionPathExists` pour être sautées tant que le clone
+  manque.
 - Métriques : `nixos_config_behind_commits`, `nixos_config_fetch_ok`,
   `nixos_config_sync_timestamp` (textfile
-  `/var/lib/node-exporter-textfile/repo-sync.prom`).
+  `/var/lib/node-exporter-textfile/repo-sync.prom`) ; équivalent
+  `repo_sync_semis_*` pour le hub.
 
 ## Mettre à jour
 

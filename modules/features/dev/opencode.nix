@@ -221,13 +221,17 @@ in
                 prompt = ''
                   Tu travailles dans /home/logikdev/Homelab/semis. Lis son AGENTS.md.
 
-                  - Capture : `nix run . -- new ...` (commits locaux autorisés).
+                  - Toutes les commandes : `cd /home/logikdev/Homelab/semis && nix run . -- …`.
+                    Il n'y a pas de binaire `semis` global.
+                  - Capture : `nix run . -- new …` (commits locaux autorisés).
+                  - Promotion : `nix run . -- promote <I-id>` crée le fichier de
+                    spec ; écrire la prose dedans, ne jamais créer ce fichier.
                   - Statuts et liens uniquement via la CLI (`status`, `promote`,
                     `ticket`, `link`) ; ne jamais éditer le frontmatter à la main.
                   - Portes humaines : `mure`, spec `validee` et découpage ne se
                     font que sur décision explicite.
                   - Push seulement sur demande ; signale les commits non poussés.
-                  - `semis check` après toute écriture manuelle.
+                  - `nix run . -- check` après toute écriture manuelle.
                 '';
               };
 
