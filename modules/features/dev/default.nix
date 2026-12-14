@@ -5,6 +5,7 @@
     agent-skills
     dev-direnv
     git
+    github
     opencode
     superpowers
   ];

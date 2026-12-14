@@ -15,6 +15,7 @@ let
       docs
       fail2ban
       freeleech-farmer
+      github-runner
       gmail-cleanup
       hetznerStoragebox
       mealie
@@ -106,6 +107,13 @@ let
           owner = "logikdev";
           mode = "0400";
         };
+        # PAT fine-grained : enregistrement du runner self-hosted et PR (`gh`).
+        # Le runner le lit via tokenFile, opencode-remote via LoadCredential ;
+        # le terminal de logikdev le lit aussi depuis /run/agenix.
+        age.secrets."github-homelab-token" = {
+          owner = "logikdev";
+          mode = "0400";
+        };
         # Le clone d'hyper se met à jour tout seul (lab-doc lit docs/ par
         # chemin). Fetch toutes les 10 min ; rebase seulement si la working
         # copy est vide, pour ne pas concurrencer une session opencode.
@@ -126,6 +134,10 @@ let
       # secret agenix `opencode-server-password` (LoadCredential) ; Tailscale
       # Serve expose le loopback sur https://hyper.bream-toad.ts.net.
       { opencode.remote.enable = true; }
+
+      # Runner GitHub Actions self-hosted : exécute check/review (PR) et
+      # deploy (push main) sur hyper, en tant que logikdev.
+      { homelab.githubRunner.enable = true; }
       # host-specific musique : import auto de la file (WP5). Un faux positif
       # se corrige via `beet-classique remove -d` (M16).
       { musique.autoImport = true; }

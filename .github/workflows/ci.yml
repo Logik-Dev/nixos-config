@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Une seule exécution à la fois sur le runner de hyper : un check/revue de PR
+# et un deploy de main ne se chevauchent jamais, et une exécution en cours
+# n'est jamais annulée par une nouvelle.
+concurrency:
+  group: hyper-ci
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PATH: /run/wrappers/bin:/home/logikdev/.nix-profile/bin:/run/current-system/sw/bin
+
+jobs:
+  check:
+    name: check
+    if: github.event_name == 'pull_request'
+    runs-on: [self-hosted, linux, x64, hyper]
+    env:
+      NH_OS_FLAKE: ${{ github.workspace }}
+      NH_FLAKE: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: nix flake check
+        run: nix flake check
+
+  review:
+    name: review
+    if: github.event_name == 'pull_request'
+    runs-on: [self-hosted, linux, x64, hyper]
+    # Non bloquant au démarrage : la revue éclaire l'humain, le status check
+    # requis par la protection de main reste `check`.
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Récupérer le diff de la PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > pr.diff
+
+      - name: Revue par agent OpenCode
+        run: |
+          opencode run --standalone --agent reviewer --archived --auto --file pr.diff \
+            "Relis ce diff de pull request du dépôt nixos-config. Classe chaque problème par sévérité (bloquant, important, mineur), cite chemin/fichier.ext:ligne et donne une recommandation actionnable. Vérifie plutôt que supposer : relis le dépôt si un symbole ou une option est en cause. Si tu ne trouves rien de sérieux, dis-le en une ligne. Cette revue est un commentaire indicatif, non bloquant : ne modifie rien et ne propose pas de merge automatique. Réponds en français." \
+            > review.md
+
+      - name: Poster le commentaire de revue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file review.md
+
+  deploy:
+    name: deploy
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, linux, x64, hyper]
+    env:
+      NH_OS_FLAKE: ${{ github.workspace }}
+      NH_FLAKE: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Un switch pendant un job restic/pgBackRest ou un drill annule les jobs
+      # de démarrage des services applicatifs (cf. AGENTS.md). On attend que
+      # les unités de sauvegarde/restauration soient au repos, avec une borne
+      # de 30 min pour échouer proprement plutôt que bloquer indéfiniment.
+      - name: Garde-fou sauvegardes et drills
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 1800))
+          while :; do
+            active="$(systemctl list-units --type=service \
+              --state=running,activating --no-legend --no-pager \
+              'restic-backups-*.service' 'pgbackrest-*.service' \
+              'restic-verify.service' 'postgres-restore-drill.service' 2>/dev/null \
+              | awk '{print $1}' | grep -v '^notify-failure' || true)"
+            if [ -z "$active" ]; then
+              echo "Aucun job de sauvegarde ou drill actif."
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "Sauvegarde ou drill encore actif après 30 min : $active" >&2
+              exit 1
+            fi
+            echo "Sauvegarde/drill en cours ($active) — attente 30 s…"
+            sleep 30
+          done
+
+      - name: Déployer hyper
+        run: |
+          set -euo pipefail
+          PATH=/run/wrappers/bin:/home/logikdev/.nix-profile/bin:/run/current-system/sw/bin \
+            homelab-deploy --skip-sync
+
+      - name: Notification ntfy (succès/échec)
+        if: always()
+        run: |
+          set -eu
+          url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [ "${{ job.status }}" = "success" ]; then
+            title="✅ CI hyper — deploy OK"
+            tags="white_check_mark"
+            priority="default"
+            body="Déploiement de ${GITHUB_REPOSITORY}@${GITHUB_SHA} sur hyper : OK. Run : ${url}"
+          else
+            title="❌ CI hyper — deploy ÉCHEC"
+            tags="rotating_light"
+            priority="high"
+            body="Déploiement de ${GITHUB_REPOSITORY}@${GITHUB_SHA} sur hyper : ÉCHEC (job ${GITHUB_JOB}). Run : ${url}"
+          fi
+          export NTFY_CLICK="$url"
+          printf '%s\n' "$body" | homelab-tools ntfy publish \
+            --topic homelab-alerts --title "$title" --tags "$tags" --priority "$priority"

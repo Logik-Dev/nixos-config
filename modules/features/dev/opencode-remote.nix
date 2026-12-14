@@ -24,6 +24,7 @@ _: {
       startScript = pkgs.writeShellScript "opencode-remote-start" ''
         set -eu
         export OPENCODE_SERVER_PASSWORD="$(<"$CREDENTIALS_DIRECTORY/server-password")"
+        export GH_TOKEN="$(<"$CREDENTIALS_DIRECTORY/github-token")"
         exec ${lib.getExe pkgs.opencode} serve --hostname 127.0.0.1 --port ${toString cfg.port}
       '';
     in
@@ -50,6 +51,17 @@ _: {
           '';
           type = lib.types.str;
           default = "/run/agenix/opencode-server-password";
+        };
+
+        githubTokenFile = lib.mkOption {
+          description = ''
+            Fichier contenant le PAT fine-grained `github-homelab-token` (création
+            de PR, commentaires, administration du runner). Lu via
+            `LoadCredential` et exposé à l'agent sous `GH_TOKEN`, jamais depuis le
+            store Nix.
+          '';
+          type = lib.types.str;
+          default = "/run/agenix/github-homelab-token";
         };
       };
 
@@ -102,7 +114,10 @@ _: {
               "NH_OS_FLAKE=${cfg.workspace}"
             ];
 
-            LoadCredential = "server-password:${cfg.passwordFile}";
+            LoadCredential = [
+              "server-password:${cfg.passwordFile}"
+              "github-token:${cfg.githubTokenFile}"
+            ];
             ExecStart = startScript;
 
             # Préflight : l'artefact opencode est lié dynamiquement. S'il n'a

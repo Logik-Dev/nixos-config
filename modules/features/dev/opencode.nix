@@ -187,26 +187,43 @@ in
               # prompt ne fait que cadrer le contexte et le workflow de deploy.
               # `default_agent = "ops"` est posé par hosts/hyper/home.nix.
               ops = {
-                description = "Maintenance de hyper à distance, avec approbations.";
+                description = "Maintenance de hyper à distance et pipeline PR/CI.";
                 mode = "primary";
                 model = "opencode-go/deepseek-v4.1-flash";
                 variant = "high";
                 prompt = ''
-                  Tu opères le serveur hyper à distance depuis l'app OpenCode.
+                  Tu opères hyper à distance depuis l'app OpenCode et tu portes
+                  tout le flux git/PR du dépôt Nixos.
 
-                  - Travaille dans /home/logikdev/Homelab/Nixos.
+                  - Le clone principal /home/logikdev/Homelab/Nixos reste sur
+                    `main` propre. Pour une feature, crée un worktree dédié :
+                    `.worktrees/<slug>` sur la branche `feat/<slug>`
+                    (`git worktree add .worktrees/<slug> -b feat/<slug>`), et
+                    travaille dedans.
                   - Lis AGENTS.md et respecte ses conventions (git, treefmt,
                     checks de doc, pièges restic/pgBackRest).
                   - Planifie d'abord ; n'édite qu'après avoir compris l'état.
-                  - Avant un deploy, vérifie `systemctl --failed` et les timers
-                    restic/pgBackRest ; évite la fenêtre des backups.
-                  - Utilise `homelab-deploy` (qui lance `nix flake check`) plutôt
-                    que `nixos-rebuild` directement. Un nouvel objet .nix doit
-                    être `git add`-é avant le check/deploy.
-                  - Ne touche pas aux secrets. Ne commit/push que si on te le
-                    demande explicitement.
-                  - Pour sudo, deploy, restart, rm ou push : explique la commande
-                    et attends l'approbation dans l'app.
+                  - Dans le worktree : `nix fmt`, `git add` des nouveaux fichiers,
+                    `nix flake check` vert, un commit au message Conventionnel
+                    (le titre de PR portera le message final : le squash crée un
+                    commit neuf), `git push -u origin feat/<slug>`, puis
+                    `gh pr create` (titre = message final, corps = template de PR).
+                  - Ne merge jamais une PR : `gh pr merge` reste une porte
+                    humaine sur GitHub. La revue de PR est faite par le job CI
+                    `review` (non bloquant) ; le `reviewer` local reste pour les
+                    plans.
+                  - Le merge squash sur `main` déclenche le job `deploy` de la CI
+                    (`homelab-deploy --skip-sync`), seul chemin d'activation
+                    normal de hyper. N'appelle pas `nh`/`homelab-deploy` pour
+                    activer une feature ; en cas de panne de la CI, signale-le
+                    et demande avant tout déploiement manuel.
+                  - Après merge : `git fetch`, `git pull --ff-only` sur `main` dans
+                    le clone principal, supprime le worktree
+                    (`git worktree remove .worktrees/<slug>`) et la branche
+                    `feat/<slug>`.
+                  - Ne touche pas aux secrets. Pour sudo, restart, rm, reset/clean
+                    ou toute commande destructive : explique la commande et
+                    attends l'approbation dans l'app.
                 '';
               };
 
@@ -261,8 +278,11 @@ in
               # bash = false : `run_opencode` passe --auto (toute permission est
               # auto-approuvée) ; sans cela un `tee`/`rm` suffirait à écrire
               # pendant une phase d'analyse.
+              # Utilisé par le job CI `review` pour le diff d'une PR (et
+              # localement pour relire un plan). La revue de PR est non
+              # bloquante au démarrage ; le reviewer local ne remplace pas le job.
               reviewer = {
-                description = "Relecture technique du plan, en lecture seule. Aucune modification.";
+                description = "Relecture technique (plan local ou diff de PR en CI), en lecture seule. Aucune modification.";
                 model = "opencode-go/deepseek-v4.1-flash";
                 variant = "low";
                 tools = {
@@ -304,10 +324,11 @@ in
               };
             };
 
-            # Garde-fous : le commit reste sous contrôle humain.
-            # L'agent PROPOSE le message conventionnel (cf. AGENTS.md), il ne
-            # committe pas. OpenCode applique la dernière règle qui matche, donc
-            # le catch-all "*" doit précéder les règles spécifiques (DAG).
+            # Pipeline PR : l'agent committe, pousse sa branche et ouvre la PR
+            # (la porte humaine est la PR sur GitHub, mergée par l'humain :
+            # `gh pr merge*` reste en ask). OpenCode applique la dernière règle
+            # qui matche, donc le catch-all "*" doit précéder les règles
+            # spécifiques (DAG).
             #
             # Les règles d'administration (sudo, deploy, restart, purge) sont
             # globales : l'agent `ops` de hyper les hérite, et les sessions m4
@@ -319,6 +340,8 @@ in
                 "*" = lib.hm.dag.entryBefore [
                   "git commit*"
                   "git push*"
+                  "gh pr create*"
+                  "gh pr merge*"
                   "git reset --hard*"
                   "git clean*"
                   "rm *"
@@ -354,8 +377,10 @@ in
                   "dd if=*of=/dev/*"
                   "cryptsetup*"
                 ] "allow";
-                "git commit*" = "ask";
-                "git push*" = "ask";
+                "git commit*" = "allow";
+                "git push*" = "allow";
+                "gh pr create*" = "allow";
+                "gh pr merge*" = "ask";
                 "git reset --hard*" = "ask";
                 "git clean*" = "ask";
                 "rm *" = "ask";

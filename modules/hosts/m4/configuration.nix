@@ -23,6 +23,14 @@ let
       owner = "logikdev";
       mode = "0400";
     };
+
+    # PAT fine-grained partagé avec hyper : `gh pr create` / commentaires et
+    # lecture de la configuration du dépôt. Exposé sous GH_TOKEN par le
+    # module home-manager `github` (lu depuis /run/agenix au démarrage).
+    age.secrets."github-homelab-token" = {
+      owner = "logikdev";
+      mode = "0400";
+    };
   };
 
 in
