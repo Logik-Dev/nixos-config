@@ -5,13 +5,18 @@ description: Use when capturing an idea, maturing an idea, promoting it to a spe
 
 # Semis — idées, specs, tickets
 
-Le hub est un dépôt autonome : `~/Homelab/semis` (clones m4 et hyper). S'il
-manque, s'arrêter et le dire ; ne pas recréer de structure ailleurs.
+Le **corpus** vit dans `~/Homelab/semis` (clones m4 et hyper) : c'est le hub,
+un dépôt autonome de fiches, sans code. S'il manque, s'arrêter et le dire ; ne
+pas recréer de structure ailleurs.
 
-**Toutes les commandes ci-dessous se lancent depuis le hub, avec
-`nix run . --`.** Il n'y a pas de binaire `semis` installé globalement ; c'est
-la cause n°1 d'un agent qui improvise. `./result/bin/semis` fonctionne aussi
-après un `nix build`.
+L'**outil** est `semis`, la CLI du dépôt public `semis-cli`, installée sur m4 et
+hyper. Le corpus est un paramètre : `semis` le trouve par `SEMIS_HOME`,
+`--root`, ou en remontant depuis le dossier courant. Les commandes ci-dessous se
+lancent depuis le hub.
+
+Le hub épingle une révision de `semis-cli` dans sa flake ; `nixos-config`
+épingle la même en input. **Un bump est un ticket unique du hub qui touche les
+deux pins** — jamais un effet de bord d'un `nix flake update` global.
 
 ## Capture
 
@@ -19,17 +24,17 @@ Quand l'utilisateur dit « note une idée : … » :
 
 ```bash
 cd ~/Homelab/semis
-nix run . -- new "<titre court>" --note "<phrase verbatim>"
+semis new "<titre court>" --note "<phrase verbatim>"
 ```
 
 Aucune question, aucun tri. La CLI écrit, committe et affiche `I-nnnn`.
 
 ## Maturation
 
-« on travaille l'idée I-0012 » : lire `nix run . -- show I-0012`, mener une
+« on travaille l'idée I-0012 » : lire `semis show I-0012`, mener une
 passe de questions (skill `brainstorming`), ajouter une section
 `## <date> — maturation` au journal, mettre à jour les questions ouvertes. Le
-statut `mure` seulement sur décision explicite : `nix run . -- status I-0012 mure`.
+statut `mure` seulement sur décision explicite : `semis status I-0012 mure`.
 
 La passe couvre aussi le vocabulaire du domaine (termes, voisins, frontières,
 invariants) : brouillon sous `## Domaine` de la future spec, puis fiche
@@ -41,12 +46,12 @@ invariants) : brouillon sous `## Domaine` de la future spec, puis fiche
 approbation). **`promote` crée le fichier — ne jamais le créer à la main** :
 
 ```bash
-nix run . -- promote I-0012        # alloue S-nnnn, crée specs/<date>-<slug>.md, lie l'idée
+semis promote I-0012        # alloue S-nnnn, crée specs/<date>-<slug>.md, lie l'idée
 # écrire la prose DANS ce fichier (celui que promote vient de créer)
-nix run . -- status S-nnnn validee # seulement après approbation
+semis status S-nnnn validee # seulement après approbation
 ```
 
-À la validation, matérialiser le vocabulaire : `nix run . -- domain new <app>`
+À la validation, matérialiser le vocabulaire : `semis domain new <app>`
 si la fiche n'existe pas, y déplacer le brouillon `## Domaine`, laisser le lien
 dans la spec. La fiche fait ensuite autorité (skill `ddd`).
 
@@ -56,10 +61,10 @@ dans la spec. La fiche fait ensuite autorité (skill `ddd`).
 attendre l'approbation, puis :
 
 ```bash
-nix run . -- ticket --spec S-nnnn --titre "…" [--type bug|evolution|tache] [--depends T-nnnn]
-nix run . -- link T-nnnn --commit <sha>
-nix run . -- status T-nnnn fait
-nix run . -- release S-nnnn        # quand plus rien n'est ouvert
+semis ticket --spec S-nnnn --titre "…" [--type bug|evolution|tache] [--depends T-nnnn]
+semis link T-nnnn --commit <sha>
+semis status T-nnnn fait
+semis release S-nnnn        # quand plus rien n'est ouvert
 ```
 
 Après la livraison :
@@ -81,5 +86,5 @@ Après la livraison :
   cours avant.
 - **Push seulement sur demande explicite** ; signaler les commits locaux non
   poussés en fin de session.
-- `nix run . -- check` après toute écriture manuelle ; les avertissements de
-  fraîcheur ne bloquent pas.
+- `semis check` après toute écriture manuelle ; les avertissements de fraîcheur
+  ne bloquent pas.

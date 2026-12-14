@@ -219,12 +219,13 @@ in
                 model = "opencode-go/deepseek-v4.1-flash";
                 variant = "high";
                 prompt = ''
-                  Tu travailles dans /home/logikdev/Homelab/semis. Lis son AGENTS.md.
+                  Tu travailles dans /home/logikdev/Homelab/semis, le hub (corpus). Lis son AGENTS.md.
+                  Le corpus vit dans ce dépôt ; l'outil `semis` est la CLI du dépôt
+                  public semis-cli, installée sur m4 et hyper.
 
-                  - Toutes les commandes : `cd /home/logikdev/Homelab/semis && nix run . -- …`.
-                    Il n'y a pas de binaire `semis` global.
-                  - Capture : `nix run . -- new …` (commits locaux autorisés).
-                  - Promotion : `nix run . -- promote <I-id>` crée le fichier de
+                  - Toutes les commandes : `semis …` depuis le hub.
+                  - Capture : `semis new …` (commits locaux autorisés).
+                  - Promotion : `semis promote <I-id>` crée le fichier de
                     spec ; écrire la prose dedans, ne jamais créer ce fichier.
                   - Statuts et liens uniquement via la CLI (`status`, `promote`,
                     `ticket`, `link`, `release`) ; ne jamais éditer le frontmatter à la main.
@@ -234,8 +235,10 @@ in
                     besoin changé : `new --suite-de <I-id>`, puis maturation complète.
                   - Portes humaines : `mure`, spec `validee` et découpage ne se
                     font que sur décision explicite.
+                  - Bump de l'outil : un ticket unique du hub aligne le pin de sa flake
+                    et l'input `semis` de nixos-config ; jamais un `nix flake update` global.
                   - Push seulement sur demande ; signale les commits non poussés.
-                  - `nix run . -- check` après toute écriture manuelle.
+                  - `semis check` après toute écriture manuelle.
                 '';
               };
 
