@@ -35,6 +35,9 @@ jobs:
   review:
     name: review
     if: github.event_name == 'pull_request'
+    # Sur le runner unique, la revue (~8 min) ne doit pas retarder le status
+    # check requis par la protection de main : check passe d'abord.
+    needs: check
     runs-on: [self-hosted, linux, x64, hyper]
     # Non bloquant au démarrage : la revue éclaire l'humain, le status check
     # requis par la protection de main reste `check`.

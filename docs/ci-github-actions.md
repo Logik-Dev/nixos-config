@@ -112,7 +112,9 @@ un deploy en cours n'est jamais annulé). Tous les jobs tournent sur
 
 ### Job `review` (`pull_request`, non bloquant)
 
-Sur le runner de hyper, sans secret Actions supplémentaire : il réutilise
+Il dépend de `check` (`needs: check`) : sur le runner unique, la revue (~8 min
+pour un gros diff) ne doit pas retarder le status check requis. Il tourne sur
+le runner de hyper, sans secret Actions supplémentaire : il réutilise
 l'authentification OpenCode de `logikdev` (`~/.local/share/opencode/auth.json`)
 et le `GITHUB_TOKEN` du job (`permissions: pull-requests: write`) :
 
