@@ -18,11 +18,11 @@ purement mécanique (format, bump, doc).
 ## Avant d'écrire du code
 
 1. Identifier l'application (`semis`, `homelab-tools`, `lab-doc`, …) et lire
-   sa fiche : `cd ~/Homelab/semis && nix run . -- domain show <app>`.
+   sa fiche : `cd ~/Homelab/semis && semis domain show <app>`.
 2. Si la tâche vient d'un ticket, lire aussi le `## Domaine` de sa spec : le
    vocabulaire du ticket doit être celui de la fiche.
 3. Si la fiche n'existe pas, ne pas improviser : la créer pendant la
-   conception (`nix run . -- domain new <app>`), remplir les termes avec
+   conception (`semis domain new <app>`), remplir les termes avec
    l'humain, puis seulement proposer le code.
 
 ## Pendant
@@ -40,7 +40,7 @@ purement mécanique (format, bump, doc).
 ## Après
 
 - Mettre la fiche à jour dans le même travail : `maj`, termes ajoutés ou
-  redéfinis ; commit dans semis, `nix run . -- check` vert.
+  redéfinis ; commit dans semis, `semis check` vert (depuis le hub).
 - Signaler dans le compte rendu les changements de vocabulaire.
 
 ## Non-objectifs
