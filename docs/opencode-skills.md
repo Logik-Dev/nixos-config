@@ -92,7 +92,7 @@ le dépôt.
   `repo_sync_semis_*`. Les noms `nixos_config_*` du dépôt principal sont
   inchangés (le script lit `SYNC_PROM`/`SYNC_PREFIX`).
 - **Digest semis** : `semis-digest.timer` (lundi 08:00) lance
-  `nix run . -- digest` depuis le clone et publie sur le topic ntfy `semis`
+  `semis digest` depuis le clone et publie sur le topic ntfy `semis`
   (grant `write-only` dans `ntfy-setup`) ; les deux unités `repo-sync-semis` et
   `semis-digest` ont `ConditionPathExists` pour être sautées tant que le clone
   manque.

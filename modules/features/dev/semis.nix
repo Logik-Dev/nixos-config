@@ -10,12 +10,13 @@
     let
       cfg = config.homelab.semis;
       homelabTools = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.homelab-tools;
+      semis = inputs.semis.packages.${pkgs.stdenv.hostPlatform.system}.semis;
 
       digestScript = pkgs.writeShellScript "semis-digest" ''
         # NixOS préfixe le script par `set -e` : un digest vide ou un échec
         # réseau ne doit pas faire échouer l'unité.
         set +e
-        out=$(nix --extra-experimental-features 'nix-command flakes' run . -- digest 2>/dev/null)
+        out=$(semis digest 2>/dev/null)
         [ -n "$out" ] || exit 0
         printf '%s' "$out" | "${homelabTools}/bin/homelab-tools" ntfy publish \
           --topic "${cfg.topic}" --title "🌱 Semis — revue" --tags seedling --priority low
@@ -50,7 +51,7 @@
           # plutôt que faire échouer l'activation.
           unitConfig.ConditionPathExists = cfg.home;
           path = [
-            pkgs.nix
+            semis
             pkgs.git
             pkgs.coreutils
           ];
