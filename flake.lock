@@ -523,6 +523,7 @@
         "nur": "nur",
         "rankoder": "rankoder",
         "rust-overlay": "rust-overlay",
+        "semis": "semis",
         "treefmt-nix": "treefmt-nix_2"
       }
     },
@@ -543,6 +544,26 @@
       "original": {
         "owner": "oxalica",
         "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "semis": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797197094,
+        "narHash": "sha256-4GwjWntrY1+ZV3ilatdi3Yg3/Sg2KKK87UkPqsZenfE=",
+        "owner": "Logik-Dev",
+        "repo": "semis-cli",
+        "rev": "a970dbd2935529fb032bee0355aa64a5a3d9b9a1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Logik-Dev",
+        "repo": "semis-cli",
         "type": "github"
       }
     },

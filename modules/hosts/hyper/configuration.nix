@@ -57,6 +57,7 @@ let
       router-tailscale
       seedbox
       semis
+      semis-cli
       slskd
       smartd
       syncthing

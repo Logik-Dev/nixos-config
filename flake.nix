@@ -59,6 +59,11 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # CLI du hub semis (dépôt public): installée comme un outil, sans secret.
+    semis = {
+      url = "github:Logik-Dev/semis-cli";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
 
     jj-starship = {
       url = "github:dmmulroy/jj-starship";

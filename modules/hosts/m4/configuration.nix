@@ -12,6 +12,7 @@ let
       logikdev
       neovim-full
       ollama
+      semis-cli
       tailscale
     ];
 
