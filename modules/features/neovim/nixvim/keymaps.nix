@@ -68,16 +68,6 @@ let
         # Explorateur (les finders f* vivent dans picker.nix)
         (normal "Toggle file tree" "<leader>e" "<Cmd>Neotree toggle<CR>")
 
-        # Jujutsu
-        (normal "Describe (buffer)" "<leader>jd" "<Cmd>J describe<CR>")
-        (normal "New change" "<leader>jn" "<Cmd>J new<CR>")
-        (normal "Squash" "<leader>js" "<Cmd>J squash<CR>")
-        (normal "Edit change" "<leader>je" "<Cmd>J edit<CR>")
-        (normal "Bookmark" "<leader>jb" "<Cmd>J bookmark<CR>")
-        (normal "Log" "<leader>jl" "<Cmd>J log<CR>")
-        (normal "Rebase" "<leader>jr" "<Cmd>J rebase<CR>")
-        (normal "Undo" "<leader>ju" "<Cmd>J undo<CR>")
-
         # Recherche-remplacement (grug-far)
         (normal "Search and replace (grug-far)" "<leader>sR" "<Cmd>GrugFar<CR>")
 
@@ -196,10 +186,6 @@ let
         {
           __unkeyed-1 = "<leader>g";
           group = "Git";
-        }
-        {
-          __unkeyed-1 = "<leader>j";
-          group = "Jujutsu";
         }
         {
           __unkeyed-1 = "<leader>p";

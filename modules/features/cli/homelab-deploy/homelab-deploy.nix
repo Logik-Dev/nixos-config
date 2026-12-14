@@ -27,9 +27,8 @@ let
         (pkgs.lib.makeBinPath [
           pkgs.nh
           pkgs.nix
-          # Synchronisation du clone avant le check (fetch + rebase seulement
-          # si la working copy est vide). `git` est requis par jj.
-          pkgs.jujutsu
+          # Synchronisation git du clone avant le check (fetch + avance
+          # rapide seulement sur `main` avec un arbre propre).
           pkgs.git
         ])
         "--set"

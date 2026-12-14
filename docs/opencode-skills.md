@@ -10,30 +10,30 @@ encodent les pièges du dépôt. Tout est **déclaratif et épinglé** (aucun
 |---|---|---|
 | Superpowers 7.1.0 (plugin) | `modules/features/dev/superpowers.nix` | 14 skills : brainstorm, plans, TDD, debug, review, vérification |
 | mattpocock/skills | `modules/features/dev/agent-skills.nix` | `retro`, `handoff`, `wizard` (les seuls non redondants ici) |
-| Skills maison | `modules/features/dev/skills/` | `homelab-deploy`, `systemd-forensics`, `nix-module-change`, `docs-sync`, `rust-crate-change`, `jj-sync`, `using-git-worktrees`, `semis`, `ddd` |
+| Skills maison | `modules/features/dev/skills/` | `homelab-deploy`, `systemd-forensics`, `nix-module-change`, `docs-sync`, `rust-crate-change`, `git-sync`, `semis`, `ddd` |
 
 Le plugin Superpowers injecte `using-superpowers` à chaque tour : l'agent
 **cherche une skill avant de répondre**. Les instructions d'`AGENTS.md` priment
 explicitement sur les skills (clause upstream), d'où les préférences déclarées
 plus bas.
 
-## Les deux patchs de Superpowers
+## Le patch de Superpowers
 
-1. `docs/superpowers` → `.agents`. `checks.docs-coverage` exige que tout `.md`
-   sous `docs/` figure dans `SUMMARY.md` ; les specs et plans produits par
-   l'agent ne doivent pas casser le build. Les specs vont dans `.agents/specs/`
-   (versionnées), les plans/ledgers éphémères dans `.agent-plans/<horodatage>/`.
-2. `using-git-worktrees` est **retiré** de la source et remplacé par la version
-   jj (`jj workspace add --colocate`) : `git worktree add` crée un état que jj ne
-   voit pas.
+`docs/superpowers` → `.agents`. `checks.docs-coverage` exige que tout `.md`
+sous `docs/` figure dans `SUMMARY.md` ; les specs et plans produits par
+l'agent ne doivent pas casser le build. Les specs vont dans `.agents/specs/`
+(versionnées), les plans/ledgers éphémères dans `.agent-plans/<horodatage>/`.
 
-Les deux patchs ont une assertion de build : si upstream change ces chemins, la
-dérivation échoue bruyamment (pas de dérive silencieuse).
+Le patch a une assertion de build : si upstream change ce chemin, la dérivation
+échoue bruyamment (pas de dérive silencieuse). Le skill upstream
+`using-git-worktrees` est conservé tel quel (git worktrees natifs).
 
 ## Préférences déclarées (AGENTS.md)
 
-- Pas de worktree git ; isolation = `jj workspace add --colocate .worktrees/<nom>`.
-- Pas de branche git : checkpoints par `jj describe -m` + `jj new`.
+- Worktrees git natifs (skill upstream `using-git-worktrees`) pour isoler un
+  travail ; `.worktrees/` est ignoré.
+- Branche par feature ; checkpoints par `git add`/`git commit -m`, message
+  Conventional Commits.
 - Jamais `git commit`/`push` sans demande explicite.
 - Plans/specs hors `docs/` (voir ci-dessus).
 - TDD réel uniquement sur `homelab-tools`, `lab-doc`, l'orchestrateur Python ;
@@ -67,7 +67,7 @@ structure des fiches.
   (`modules/hosts/hyper/home.nix`) et alias `github-semis` pour le hub —
   **hyper uniquement**. m4 et sonicmaster n'ont ni les alias ni les deploy keys :
   m4 utilise sa clé de compte, sonicmaster n'a pas d'accès GitHub.
-- Signature : `signing.key = /run/agenix/github-signing-key` dans git **et** jj.
+- Signature : `signing.key = /run/agenix/github-signing-key` dans git.
   `~/.config/git/allowed_signers` contient les deux clés publiques de signature
   (vérification locale ; GitHub vérifie de son côté).
 
@@ -80,16 +80,16 @@ key). Révoquer l'ancienne.
 Chaque hôte a son clone (`/home/logikdev/Homelab/Nixos`) ; plus de Syncthing sur
 le dépôt.
 
-- `homelab-deploy` fait un préflight `jj git fetch` + rebase **si la working copy
-  est vide**.
+- `homelab-deploy` fait un préflight `git fetch` + avance rapide
+  **seulement sur `main` avec un arbre propre**.
 - Sur hyper, `homelab.repoSync` (timer 10 min) maintient `lab-doc` à jour :
-  fetch, puis rebase conditionnel (working copy vide). Working copy non vide =
-  une session écrit → pas de rebase, métrique
-  `nixos_config_sync_skipped`.
-- `homelab.repoSync.extraRepos` ajoute le hub `semis` :
-  `repo-sync-semis.timer` (même cadence) écrit
-  `/var/lib/node-exporter-textfile/repo-sync-semis.prom` avec les métriques
-  `repo_sync_semis_*`. Les noms `nixos_config_*` du dépôt principal sont
+  fetch, puis avance rapide conditionnelle (sur `main`, arbre propre). Un arbre
+  sale ou une autre branche = une session travaille → pas de synchronisation,
+  métrique `nixos_config_sync_skipped`.
+- `homelab.repoSync.extraRepos` ajoute le hub `semis` et `semis-cli` :
+  `repo-sync-semis.timer` / `repo-sync-semis_cli.timer` (même cadence)
+  écrivent leur `.prom` avec les métriques `repo_sync_semis_*` /
+  `repo_sync_semis_cli_*`. Les noms `nixos_config_*` du dépôt principal sont
   inchangés (le script lit `SYNC_PROM`/`SYNC_PREFIX`).
 - **Digest semis** : `semis-digest.timer` (lundi 08:00) lance
   `semis digest` depuis le clone et publie sur le topic ntfy `semis`

@@ -33,8 +33,7 @@
       '';
     in
     {
-      # Les entrées explicites de `skills` ont la précédence la plus haute :
-      # `using-git-worktrees` (version jj) écrase bien l'ID des autres sources.
+      # Les entrées explicites de `skills` ont la précédence la plus haute.
       programs.opencode.settings.skills = [ "${bundle}" ];
     };
 }

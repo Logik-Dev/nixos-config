@@ -48,30 +48,30 @@ in
             name = "review";
             description = "Relis le diff courant";
             allowedTools = [
-              "Bash(jj diff:*)"
-              "Bash(jj log:*)"
+              "Bash(git diff:*)"
+              "Bash(git log:*)"
               "Read"
               "Grep"
               "Glob"
             ];
-            ctx = "Diff à relire :\n\n!`jj diff --git`";
+            ctx = "Diff à relire :\n\n!`git diff HEAD`";
           };
 
           commit = p.forClaude {
             name = "commit";
             description = "Propose un message de commit pour le diff courant";
             allowedTools = [
-              "Bash(jj diff:*)"
-              "Bash(jj log:*)"
+              "Bash(git diff:*)"
+              "Bash(git log:*)"
             ];
             ctx = ''
               Diff :
 
-              !`jj diff --git`
+              !`git diff HEAD`
 
               Commits récents, pour le ton et les scopes en usage :
 
-              !`jj log -r 'ancestors(@, 8)' --no-graph -T 'description.first_line() ++ "\n"'`
+              !`git log -n 8 --oneline`
             '';
           };
 

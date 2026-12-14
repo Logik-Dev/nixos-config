@@ -4,8 +4,7 @@ let
   flake.modules.generic.nixvim.imports = [ ui ];
 
   # Lot B (`docs/nixvim-sur-m4-plan.md` §03) : la pile d'interface. Le thème
-  # tokyonight `night` remplace vscode ; lualine n'a pas de composant branch
-  # (dépôt jj colocalisé en HEAD détaché permanent).
+  # tokyonight `night` remplace vscode ; lualine affiche la branche git.
   ui = _: {
     colorschemes.tokyonight = {
       enable = true;
@@ -37,8 +36,10 @@ let
           };
           sections = {
             lualine_a = [ "mode" ];
-            # Pas de `branch` : le dépôt est en HEAD détaché en permanence.
-            lualine_b = [ "diagnostics" ];
+            lualine_b = [
+              "branch"
+              "diagnostics"
+            ];
             lualine_c = [
               {
                 __unkeyed-1 = "filename";

@@ -84,7 +84,7 @@ _: {
       # Groupe `users` en écriture : `repo-sync` tourne en `logikdev` (groupe
       # primaire `users`) et doit déposer son .prom ici. Les autres producteurs
       # tournent en root ; 0775 ne change rien pour eux et évite de faire tourner
-      # un fetch jj (qui écrit dans le clone de l'utilisateur) sous root.
+      # un fetch git (qui écrit dans le clone de l'utilisateur) sous root.
       systemd.tmpfiles.rules = [ "d /var/lib/node-exporter-textfile 0775 root users -" ];
 
       notify.services = [ "prometheus-node-exporter" ];

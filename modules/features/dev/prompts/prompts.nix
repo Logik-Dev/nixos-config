@@ -4,7 +4,7 @@ let
   # Corpus de prompts partagé entre les consommateurs qui n'ont pas la même
   # syntaxe d'injection de contexte :
   #
-  #   opencode-nvim  `@this`, `@buffer`, `@diagnostics`, `@jj`…
+  #   opencode-nvim  `@this`, `@buffer`, `@diagnostics`…
   #   claude-code    frontmatter YAML, `$ARGUMENTS`, `!`cmd``
   #
   # Ce qui est réellement partageable est donc le CORPS — méthode, priorités,

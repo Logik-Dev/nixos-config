@@ -69,8 +69,7 @@ Les approbations sont globales (`permission.bash` dans
 
 - **ask** : `sudo`, `nh`, `nixos-rebuild`, `darwin-rebuild`, `homelab-deploy`,
   `systemctl start/stop/restart/…`, `podman`/`docker`, `rm`, `git commit/push`,
-  `jj describe/commit/squash/abandon`, reset/clean, garbage collection,
-  `reboot`/`shutdown`.
+  reset/clean, garbage collection, `reboot`/`shutdown`.
 - **deny** : `mkfs*`, `wipefs*`, `parted*`, `fdisk*`, `sgdisk*`,
   `zpool destroy*`, `zfs destroy*`, `dd … of=/dev/*`, `cryptsetup*`.
 

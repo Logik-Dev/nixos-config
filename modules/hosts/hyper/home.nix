@@ -4,7 +4,6 @@ let
     host = "hyper";
     modules =
       (with inputs.self.modules.homeManager; [
-        jj
         dev
       ])
       ++ [

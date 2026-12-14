@@ -1,6 +1,6 @@
 { inputs, ... }:
 let
-  # Injecte l'overlay au niveau système (nixos + darwin), cf. dev/jj.nix :
+  # Injecte l'overlay au niveau système (nixos + darwin) :
   # `home-manager.useGlobalPkgs` interdit les options `nixpkgs.*` dans un
   # module home-manager. L'overlay est paresseux — les hôtes qui n'importent
   # pas `dev-rust` ne construisent rien.

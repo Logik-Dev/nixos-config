@@ -30,32 +30,28 @@
         skipped=0
         rebased=0
 
-        if [ -d .jj ]; then
+        if [ -e .git ]; then
           # stderr reste visible : un échec de fetch (réseau, clé, ssh absent)
           # doit atterrir dans le journal, pas être avalé.
-          jj git fetch --quiet >/dev/null
+          git fetch --quiet >/dev/null
           [ $? -eq 0 ] && fetch_ok=1
 
-          # `@-..main@origin` : ne dépend pas du bookmark local `main` (qui
-          # suit origin quand il est tracké, donc `main..main@origin` serait
-          # toujours vide). On mesure l'écart entre le parent de la working
-          # copy et origin.
-          behind=$(jj log -r '@-..main@origin' --no-graph \
-            -T 'commit_id.short() ++ "\n"' 2>/dev/null | grep -c .)
-
-          empty=$(jj log -r @ --no-graph -T 'empty' 2>/dev/null | tr -d '[:space:]')
+          # Commits d'origin/main absents de la branche locale `main`.
+          behind=$(git rev-list --count main..origin/main 2>/dev/null)
+          if ! printf '%s' "$behind" | grep -qE '^[0-9]+$'; then behind=0; fi
 
           if [ "$fetch_ok" -eq 1 ] && [ "$behind" -gt 0 ]; then
-            if [ "$empty" = "true" ]; then
-              jj rebase -d main@origin >/dev/null 2>&1
+            branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null)
+            if [ "$branch" = "main" ] && [ -z "$(git status --porcelain 2>/dev/null)" ]; then
+              git merge --ff-only --quiet origin/main >/dev/null 2>&1
               if [ $? -eq 0 ]; then
                 rebased=1
                 behind=0
               fi
             else
-              # Une session (agent ou humaine) écrit dans la working copy : ne pas
-              # rebaser. On expose l'état, `homelab-deploy`/`jj-sync` s'en chargera
-              # au prochain point d'action.
+              # Une session (agent ou humaine) écrit ou travaille sur une autre
+              # branche : ne pas déplacer le clone. On expose l'état ; le
+              # prochain point d'action (git-sync, homelab-deploy) s'en chargera.
               skipped=1
             fi
           fi
@@ -63,13 +59,13 @@
 
         tmp="$prom_file.tmp"
         cat > "$tmp" <<EOF
-        # HELP ''${prefix}_fetch_ok Dernier fetch jj réussi (1) ou non (0).
+        # HELP ''${prefix}_fetch_ok Dernier fetch git réussi (1) ou non (0).
         # TYPE ''${prefix}_fetch_ok gauge
-        # HELP ''${prefix}_behind_commits Commits de main@origin absents de main local.
+        # HELP ''${prefix}_behind_commits Commits de origin/main absents de main local.
         # TYPE ''${prefix}_behind_commits gauge
-        # HELP ''${prefix}_sync_skipped Rebase automatique sauté (working copy non vide).
+        # HELP ''${prefix}_sync_skipped Synchronisation automatique sautée (arbre sale ou autre branche).
         # TYPE ''${prefix}_sync_skipped gauge
-        # HELP ''${prefix}_sync_rebased Un rebase automatique a eu lieu lors de ce run.
+        # HELP ''${prefix}_sync_rebased Une avance rapide automatique a eu lieu lors de ce run.
         # TYPE ''${prefix}_sync_rebased gauge
         # HELP ''${prefix}_sync_timestamp Horodatage du dernier run.
         # TYPE ''${prefix}_sync_timestamp gauge
@@ -83,7 +79,6 @@
       '';
 
       servicePath = [
-        pkgs.jujutsu
         pkgs.git
         # `git fetch` délègue à `ssh` : le `path` d'une unité REMPLACE le
         # PATH ambiant, donc sans openssh le fetch échoue en silence.
@@ -140,7 +135,7 @@
         map (repo: {
           name = "repo-sync-${repo.name}";
           value = mkService {
-            description = "Fetch jj + rebase conditionnel de ${repo.name}";
+            description = "Fetch git + avance rapide conditionnelle de ${repo.name}";
             inherit (repo) path;
             promFile = "/var/lib/node-exporter-textfile/repo-sync-${repo.name}.prom";
             prefix = "repo_sync_${repo.name}";
@@ -167,7 +162,7 @@
         interval = lib.mkOption {
           type = lib.types.str;
           default = "10min";
-          description = "Période des timers (le fetch tourne en lecture, le rebase seulement si la working copy est vide).";
+          description = "Période des timers (le fetch tourne en lecture, l'avance rapide seulement sur main avec un arbre propre).";
         };
 
         extraRepos = lib.mkOption {
@@ -186,14 +181,14 @@
             }
           );
           default = [ ];
-          description = "Dépôts supplémentaires recevant leur propre fetch/rebase (métriques `repo_sync_<nom>_*`).";
+          description = "Dépôts supplémentaires recevant leur propre fetch/avance rapide (métriques `repo_sync_<nom>_*`).";
         };
       };
 
       config = lib.mkIf cfg.enable {
         systemd.services = {
           repo-sync = mkService {
-            description = "Fetch jj + rebase conditionnel du clone Nixos";
+            description = "Fetch git + avance rapide conditionnelle du clone Nixos";
             path = cfg.repo;
             promFile = "/var/lib/node-exporter-textfile/repo-sync.prom";
             prefix = "nixos_config";

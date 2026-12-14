@@ -60,7 +60,6 @@ L'hôte l'importe par son nom : `with inputs.self.modules.nixos; [ audio ... ]`.
   flake.modules.homeManager.dev.imports = with inputs.self.modules.homeManager; [
     dev-direnv
     git
-    jj
   ];
 }
 ```
@@ -107,7 +106,7 @@ Autres splits : `traefik/{options,static,dynamic}.nix`,
 let
   host = (inputs.self.lib.mk-host {
     host = "hyper";
-    modules = with inputs.self.modules.homeManager; [ jj dev ];
+    modules = with inputs.self.modules.homeManager; [ dev ];
   });
   flake.homeConfigurations."logikdev@hyper" = host.homeConfig.config;
   flake.modules.nixos.hyper.imports = [ host.homeImport ];

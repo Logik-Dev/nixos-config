@@ -72,4 +72,4 @@ Feature modules live under `modules/features/<category>/<name>.nix`, host config
 
 ## VCS
 
-[Jujutsu](https://github.com/jj-vcs/jj) (`jj`) — the `.jj/` directory is managed by jj alongside `.git/`.
+Git — branches par feature, commits atomiques et worktrees pour isoler un travail ; `main` reste linéaire (PR squashées).

@@ -5,7 +5,6 @@
     agent-skills
     dev-direnv
     git
-    jj
     opencode
     superpowers
   ];

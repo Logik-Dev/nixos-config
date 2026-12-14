@@ -16,7 +16,7 @@
 def main [
   host?: string@hosts # hôte cible ; par défaut la machine locale
   --skip-check        # sauter le `nix flake check` préalable
-  --skip-sync         # ne pas fetch/rebase le clone avant le déploiement
+  --skip-sync         # ne pas fetch/avancer le clone avant le déploiement
   --nom               # garder nix-output-monitor (TTY interactif seulement)
   --dry               # afficher la commande `nh` sans rien exécuter
   --force             # passer outre un build déjà en cours sur la cible
@@ -112,47 +112,40 @@ def remote-builds [host: string] {
       }
 }
 
-# Met le clone à jour avant de construire. `jj git fetch` est en lecture ; le
-# rebase n'a lieu que si la working copy est vide, pour ne jamais déplacer du
-# travail en cours.
+# Met le clone à jour avant de construire. `git fetch` est en lecture ;
+# l'avance rapide n'a lieu que sur `main` avec un arbre propre, pour ne jamais
+# déplacer du travail en cours.
 def sync-repo [flake: string] {
     # Chaque hôte a son clone : un fetch avant de construire évite de déployer
-    # un état en retard sur origin. Le rebase est conditionnel — une working
-    # copy non vide signifie qu'une session écrit, on ne la déplace pas.
-    if not ($flake | path join ".jj" | path exists) { return }
+    # un état en retard sur origin. L'avance rapide est conditionnelle — un
+    # arbre sale ou une autre branche signifie qu'une session travaille, on ne
+    # la déplace pas.
+    if not ($flake | path join ".git" | path exists) { return }
 
-    let fetch = (^jj --repository $flake git fetch | complete)
+    let fetch = (^git -C $flake fetch --quiet | complete)
     if $fetch.exit_code != 0 {
-        print -e "jj git fetch a échoué : clone non synchronisé (réseau ou deploy key ?)."
+        print -e "git fetch a échoué : clone non synchronisé (réseau ou deploy key ?)."
         print -e ($fetch.stderr | str trim)
         return
     }
 
-    let log = (
-        ^jj --repository $flake log -r "@-..main@origin" --no-graph \
-            -T 'commit_id.short() ++ "\n"' | complete
-    )
-    let behind = (
-        $log.stdout
-        | lines
-        | where {|l| $l | is-not-empty }
-        | length
-    )
+    let count = (^git -C $flake rev-list --count main..origin/main | complete)
+    if $count.exit_code != 0 { return }
+    let behind = $count.stdout | str trim | into int
     if $behind == 0 { return }
 
-    let empty = (
-        ^jj --repository $flake log -r @ --no-graph -T "empty" \
-            | complete | get stdout | str trim
-    )
-    if $empty != "true" {
-        print -e $"clone en retard de ($behind) commit(s) et working copy non vide : pas de rebase automatique."
+    let branch = (^git -C $flake symbolic-ref --quiet --short HEAD | complete)
+    let branch_name = $branch.stdout | str trim
+    let status = (^git -C $flake status --porcelain | complete)
+    if $branch.exit_code != 0 or $branch_name != "main" or ($status.stdout | is-not-empty) {
+        print -e $"clone en retard de ($behind) commit(s) : pas de synchronisation automatique (hors main ou arbre non propre)."
         return
     }
 
-    let rebase = (^jj --repository $flake rebase -d "main@origin" | complete)
-    if $rebase.exit_code != 0 {
-        print -e "jj rebase a échoué : le clone reste en retard (conflit ?)."
-        print -e ($rebase.stderr | str trim)
+    let merge = (^git -C $flake merge --ff-only --quiet origin/main | complete)
+    if $merge.exit_code != 0 {
+        print -e "git merge --ff-only a échoué : le clone reste en retard (divergence ?)."
+        print -e ($merge.stderr | str trim)
         return
     }
     print $"clone mis à jour : ($behind) commit(s) intégré(s) depuis origin."

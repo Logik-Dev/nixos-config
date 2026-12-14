@@ -71,7 +71,7 @@ let
         treesj = {
           enable = true;
           # Défauts `<leader>m`/`<leader>j`/`<leader>s` : collisions avec les
-          # groupes Jujutsu et Search de la taxonomie.
+          # groupes de keymaps du dépôt.
           settings.use_default_keymaps = false;
         };
         flash = {
@@ -79,19 +79,6 @@ let
           # `/` et `?` affichent les labels de saut (comme le mode char sur f/t).
           settings.modes.search.enabled = true;
         };
-
-        # Jujutsu : describe en buffer (à côté du diff), log, squash, undo…
-        # `codediff` est le backend de diff choisi ; `jujutsu` arrive par les
-        # dépendances du module.
-        jj = {
-          enable = true;
-          settings = {
-            picker.snacks = { };
-            diff.backend = "codediff";
-            cmd.describe.editor.type = "buffer";
-          };
-        };
-        codediff.enable = true;
 
         crates = {
           enable = true;

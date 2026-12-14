@@ -92,7 +92,7 @@ let
         ];
       }
       # Clés git dédiées à hyper : deploy key (push du dépôt) et clé de
-      # signature (commits vérifiés). Lues par `git`/`jj` en logikdev.
+      # signature (commits vérifiés). Lues par `git` en logikdev.
       {
         age.secrets."github-deploy-key" = {
           owner = "logikdev";

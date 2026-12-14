@@ -109,7 +109,7 @@ let
     opencode = opencodeBin final;
   };
 
-  # Injecte l'overlay au niveau système (nixos + darwin), cf. dev/jj.nix.
+  # Injecte l'overlay au niveau système (nixos + darwin).
   # `programs.opencode.package` récupère ainsi `pkgs.opencode` overridé.
   applyOverlay = {
     nixpkgs.overlays = [ overlay ];
@@ -195,7 +195,7 @@ in
                   Tu opères le serveur hyper à distance depuis l'app OpenCode.
 
                   - Travaille dans /home/logikdev/Homelab/Nixos.
-                  - Lis AGENTS.md et respecte ses conventions (jj/git, treefmt,
+                  - Lis AGENTS.md et respecte ses conventions (git, treefmt,
                     checks de doc, pièges restic/pgBackRest).
                   - Planifie d'abord ; n'édite qu'après avoir compris l'état.
                   - Avant un deploy, vérifie `systemctl --failed` et les timers
@@ -317,11 +317,6 @@ in
               edit = "allow";
               bash = {
                 "*" = lib.hm.dag.entryBefore [
-                  "jj describe*"
-                  "jj commit*"
-                  "jj squash*"
-                  "jj abandon*"
-                  "jj git push*"
                   "git commit*"
                   "git push*"
                   "git reset --hard*"
@@ -359,11 +354,6 @@ in
                   "dd if=*of=/dev/*"
                   "cryptsetup*"
                 ] "allow";
-                "jj describe*" = "ask";
-                "jj commit*" = "ask";
-                "jj squash*" = "ask";
-                "jj abandon*" = "ask";
-                "jj git push*" = "ask";
                 "git commit*" = "ask";
                 "git push*" = "ask";
                 "git reset --hard*" = "ask";
