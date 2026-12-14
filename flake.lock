@@ -514,11 +514,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797197094,
-        "narHash": "sha256-4GwjWntrY1+ZV3ilatdi3Yg3/Sg2KKK87UkPqsZenfE=",
+        "lastModified": 1797274576,
+        "narHash": "sha256-Monc0aQM5A0ViwHsW81gMDPFNHfYRHXo7SZceNypI/U=",
         "owner": "Logik-Dev",
         "repo": "semis-cli",
-        "rev": "a970dbd2935529fb032bee0355aa64a5a3d9b9a1",
+        "rev": "250aa915e1a12d9a77562390f1865d89ea817152",
         "type": "github"
       },
       "original": {
