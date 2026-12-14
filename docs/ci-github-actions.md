@@ -33,7 +33,7 @@ Le module `modules/features/dev/github-runner.nix` déclare
 |---|---|
 | Unité | `github-runner-hyper.service` |
 | Utilisateur / groupe | `logikdev` / `users` |
-| Workdir dédié | `/home/logikdev/actions-runner/hyper` |
+| Workdir dédié | `/var/lib/github-runner-work/hyper` (StateDirectory systemd) |
 | Labels exacts | `self-hosted`, `linux`, `x64`, `hyper` |
 | Token d'enregistrement | `tokenFile = /run/agenix/github-homelab-token` (PAT fine-grained, jamais dans le store) |
 | PATH du service | `/run/wrappers/bin:/home/logikdev/.nix-profile/bin:/run/current-system/sw/bin` |
@@ -286,4 +286,4 @@ Pour valider la pipeline (ticket T-0026) :
 | Job `review` sans commentaire | `continue-on-error: true` : la revue est non bloquante ; regarder le log du job et l'auth OpenCode de `logikdev` sur hyper (`opencode auth list`). |
 | `deploy` en échec avant activation | Garde-fou backups/drills actif depuis plus de 30 min, ou `homelab-deploy`/`nix flake check` en échec : lire le log du run et le ntfy d'échec. |
 | `push main` refusé | Attendu : `main` est protégée. Passer par une branche + PR. |
-| Le workspace de job contient des restes | Le workdir `/home/logikdev/actions-runner/hyper` est nettoyé au redémarrage du service ; `actions/checkout` remet le checkout à plat à chaque job. |
+| Le workspace de job contient des restes | Le workdir `/var/lib/github-runner-work/hyper` est nettoyé au redémarrage du service ; `actions/checkout` remet le checkout à plat à chaque job. |

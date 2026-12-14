@@ -27,9 +27,14 @@ _: {
         };
 
         workDir = lib.mkOption {
-          description = "Répertoire de travail dédié du runner (checkout des jobs).";
+          description = ''
+            Répertoire de travail dédié du runner (checkout des jobs). Placé
+            dans un StateDirectory systemd pour exister avant le BindPaths /
+            WorkingDirectory du service (un tmpfiles n'est pas ordonné avant
+            le démarrage du service lors d'un switch).
+          '';
           type = lib.types.str;
-          default = "/home/logikdev/actions-runner/hyper";
+          default = "/var/lib/github-runner-work/hyper";
         };
 
         labels = lib.mkOption {
@@ -107,9 +112,16 @@ _: {
           # neutralise pour que l'environnement du service soit exactement
           # extraEnvironment.PATH.
           path = lib.mkForce [ ];
-        };
 
-        systemd.tmpfiles.rules = [ "d ${cfg.workDir} 0755 logikdev users -" ];
+          # StateDirectory crée le workDir avant le démarrage (et donc avant
+          # BindPaths/WorkingDirectory), contrairement à un tmpfiles. Le module
+          # nixpkgs en déclare déjà un pour l'état du runner ; on ajoute le
+          # workDir dans la même liste.
+          serviceConfig.StateDirectory = lib.mkForce [
+            "github-runner/${cfg.name}"
+            "github-runner-work/${cfg.name}"
+          ];
+        };
       };
     };
 }
