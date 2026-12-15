@@ -1,6 +1,6 @@
 # Usine à tickets — exécution parallèle et autonome depuis semis
 
-Date : 2026-12-14 · Statut : brouillon (en attente d'approbation)
+Date : 2026-12-14 · Statut : approuvée (pipeline CI livrée en PR #2, factory à implémenter)
 
 ## Intention
 

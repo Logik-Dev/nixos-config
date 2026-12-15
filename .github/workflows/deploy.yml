@@ -26,6 +26,8 @@ jobs:
       PATH: /run/wrappers/bin:/home/logikdev/.nix-profile/bin:/run/current-system/sw/bin
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       # Un switch pendant un job restic/pgBackRest ou un drill annule les jobs
       # de démarrage des services applicatifs (cf. AGENTS.md). Le script arrête

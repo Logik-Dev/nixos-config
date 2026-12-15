@@ -428,7 +428,10 @@
         importants du fichier de revue joint, ou l'échec de nix flake check joint.
         Mets à jour doc/spec si nécessaire. Lance nix fmt puis nix flake check.
         Ne commite pas, ne pousse pas, ne merge pas, ne lis pas de secrets, ne modifie
-        jamais .github/workflows/ ni secrets/.
+        jamais .github/, secrets/, scripts/ci-*, scripts/github-bootstrap.sh,
+        modules/features/dev/github-runner.nix,
+        modules/features/dev/_opencode-settings.nix ni
+        modules/features/security/secrets.nix.
       '';
       permissions = [
         {
@@ -469,6 +472,11 @@
         {
           action = "shell";
           resource = "nix flake check*";
+          effect = "allow";
+        }
+        {
+          action = "shell";
+          resource = "git add*";
           effect = "allow";
         }
         {

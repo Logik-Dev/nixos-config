@@ -9,5 +9,13 @@ _: {
     home.sessionVariables = {
       GH_TOKEN = "$(cat /run/agenix/github-agent-token 2>/dev/null)";
     };
+
+    # Nushell ne source pas home.sessionVariables (contrairement à fish) et le
+    # terminal (alacritty/zellij) démarre `nu` hors fish : il faut poser la
+    # variable dans son propre init. `try` garde la variable vide sur un hôte
+    # ou le secret est absent.
+    programs.nushell.extraConfig = ''
+      $env.GH_TOKEN = (try { open --raw "/run/agenix/github-agent-token" | str trim } catch { "" })
+    '';
   };
 }

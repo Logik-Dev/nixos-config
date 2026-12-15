@@ -1,6 +1,6 @@
 # Boucle de revue CI, correction agentique et auto-merge
 
-Date : 2026-12-14 · Statut : proposition (en attente d'approbation)
+Date : 2026-12-14 · Statut : approuvée, implémentée dans la PR #2
 
 ## Intention
 
@@ -181,8 +181,10 @@ Pour une PR interne, non draft :
 2. **`review`** (`needs: check`, si `check` vert) : checkout + `gh pr diff` +
    `opencode run --standalone --agent reviewer --archived --auto --file pr.diff
    ...` → `review.md` ; upload artefact ; commentaire PR ; output `verdict`.
-   Le job n'est pas un status requis par la protection de `main` (seul `check`
-   l'est) ; un échec du reviewer bloque seulement l'auto-fix et l'auto-merge.
+   Si `opencode run` échoue, un commentaire `UNKNOWN` avec le journal tronqué
+   est posté puis le job échoue : le job n'est pas un status requis par la
+   protection de `main` (seul `check` l'est) et un échec du reviewer bloque
+   seulement l'auto-fix et l'auto-merge.
 3. **`fix`** (`needs: [check, review]`, `if: always()`, uniquement si label
    `automerge` + PR interne + non draft + (`check` en échec ou verdict `FIX`)) :
    - télécharge `check-log` et/ou `review.md` ;
@@ -194,9 +196,12 @@ Pour une PR interne, non draft :
      de corriger les points bloquants/importants (ou l'échec `nix flake check`),
      de mettre à jour doc/spec si nécessaire, de lancer `nix fmt` et `nix flake
      check`, sans commit ni push ;
-   - garde-fous déterministes après l'agent : si le diff touche
-     `.github/workflows/**`, `secrets/**` ou `scripts/ci-*`, ou si le diff est vide → pas de
-     push, commentaire explicatif, fin de boucle ;
+   - garde-fous déterministes après l'agent : si le diff touche `.github/**`,
+     `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`,
+     `modules/features/dev/github-runner.nix`,
+     `modules/features/dev/_opencode-settings.nix` ou
+     `modules/features/security/secrets.nix` (renommages compris), ou si le
+     diff est vide → pas de push, commentaire explicatif, fin de boucle ;
    - sinon commit `fix(ci): autofix (tour N)` (auteur `github-actions[bot]`),
      push sur la branche PR avec le `GITHUB_TOKEN` du job
      (`contents: write`, pas dans l'environnement de l'agent), puis
@@ -214,7 +219,7 @@ Pour une PR interne, non draft :
 
 L'agent `fixer` (nouveau) : mode `all`, modèle DeepSeek V4.1 Flash (variant
 high), `edit` autorisé, `shell` limité par liste blanche (`nix fmt`, `nix flake
-check`, lecture git), `external_directory` et `webfetch`/`websearch` refusés,
+check`, `git add*`, lecture git), `external_directory` et `webfetch`/`websearch` refusés,
 `subagent` refusé. Les règles de permission par agent V2 sont utilisées ;
 globalement `git commit*`, `git push*`, `gh pr create*` redeviennent `ask` et
 sont autorisés pour le seul agent `ops` (corrige l'élargissement à tous les

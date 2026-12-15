@@ -157,9 +157,12 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
   puis verdict via la copie de confiance et commentaire PR. Le prompt
   impose un verdict en dernière ligne unique : `VERDICT: OK` si aucun constat
   bloquant ou important (les mineurs seuls donnent `OK`), sinon `VERDICT: FIX`.
-  Verdict absent ou ambigu → `UNKNOWN` : commentaire d'avertissement, ni
-  correction ni merge automatique. Le job n'est pas un status requis par `main`
-  mais conditionne `fix` et `merge`.
+  Si `opencode run` échoue (auth, modèle, timeout), l'étape capture l'erreur
+  et rédige un `review.md` d'avertissement avec le journal tronqué, le verdict
+  devient `UNKNOWN`, le commentaire est posté puis le job échoue : ni
+  correction ni merge automatique. Verdict absent ou ambigu → `UNKNOWN` :
+  commentaire d'avertissement, ni correction ni merge automatique. Le job n'est
+  pas un status requis par `main` mais conditionne `fix` et `merge`.
 - **`fix`** (35 min, permissions `contents: write`, `pull-requests: write`,
   `actions: write`) : déclenché seulement si `internal` + `eligible` et (`check`
   en échec ou verdict `FIX`). Plafond de **3 tours** (`autofix_count >= 3` →
@@ -169,8 +172,12 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
   `$RUNNER_TEMP` (jamais dans le workspace), lance l'agent `fixer` sans
   `GH_TOKEN` dans son environnement, puis applique le garde-fou de confiance :
   - diff vide → commentaire « aucune correction proposée », arrêt ;
-  - diff touchant `.github/workflows/**`, `secrets/**` ou `scripts/ci-*` →
-    commentaire avec les chemins interdits, arrêt sans push ;
+  - diff touchant `.github/**`, `secrets/**`, `scripts/ci-*`,
+    `scripts/github-bootstrap.sh`, `modules/features/dev/github-runner.nix`,
+    `modules/features/dev/_opencode-settings.nix` ou
+    `modules/features/security/secrets.nix` (renommages compris, anciens et
+    nouveaux chemins vérifiés) → commentaire avec les chemins interdits, arrêt
+    sans push ;
   - re-vérification `eligible` + `head_sha == head relu` via `gh pr view`
     (annule si label retiré, draft, fermée, fork ou nouveau commit) ;
   - sinon commit `fix(ci): autofix (tour N)`, push sur la branche PR avec le
@@ -260,12 +267,20 @@ curl -fsS -H "Authorization: Bearer <PAT>" \
   `deny`.
 - `reviewer` est en lecture seule (`shell`, `edit`, `webfetch`, `websearch`,
   `subagent`, `question`, `external_directory` refusés) ; `fixer` (nouveau)
-  peut éditer et lancer uniquement `nix fmt`, `nix flake check` et les lectures
-  git, avec `external_directory` refusé.
+  peut éditer et lancer uniquement `nix fmt`, `nix flake check`, `git add*`
+  (pour que les nouveaux fichiers soient visibles du flake) et les lectures
+  git, avec `external_directory` refusé. Les chemins `.github/**`,
+  `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`,
+  `modules/features/dev/github-runner.nix`,
+  `modules/features/dev/_opencode-settings.nix` et
+  `modules/features/security/secrets.nix` sont interdits par le prompt et le
+  garde-fou.
 - `gh` est installé partout via `dev`, mais `GH_TOKEN` vient de
-  `github-agent-token` sur hyper et m4 uniquement (module `github-token`). Le
-  git reste sur les clés SSH existantes : deploy key `github-deploy-key` de
-  hyper et clé de compte de m4.
+  `github-agent-token` sur hyper et m4 uniquement (module `github-token`,
+  posé à la fois par `home.sessionVariables` pour fish et par
+  `programs.nushell.extraConfig` pour Nushell, que le terminal lance hors
+  fish). Le git reste sur les clés SSH existantes : deploy key
+  `github-deploy-key` de hyper et clé de compte de m4.
 - L'agent `ops` de hyper porte le flux git/PR : clone principal sur `main`
   propre, worktree `.worktrees/<slug>` sur `feat/<slug>`, commit, push de la
   branche, `gh pr create`. Il ne pose pas le label `automerge` lui-même et ne
@@ -362,10 +377,10 @@ Pour valider la pipeline (ticket T-0026) :
 | Symptôme | Cause probable / action |
 |---|---|
 | Runner absent de GitHub | `systemctl status github-runner-hyper github-runner-hyper-pr`, token invalide/expiré, `journalctl -u github-runner-hyper-pr` ; après rotation du PAT admin, redémarrer les unités (elles ne sont pas redémarrées par un switch). |
-| Job `check` ne trouve pas `nix`/`git`/`gh` | Vérifier le `path` du module et `extraPackages` du runner `hyper-pr` (`gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils, nix). |
-| Job `review` sans commentaire ou auth modèle en échec | Regarder le log du job ; vérifier `/etc/github-pr/opencode/opencode.json`, le lien `/var/lib/github-pr/.local/share/opencode/auth.json` → `/run/agenix/opencode-auth` (owner `github-pr` `0400`, `sudo -u github-pr test -r`) et que `/var/lib/github-pr` est inscriptible (`ReadWritePaths`). |
+| Job `check` ne trouve pas `nix`/`git`/`gh` | Vérifier le `path` du module (bash, git, nix, tar/gzip) et `extraPackages` du runner `hyper-pr` (`gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils) ; `nix` et `git` viennent du `path`, pas d'`extraPackages`. |
+| Job `review` en échec ou sans commentaire | Regarder le log du job ; vérifier `/etc/github-pr/opencode/opencode.json`, le lien `/var/lib/github-pr/.local/share/opencode/auth.json` → `/run/agenix/opencode-auth` (owner `github-pr` `0400`, `sudo -u github-pr test -r`) et que `/var/lib/github-pr` est inscriptible (`ReadWritePaths`). Un crash de `opencode` poste un commentaire `UNKNOWN` puis fait échouer le job. |
 | `review` rend `UNKNOWN` | Le modèle n'a pas terminé par une ligne unique `VERDICT: OK`/`VERDICT: FIX` : relire le commentaire, relancer la PR ou corriger le prompt ; ni fix ni merge automatique. |
-| `fix` ne pousse rien | Voir le commentaire PR : plafond de 3 tours, diff vide, chemin interdit (`.github/workflows/**`, `secrets/**`, `scripts/ci-*`) ou PR devenue non éligible (label retiré/draft/head modifié) ; corriger à la main. |
+| `fix` ne pousse rien | Voir le commentaire PR : plafond de 3 tours, diff vide, chemin interdit (`.github/**`, `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `modules/features/dev/github-runner.nix`, `modules/features/dev/_opencode-settings.nix`, `modules/features/security/secrets.nix`) ou PR devenue non éligible (label retiré/draft/head modifié) ; corriger à la main. |
 | `merge` n'a pas déclenché le deploy | Vérifier le job `merge` (dispatch `deploy.yml` sur `main`), et que le label `automerge` était présent ainsi que `check` vert + verdict `OK`. |
 | `deploy` en échec avant activation | Garde-fou backups/drills actif depuis plus de 30 min, ou `homelab-deploy`/`nix flake check` en échec : lire le log du run et le ntfy d'échec ; les timers sont réarmés par le trap du script. |
 | `push main` refusé | Attendu : `main` est protégée. Passer par une branche + PR. |

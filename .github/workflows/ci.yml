@@ -62,14 +62,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Résoudre la PR
-        id: meta
+      - name: Récupérer les métadonnées de la PR
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
             --json state,headRefName,headRefOid,isCrossRepository,isDraft,labels,commits > "$RUNNER_TEMP/pr.json"
+      - name: Résoudre la PR
+        id: meta
+        run: |
+          set -euo pipefail
           bash scripts/ci-pr-meta.sh "$RUNNER_TEMP/pr.json" >> "$GITHUB_OUTPUT"
 
   check:
@@ -133,10 +136,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > pr.diff
       - name: Revue par agent OpenCode
+        id: agent
+        shell: bash
         run: |
+          set +e
           opencode run --standalone --agent reviewer --archived --auto --file pr.diff \
             "Relis ce diff de pull request du dépôt nixos-config. Le checkout du dépôt est à côté de pr.diff : vérifie les symboles et options plutôt que de supposer. Classe chaque problème par sévérité (bloquant, important, mineur), cite chemin/fichier.ext:ligne et donne une recommandation actionnable. Un problème bloquant casse le build, expose un secret ou fait perdre des données ; un problème important est un bug, une régression ou une dérive doc/spec. Termine par une dernière ligne unique et exacte : VERDICT: OK si aucun problème bloquant ou important (les mineurs seuls donnent OK), sinon VERDICT: FIX. Ne modifie rien. Réponds en français." \
-            > review.md
+            > review.md 2> "$RUNNER_TEMP/review.err"
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "L'agent de revue a échoué (code $rc) : verdict UNKNOWN." >&2
+            cat "$RUNNER_TEMP/review.err" >&2
+            {
+              printf "> ⚠ Erreur de l'agent de revue (code %s) : verdict UNKNOWN. Ni correction ni merge automatique.\n" "$rc"
+              echo
+              if [ -s review.md ]; then
+                cat review.md
+                echo
+              fi
+              echo '```'
+              tail -n 40 "$RUNNER_TEMP/review.err" 2>/dev/null || true
+              echo '```'
+            } > review.tmp
+            mv review.tmp review.md
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "failed=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Extraire le verdict
         id: verdict
         shell: bash
@@ -166,9 +193,15 @@ jobs:
           retention-days: 1
           if-no-files-found: ignore
       - name: Poster le commentaire de revue
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file review.md
+      - name: Échouer si l'agent de revue a échoué
+        if: steps.agent.outputs.failed == 'true'
+        run: |
+          echo "L'agent de revue a échoué (verdict UNKNOWN commenté)." >&2
+          exit 1
 
   fix:
     name: fix
@@ -226,6 +259,7 @@ jobs:
           done
       - name: Télécharger le log de check
         if: steps.budget.outputs.ok == 'true'
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: check-log
@@ -328,7 +362,7 @@ jobs:
   merge:
     name: merge
     needs: [meta, check, review]
-    if: always() && needs.meta.result == 'success' && needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true' && needs.meta.outputs.eligible == 'true' && needs.check.result == 'success' && needs.review.outputs.verdict == 'OK'
+    if: always() && needs.meta.result == 'success' && needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true' && needs.meta.outputs.eligible == 'true' && needs.check.result == 'success' && needs.review.result == 'success' && needs.review.outputs.verdict == 'OK'
     runs-on: [self-hosted, linux, x64, hyper-pr]
     timeout-minutes: 10
     permissions:

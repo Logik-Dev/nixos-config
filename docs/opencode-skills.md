@@ -85,7 +85,8 @@ key). Révoquer l'ancienne.
   **sans** `Administration` ; jamais dans le store). Exposé au service
   `opencode-remote` sur hyper par `LoadCredential`, et aux shells de m4/hyper
   uniquement par le module `github-token` (`home.sessionVariables.GH_TOKEN`
-  lisant `/run/agenix/github-agent-token`, pas sur sonicmaster). Le PAT admin
+  pour fish et `programs.nushell.extraConfig` pour Nushell, lisant
+  `/run/agenix/github-agent-token` ; pas sur sonicmaster). Le PAT admin
   `github-homelab-token` est réservé au wizard et à l'enregistrement des runners
   (`tokenFile`).
 - **Permissions OpenCode** (`modules/features/dev/_opencode-settings.nix`,
@@ -96,7 +97,11 @@ key). Révoquer l'ancienne.
   `rm` en `ask` ; les commandes disque destructrices restent en `deny`.
   `reviewer` est en lecture seule (`shell`, `edit`, `webfetch`, `websearch`,
   `external_directory` refusés) et `fixer` (CI) limite `shell` à `nix fmt`,
-  `nix flake check` et aux lectures git.
+  `nix flake check`, `git add*` et aux lectures git ; les chemins `.github/**`,
+  `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`,
+  `modules/features/dev/github-runner.nix`,
+  `modules/features/dev/_opencode-settings.nix` et
+  `modules/features/security/secrets.nix` lui sont interdits.
 - **Prompt `ops`** : clone principal sur `main` propre ; worktree
   `.worktrees/<slug>` sur `feat/<slug>`, commit, `nix flake check`, push de la
   branche et `gh pr create` (titre = message final, corps = template de PR). Il
