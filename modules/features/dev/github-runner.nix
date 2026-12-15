@@ -98,6 +98,10 @@ _: {
         );
 
         systemd.tmpfiles.rules = [
+          # `.local` doit être déclaré avant ses sous-répertoires : sinon
+          # systemd-tmpfiles le crée en root (puis refuse la transition
+          # d'ownership vers github-pr) et le `L+` de auth.json échoue.
+          "d /var/lib/github-pr/.local 0700 github-pr github-pr -"
           "d /var/lib/github-pr/.local/share 0700 github-pr github-pr -"
           "d /var/lib/github-pr/.local/share/opencode 0700 github-pr github-pr -"
           "d /var/lib/github-pr/.local/state 0700 github-pr github-pr -"
