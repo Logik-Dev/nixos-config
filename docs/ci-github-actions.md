@@ -63,12 +63,13 @@ Le runner `hyper-pr` tourne sous l'utilisateur système `github-pr` : pas de
 dispose de `nix`, `git`, `gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils
 via `extraPackages` et le `path` du module. Sa configuration OpenCode est
 générée depuis `modules/features/dev/_opencode-settings.nix` dans
-`/etc/github-pr/opencode/opencode.json` (`XDG_CONFIG_HOME=/etc/github-pr`), et
-son auth fournisseur vient du secret agenix `opencode-auth` (owner `github-pr`,
-`0400`) lié à `/var/lib/github-pr/.local/share/opencode/auth.json`. Le code de
-PR tourne sous le même user et peut donc lire cet auth de modèle (limité au
-fournisseur IA, sans pouvoir GitHub) : c'est le résidu de risque assumé du
-runner PR.
+`/etc/github-pr/opencode/opencode.json` (`XDG_CONFIG_HOME=/etc/github-pr`). Son
+auth fournisseur vient du secret agenix `opencode-auth` (owner `github-pr`,
+`0400`) importé dans sa base SQLite OpenCode V2 au démarrage du runner
+(`preStart` : `opencode --standalone auth import`, idempotent ; l'ancien lien
+`auth.json` est retiré car V2 ne lit plus que la base). Le code de PR tourne
+sous le même user et peut donc lire cet auth de modèle (limité au fournisseur
+IA, sans pouvoir GitHub) : c'est le résidu de risque assumé du runner PR.
 
 Les deux unités ont `restartIfChanged = false` / `stopIfChanged = false` : un
 switch déclenché par le job `deploy` ne tue pas un job en cours. Un changement
@@ -124,7 +125,9 @@ git add secrets/hosts secrets/rekeyed
 Puis déployer hyper et m4, redémarrer les runners après rotation du PAT admin,
 et révoquer l'ancien token sur GitHub. En cas de rotation de l'auth OpenCode :
 `opencode auth export > /tmp/auth.json` puis `agenix edit -i /tmp/auth.json -f
-secrets/hosts/hyper/opencode-auth.age`, `agenix rekey -a`, redéployer hyper.
+secrets/hosts/hyper/opencode-auth.age`, `agenix rekey -a`, redéployer hyper,
+puis redémarrer `github-runner-hyper-pr` (le `preStart` réimporte les
+credentials dans sa base SQLite ; l'import ignore celles déjà présentes).
 
 ## Les workflows
 
@@ -379,7 +382,7 @@ Pour valider la pipeline (ticket T-0026) :
 |---|---|
 | Runner absent de GitHub | `systemctl status github-runner-hyper github-runner-hyper-pr`, token invalide/expiré, `journalctl -u github-runner-hyper-pr` ; après rotation du PAT admin, redémarrer les unités (elles ne sont pas redémarrées par un switch). |
 | Job `check` ne trouve pas `nix`/`git`/`gh` | Vérifier le `path` du module (bash, git, nix, tar/gzip) et `extraPackages` du runner `hyper-pr` (`gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils) ; `nix` et `git` viennent du `path`, pas d'`extraPackages`. |
-| Job `review` en échec ou sans commentaire | Regarder le log du job ; vérifier `/etc/github-pr/opencode/opencode.json`, le lien `/var/lib/github-pr/.local/share/opencode/auth.json` → `/run/agenix/opencode-auth` (owner `github-pr` `0400`, `sudo -u github-pr test -r`) et que `/var/lib/github-pr` est inscriptible (`ReadWritePaths`). Un crash de `opencode` poste un commentaire `UNKNOWN` puis fait échouer le job. |
+| Job `review` en échec ou sans commentaire | Regarder le log du job ; vérifier `/etc/github-pr/opencode/opencode.json`, que `/run/agenix/opencode-auth` est lisible par `github-pr` (`sudo -u github-pr test -r`), que la base SQLite contient bien les credentials (`sudo -u github-pr` puis `opencode auth list` depuis `/var/lib/github-pr`) et que `/var/lib/github-pr` est inscriptible (`ReadWritePaths`). Un `preStart` en échec empêche le runner de démarrer : lire `journalctl -u github-runner-hyper-pr`. Un crash de `opencode` poste un commentaire `UNKNOWN` puis fait échouer le job. |
 | `review` rend `UNKNOWN` | Le modèle n'a pas terminé par une ligne unique `VERDICT: OK`/`VERDICT: FIX` : relire le commentaire, relancer la PR ou corriger le prompt ; ni fix ni merge automatique. |
 | `fix` ne pousse rien | Voir le commentaire PR : plafond de 3 tours, diff vide, chemin interdit (`.github/**`, `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `modules/features/dev/github-runner.nix`, `modules/features/dev/_opencode-settings.nix`, `modules/features/security/secrets.nix`) ou PR devenue non éligible (label retiré/draft/head modifié) ; corriger à la main. |
 | `merge` n'a pas déclenché le deploy | Vérifier le job `merge` (dispatch `deploy.yml` sur `main`), et que le label `automerge` était présent ainsi que `check` vert + verdict `OK`. |

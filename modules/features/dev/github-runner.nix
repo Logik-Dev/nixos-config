@@ -79,7 +79,8 @@ _: {
       config = lib.mkIf cfg.enable {
         # User système dédié aux jobs de PR : pas de sudo, pas d'accès au home
         # de logikdev ni au PAT admin. Le passwd home est accessible à OpenCode
-        # pour sa config (/etc/github-pr) et son auth (opencode-auth).
+        # pour sa config (/etc/github-pr) ; l'auth (opencode-auth) est importée
+        # dans sa base SQLite au démarrage du runner.
         users.groups.github-pr = { };
         users.users.github-pr = {
           isSystemUser = true;
@@ -100,15 +101,17 @@ _: {
         systemd.tmpfiles.rules = [
           # `.local` doit être déclaré avant ses sous-répertoires : sinon
           # systemd-tmpfiles le crée en root (puis refuse la transition
-          # d'ownership vers github-pr) et le `L+` de auth.json échoue.
+          # d'ownership vers github-pr).
           "d /var/lib/github-pr/.local 0700 github-pr github-pr -"
           "d /var/lib/github-pr/.local/share 0700 github-pr github-pr -"
           "d /var/lib/github-pr/.local/share/opencode 0700 github-pr github-pr -"
           "d /var/lib/github-pr/.local/state 0700 github-pr github-pr -"
           "d /var/lib/github-pr/.cache 0700 github-pr github-pr -"
-          "L+ /var/lib/github-pr/.local/share/opencode/auth.json - - - - ${
-            config.age.secrets."opencode-auth".path
-          }"
+          # OpenCode V2 lit ses credentials dans SQLite et ignore l'ancien
+          # auth.json (format export V2 = tableau JSON, pas objet V1) : on
+          # retire l'ancien lien pour ne pas laisser un avertissement au
+          # démarrage.
+          "r /var/lib/github-pr/.local/share/opencode/auth.json - - - -"
         ];
 
         # Runner de déploiement : `deploy.yml` seulement, sous logikdev avec
@@ -221,6 +224,16 @@ _: {
         systemd.services."github-runner-${cfg.prName}" = {
           restartIfChanged = false;
           stopIfChanged = false;
+
+          # OpenCode V2 stocke ses credentials dans SQLite ; le symlink
+          # auth.json n'est plus importé (format export V2 non reconnu). On
+          # importe le secret agenix au démarrage (idempotent : les
+          # credentials déjà présentes sont ignorées), sous l'utilisateur
+          # github-pr et avec son HOME/XDG_CONFIG_HOME du service.
+          preStart = ''
+            ${lib.getExe pkgs.opencode} --standalone auth import ${config.age.secrets."opencode-auth".path}
+          '';
+
           serviceConfig = {
             StateDirectory = lib.mkForce [
               "github-runner/${cfg.prName}"
