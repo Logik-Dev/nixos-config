@@ -9,8 +9,10 @@ d'acceptation, dépendances. On veut l'exécuter sans qu'un humain tienne une
 session ouverte — plusieurs tickets indépendants travaillent en parallèle dans
 leurs propres worktrees git, puis une file d'intégration unique assemble un
 lot sur une branche, le pousse comme pull request et laisse la CI GitHub
-vérifier le lot. La PR est relue et mergée par l'humain sur GitHub (porte
-humaine) ; le job `deploy` de `push main` active ensuite hyper. La factory
+vérifier le lot. La PR est relue par l'agent CI (verdict structuré) et mergée
+par l'humain sur GitHub, ou automatiquement par la CI quand elle porte le label
+`automerge`, que `check` est vert et que le verdict reviewer est `OK` ; le job
+`deploy` de `push main` active ensuite hyper. La factory
 n'appelle jamais `nh` ni `homelab-deploy` en local : le workflow CI est
 l'unique chemin d'activation.
 
@@ -34,9 +36,10 @@ sur des tickets déjà écrits, lui, ne repaye pas l'exploration.
 - Intégrer en série dans une branche de lot : `nix flake check` local → push
   de la branche → `gh pr create`, puis attendre le status check `check` de la
   CI ; jamais d'activation locale.
-- Laisser l'humain merger la PR sur GitHub (squash, `main` protégée) ; le
-  `push main` déclenche `deploy` (`homelab-deploy --skip-sync` sur hyper) qui
-  active et notifie.
+- Laisser l'humain merger la PR sur GitHub (squash, `main` protégée), ou
+  laisser la CI la merger quand elle porte le label `automerge`, que `check` est
+  vert et que le verdict reviewer est `OK` ; le `push main` déclenche `deploy`
+  (`homelab-deploy --skip-sync` sur hyper) qui active et notifie.
 - Clore le cycle semis (`link` + `status fait`, `release` quand plus rien n'est
   ouvert) — par la CLI, jamais à la main — une fois la PR mergée et le deploy
   vert.
@@ -50,9 +53,11 @@ sur des tickets déjà écrits, lui, ne repaye pas l'exploration.
 - Pas d'agents pour la capture, la maturation, la spec ni le découpage.
 - Pas de résolution de conflit par un modèle : un conflit d'intégration laisse
   le worktree intact et rend la main.
-- Pas de merge automatique : `gh pr merge` reste une porte humaine, comme pour
-  les agents `ops`. La factory s'arrête au plus près après le check vert de la
-  PR (ou après merge + deploy vert en phase 2 pour la clôture).
+- Pas de merge automatique hors label `automerge` : la CI ne merge que sur une
+  PR portant ce label posé par l'humain, avec `check` vert et verdict reviewer
+  `OK` (la boucle autofix est elle aussi limitée par ce label). La factory
+  s'arrête au plus près après le check vert de la PR (ou après merge + deploy
+  vert en phase 2 pour la clôture).
 - Pas de bump de `semis-cli` : la convention `## Fichiers` est de la prose, pas
   un champ du schéma.
 - Pas de rattrapage des 18 tickets déjà `fait` : la convention vaut pour les
@@ -110,9 +115,10 @@ ambigu pour un worker.
 
 **Chemin d'activation unique** : la factory ne déploie jamais. Elle s'arrête
 après avoir poussé la branche, ouvert la PR et vérifié que `check` est vert.
-L'humain relit et merge sur GitHub ; `push main` déclenche le job `deploy` de
-`.github/workflows/ci.yml` (garde-fou sauvegardes + `homelab-deploy --skip-sync`
-+ notification ntfy). Le découpage du lot (une PR = les tickets intégrés) garde
+L'humain relit et merge sur GitHub, ou la CI merge si le label `automerge` est
+posé avec verdict reviewer `OK` et `check` vert ; `push main` déclenche le job
+`deploy` de `.github/workflows/deploy.yml` (garde-fou sauvegardes +
+`homelab-deploy --skip-sync` + notification ntfy). Le découpage du lot (une PR = les tickets intégrés) garde
 un bisect net : si le deploy casse, on sait quel lot revert.
 
 **Partage des rôles** : le modèle décide **quoi** écrire ; le script décide
@@ -188,8 +194,10 @@ Autorisé : lire, chercher, éditer le worktree, `nix fmt`, `nix flake check`,
    la CI (`gh pr checks <PR> --watch`, borne de 30 min) ; s'il est rouge, la
    PR reste ouverte pour l'humain et le lot est marqué `bloqué`.
 7. **Porte humaine et déploiement.** L'humain relit la PR sur GitHub et la
-   merge en squash (jamais la factory). `push main` déclenche le job `deploy`
-   de `.github/workflows/ci.yml` : garde-fou sauvegardes/drills, puis
+   merge en squash (jamais la factory), ou la CI la merge en squash si le label
+   `automerge` est posé et le verdict reviewer est `OK`. `push main` (ou un
+   `workflow_dispatch deploy.yml` après un merge CI) déclenche le job `deploy`
+   de `.github/workflows/deploy.yml` : garde-fou sauvegardes/drills, puis
    `homelab-deploy --skip-sync` sur le runner self-hosted de hyper, puis ntfy
    succès/échec. La factory n'appelle jamais `nh`/`homelab-deploy` et ne
    fournit aucun chemin d'activation concurrent.
@@ -251,8 +259,8 @@ Autorisé : lire, chercher, éditer le worktree, `nix fmt`, `nix flake check`,
 1. **Phase 1 — dry-run puis PR.** `factory run --dry-run --max 1` sélectionne et
    briefe sans exécuter ; puis un lot réel de **deux** tickets sans merge : le
    driver pousse la branche, ouvre la PR, attend `check` vert et s'arrête en
-   affichant l'URL. L'humain merge ensuite sur GitHub et le job `deploy` active
-   hyper. Critère : zéro conflit, zéro intervention non prévue.
+   affichant l'URL. L'humain merge ensuite sur GitHub (ou la CI merge avec le
+   label `automerge` et un verdict `OK`) et le job `deploy` active hyper. Critère : zéro conflit, zéro intervention non prévue.
 2. **Phase 2 — clôture autonome.** Après merge + deploy vert, clôture semis
    automatique, ntfy, nettoyage des worktrees/branches.
 3. **Phase 3 — timer** (`factory.timer.enable`, toutes les 30 min) — seulement

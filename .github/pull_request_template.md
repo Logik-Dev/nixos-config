@@ -17,4 +17,5 @@
 - [ ] `nix fmt` passé
 - [ ] `nix flake check` vert localement (le job `check` de la CI le rejoue)
 - [ ] Aucun secret dans le diff ni dans le store Nix
-- [ ] Revue de l'agent CI lue (commentaire non bloquant)
+- [ ] Revue de l'agent CI lue (commentaire avec verdict `OK`/`FIX` ; boucle autofix max 3 tours)
+- [ ] Label `automerge` posé par l'humain si merge automatique souhaité (check vert + verdict `OK`)

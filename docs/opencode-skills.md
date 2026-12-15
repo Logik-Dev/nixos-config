@@ -77,33 +77,43 @@ key). Révoquer l'ancienne.
 
 ## Pipeline PR, `gh` et agents
 
-- **`gh`** est installé sur hyper et m4 (module home-manager `github`, importé
-  par `dev`). Git reste sur les clés SSH ci-dessus (`gh` sans credential helper
-  HTTPS, `git_protocol = ssh`).
-- **`GH_TOKEN`** vient du secret agenix `github-homelab-token` (PAT
-  fine-grained limité à `Logik-Dev/nixos-config` : `Administration: read/write`
-  pour le runner et la protection de `main`, `Pull requests: read/write` pour
-  créer/commenter les PR ; jamais dans le store). Exposé au service
+- **`gh`** est installé via le module home-manager `github` (importé par
+  `dev`, donc partout). Git reste sur les clés SSH ci-dessus (`gh` sans
+  credential helper HTTPS, `git_protocol = ssh`).
+- **`GH_TOKEN`** vient du PAT d'exécution `github-agent-token` (fine-grained
+  `Logik-Dev/nixos-config` : `Pull requests: read/write`, `Contents: read`,
+  **sans** `Administration` ; jamais dans le store). Exposé au service
   `opencode-remote` sur hyper par `LoadCredential`, et aux shells de m4/hyper
-  par `home.sessionVariables.GH_TOKEN` (lecture de
-  `/run/agenix/github-homelab-token`).
-- **Permissions OpenCode** (`modules/features/dev/opencode.nix`, globales) :
-  `git commit*`, `git push*` et `gh pr create*` en `allow` ; `gh pr merge*`,
-  `git reset --hard*`, `git clean*`, `sudo`, `nh`, `nixos-rebuild`,
-  `homelab-deploy`, `systemctl`, `rm` en `ask` ; les commandes disque
-  destructrices restent en `deny`.
+  uniquement par le module `github-token` (`home.sessionVariables.GH_TOKEN`
+  lisant `/run/agenix/github-agent-token`, pas sur sonicmaster). Le PAT admin
+  `github-homelab-token` est réservé au wizard et à l'enregistrement des runners
+  (`tokenFile`).
+- **Permissions OpenCode** (`modules/features/dev/_opencode-settings.nix`,
+  schéma V2 `permissions`/`agents`, partagé avec le runner CI `github-pr`) :
+  `git commit*`, `git push*` et `gh pr create*` sont en `ask` globalement et
+  autorisés pour le seul agent `ops` ; `gh pr merge*`, `git reset --hard*`,
+  `git clean*`, `sudo`, `nh`, `nixos-rebuild`, `homelab-deploy`, `systemctl`,
+  `rm` en `ask` ; les commandes disque destructrices restent en `deny`.
+  `reviewer` est en lecture seule (`shell`, `edit`, `webfetch`, `websearch`,
+  `external_directory` refusés) et `fixer` (CI) limite `shell` à `nix fmt`,
+  `nix flake check` et aux lectures git.
 - **Prompt `ops`** : clone principal sur `main` propre ; worktree
   `.worktrees/<slug>` sur `feat/<slug>`, commit, `nix flake check`, push de la
-  branche et `gh pr create` (titre = message final, corps = template de PR). Le
-  merge squash se fait par l'humain sur GitHub ; après merge, `git fetch` +
-  `git pull --ff-only` sur `main`, suppression du worktree et de la branche.
+  branche et `gh pr create` (titre = message final, corps = template de PR). Il
+  ne pose pas le label `automerge` lui-même et ne merge pas manuellement : la CI
+  merge en squash quand `check` est vert, le verdict reviewer est `OK` et le
+  label `automerge` est posé par l'humain (sinon merge humain sur GitHub).
+  Après merge, `git fetch` + `git pull --ff-only` sur `main`, suppression du
+  worktree et de la branche.
 - **Plus d'agent `shipper`** : `ops` porte tout le flux git/PR. Le `reviewer`
   local reste pour les plans ; la revue du diff d'une PR est le job CI
-  `review` (agent `reviewer`, commentaire non bloquant).
+  `review` (verdict `OK`/`FIX`/`UNKNOWN`), suivi de la boucle `fix` bornée à
+  3 tours et du `merge` sur label `automerge` — détail dans
+  [`ci-github-actions.md`](ci-github-actions.md).
 - **Protection de `main`** : PR obligatoire, status check `check` requis,
   historique linéaire, squash-only, push direct interdit. Bootstrap humain :
-  `scripts/github-bootstrap.sh` (PAT, secrets agenix, protection/labels).
-  Doc complète : [`ci-github-actions.md`](ci-github-actions.md).
+  `scripts/github-bootstrap.sh` (deux PAT, auth OpenCode, secrets agenix,
+  protection/labels). Doc complète : [`ci-github-actions.md`](ci-github-actions.md).
 
 ## Synchronisation du clone
 
