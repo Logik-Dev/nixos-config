@@ -113,10 +113,10 @@ enregistrés sur le même dépôt avec le même PAT d'enregistrement
 - Le workdir du runner PR est dans `StateDirectory`
   (`/var/lib/github-runner-work/<name>`) et le défaut de `workDir` est dérivé du
   `name` du runner (plus de `hyper` codé en dur).
-- PATH du runner PR explicite (github `lib.makeBinPath`) : `git`, `gh`,
-  `opencode` (paquet 2.5.1 du flake/overlay), `nix`, `jq`, `bash`, coreutils,
-  grep/sed/findutils. Pas de `/run/wrappers/bin`, pas de `sudo`,
-  `homelab-deploy`, `nh`, `semis`.
+- PATH du runner PR : le `path` par défaut du module (`bash`, `coreutils`,
+  `git`, `tar`, `gzip`, `nix`) complété par `extraPackages` (`gh`, `opencode`
+  2.5.1 du flake/overlay, `jq`, `gawk`, grep/sed/findutils). Pas de
+  `/run/wrappers/bin`, pas de `sudo`, `homelab-deploy`, `nh`, `semis`.
 - Nix : `github-pr` doit pouvoir utiliser le daemon nix (vérifier
   `nix.settings.allowed-users`/`trusted-users` à l'implémentation) ; le
   checkout et les builds se font via le daemon, sans écriture hors workdir.
@@ -139,8 +139,9 @@ enregistrés sur le même dépôt avec le même PAT d'enregistrement
 Deux workflows au lieu d'un :
 
 - `.github/workflows/ci.yml` — `pull_request` (`opened`, `synchronize`,
-  `reopened`, `labeled`, `ready_for_review`) et `workflow_dispatch` avec une
-  entrée `pr` (numéro de PR) pour la ré-entrée de boucle. Concurrence par PR :
+  `reopened`, `labeled`, `unlabeled`, `converted_to_draft`,
+  `ready_for_review`) et `workflow_dispatch` avec une entrée `pr` (numéro de
+  PR) pour la ré-entrée de boucle. Concurrence par PR :
   `group: ci-pr-<numéro>`, `cancel-in-progress: true` (un nouveau commit annule
   la boucle précédente de la même PR). Permissions par défaut `contents: read`,
   élargies job par job.
@@ -149,8 +150,9 @@ Deux workflows au lieu d'un :
   attente n'est jamais évincé par une PR. Tourne sur `[self-hosted, linux, x64,
   hyper]` (runner privilégié), `timeout-minutes: 75` (garde-fou 30 min + build).
 
-`timeout-minutes` explicites : `check` 30, `review` 20, `fix` 35, `merge` 10,
-`deploy` 75.
+`timeout-minutes` explicites : `check` 30, `review` 45 (`opencode` borné à
+30 min par `timeout --kill-after=30s 30m` pour laisser poster le commentaire
+`UNKNOWN` avant l'échec du job), `fix` 35, `merge` 10, `deploy` 75.
 
 ### 3. Verdict de revue structuré
 

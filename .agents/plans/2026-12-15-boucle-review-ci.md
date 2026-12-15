@@ -15,7 +15,7 @@
 - Runners : `hyper` (`logikdev`, labels `self-hosted,linux,x64,hyper`) = deploy seulement ; `hyper-pr` (user `github-pr`, labels `self-hosted,linux,x64,hyper-pr`) = PR seulement.
 - Workdirs : `/var/lib/github-runner-work/<nom-du-runner>` dans un `StateDirectory` systemd ; défaut de `workDir` dérivé du `name`.
 - Secrets agenix : `github-homelab-token` (admin, hyper uniquement, runner/bootstrap), `github-agent-token` (hyper + m4, `GH_TOKEN` shells/`opencode-remote`, sans `Administration`), `opencode-auth` (hyper uniquement, owner `github-pr` `0400`).
-- Seuils : verdict `OK` = aucun constat bloquant ou important ; plafond `3` commits `fix(ci): autofix` ; timeouts `check` 30, `review` 20, `fix` 35, `merge` 10, `deploy` 75 ; garde-fou deploy 1800 s.
+- Seuils : verdict `OK` = aucun constat bloquant ou important ; plafond `3` commits `fix(ci): autofix` ; timeouts `check` 30, `review` 45 (`opencode` borné à 30 min), `fix` 35, `merge` 10, `deploy` 75 ; garde-fou deploy 1800 s.
 - Concurrence : `ci-pr-<n>` (`cancel-in-progress: true`) ; `deploy-main` (`cancel-in-progress: false`).
 - `main` reste protégée : PR obligatoire, status check `check` requis, linéaire, squash-only, admins inclus. Jamais de PAT dans les secrets Actions, jamais `pull_request_target`.
 - `fix`/`merge` uniquement sur PR interne (`isCrossRepository == false`), non draft, `state == OPEN`, label `automerge` présent.
@@ -330,7 +330,7 @@ git commit -m "feat(github): jeton d'exécution github-agent-token séparé du P
 ### Task 5: Deux runners — `hyper` (deploy) et `hyper-pr` (PR sandboxé)
 
 **Files:**
-- Modify: `modules/features/dev/github-runner.nix`
+- Create: `modules/features/dev/github-runner.nix`
 
 **Interfaces:**
 - Consomme `import ./_opencode-settings.nix` (Task 1), `secrets/hosts/hyper/opencode-auth.age` (Task 3), `config.age.secrets."github-homelab-token".path`.
@@ -501,16 +501,16 @@ git commit -m "feat(ci): workflow deploy séparé et garde-fou timers testable"
 
 **Interfaces:**
 - Consomme `scripts/ci-review-verdict.sh`, `scripts/ci-autofix-guard.sh`, `scripts/ci-pr-meta.sh` (Task 2) ; runners `hyper-pr` (Task 5) ; `deploy.yml` (Task 6).
-- Déclencheurs : `pull_request` types `[opened, synchronize, reopened, labeled, ready_for_review]` ; `workflow_dispatch` input `pr` (string, required). Concurrence `ci-pr-${{ github.event.pull_request.number || inputs.pr }}`, `cancel-in-progress: true`. Permissions top-level `{ contents: read, pull-requests: read }`. Env global `PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}`.
+- Déclencheurs : `pull_request` types `[opened, synchronize, reopened, labeled, unlabeled, converted_to_draft, ready_for_review]` ; `workflow_dispatch` input `pr` (string, required). Concurrence `ci-pr-${{ github.event.pull_request.number || inputs.pr }}`, `cancel-in-progress: true`. Permissions top-level `{ contents: read, pull-requests: read }`. Env global `PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}`.
 
 - [ ] **Step 1: Écrire les jobs `meta`, `check`, `review`**
 
 - `meta` (runs-on `[self-hosted, linux, x64, hyper-pr]`, timeout 5) : `gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state,headRefName,headRefOid,isCrossRepository,isDraft,labels,commits > pr.json` (GH_TOKEN=`${{ github.token }}`), puis `bash scripts/ci-pr-meta.sh pr.json >> "$GITHUB_OUTPUT"` ; job outputs `valid`, `head_sha`, `head_ref`, `eligible`, `autofix_count`. Ce job n'a pas besoin de checkout : soit appeler le script depuis un checkout léger `actions/checkout@v4` (ref `github.sha`, `sparse-checkout` inutile), soit copier les helpers ; **choisir le checkout** pour rester simple (`persist-credentials: false`).
 - `check` (`needs: meta`, `if: needs.meta.outputs.valid == 'true'`, timeout 30, permissions `{ contents: read }`) : `actions/checkout@v4` avec `ref: ${{ needs.meta.outputs.head_sha }}`, `persist-credentials: false` ; étape `nix flake check 2>&1 | tee check.log` avec `shell: bash` et `set -o pipefail` (ou `pipesfail` dans `bash -e`), artefact `check-log` uploadé en `if: always()` (`path: check.log`, `retention-days: 1`).
-- `review` (`needs: [meta, check]`, timeout 20, permissions `{ contents: read, pull-requests: write }`) : `actions/checkout@v4` `ref: ${{ needs.meta.outputs.head_sha }}`, `persist-credentials: false` ; `gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > pr.diff` (GH_TOKEN=`${{ github.token }}`) ; `opencode run --standalone --agent reviewer --archived --auto --file pr.diff "<prompt>" > review.md` avec le prompt :
+- `review` (`needs: [meta, check]`, timeout 45, `opencode` borné à 30 min par `timeout --kill-after=30s 30m`, permissions `{ contents: read, pull-requests: write }`) : `actions/checkout@v4` `ref: ${{ needs.meta.outputs.head_sha }}`, `persist-credentials: false` ; `gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > pr.diff` (GH_TOKEN=`${{ github.token }}`) ; `timeout --kill-after=30s 30m opencode run --standalone --agent reviewer --archived --auto --file pr.diff "<prompt>" > review.md` avec le prompt :
 
 ```text
-Relis ce diff de pull request du dépôt nixos-config. Le checkout du dépôt est à côté de pr.diff : vérifie les symboles et options plutôt que de supposer. Classe chaque problème par sévérité (bloquant, important, mineur), cite chemin/fichier.ext:ligne et donne une recommandation actionnable. Un problème bloquant casse le build, expose un secret ou fait perdre des données ; un problème important est un bug, une régression ou une dérive doc/spec. Termine par une dernière ligne unique et exacte : VERDICT: OK si aucun problème bloquant ou important (les mineurs seuls donnent OK), sinon VERDICT: FIX. Ne modifie rien. Réponds en français.
+Relis ce diff de pull request du dépôt nixos-config. Le checkout du dépôt est à côté de pr.diff : vérifie les symboles et options plutôt que de supposer. Limite tes lectures aux fichiers du diff et à leurs dépendances directes : pas d'audit exhaustif du reste du dépôt. Classe chaque problème par sévérité (bloquant, important, mineur), cite chemin/fichier.ext:ligne et donne une recommandation actionnable. Un problème bloquant casse le build, expose un secret ou fait perdre des données ; un problème important est un bug, une régression ou une dérive doc/spec. Termine par une dernière ligne unique et exacte : VERDICT: OK si aucun problème bloquant ou important (les mineurs seuls donnent OK), sinon VERDICT: FIX. Ne modifie rien. Réponds en français.
 ```
 
   Puis `verdict="$(bash scripts/ci-review-verdict.sh review.md)"`, écrire `verdict=$verdict` dans `$GITHUB_OUTPUT` (job output `verdict`), upload artefact `review-output` (`review.md`), et `gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file review.md` (GH_TOKEN=`${{ github.token }}`). Si `verdict=UNKNOWN`, ajouter un commentaire (ou une ligne en tête du commentaire) « verdict illisible : ni correction ni merge automatique ». Le job n'est pas un status requis par `main`.

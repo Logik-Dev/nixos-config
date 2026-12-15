@@ -60,16 +60,26 @@ redémarrages en 5 min sans être coupé).
 ## Agent `ops` et approbations
 
 `ops` est un agent primaire (`default_agent` de hyper) :
-maintenance du dépôt, planification avant action, `nix flake check` et
-`homelab-deploy` avant un déploiement, pas de secrets, commit/push uniquement
-sur demande.
+maintenance du dépôt, planification avant action, `nix flake check`, flux
+git/PR en worktree (`.worktrees/<slug>` sur `feat/<slug>`, commit, push,
+`gh pr create`). Il ne pose pas le label `automerge` et ne merge pas
+manuellement : la CI `review`/`merge` merge en squash si `check` est vert, le
+verdict reviewer est `OK` et le label est posé par l'humain ; le job `deploy`
+active ensuite hyper. `ops` n'appelle pas `nh`/`homelab-deploy` pour activer une
+feature. Détails : `docs/ci-github-actions.md`.
 
-Les approbations sont globales (`permission.bash` dans
-`modules/features/dev/opencode.nix`) :
+Les réglages V2 sont partagés dans `modules/features/dev/_opencode-settings.nix`
+(`permissions` globales et `agents.<nom>.permissions` par agent), y compris
+pour le runner CI `github-pr` :
 
-- **ask** : `sudo`, `nh`, `nixos-rebuild`, `darwin-rebuild`, `homelab-deploy`,
-  `systemctl start/stop/restart/…`, `podman`/`docker`, `rm`, `git commit/push`,
-  reset/clean, garbage collection, `reboot`/`shutdown`.
+- **ask** global : `sudo`, `nh`, `nixos-rebuild`, `darwin-rebuild`,
+  `homelab-deploy`, `systemctl start/stop/restart/…`, `podman`/`docker`, `rm`,
+  `git commit*`, `git push*`, `gh pr create*`, `gh pr merge*`, reset/clean,
+  garbage collection, `reboot`/`shutdown`.
+- **allow** pour le seul agent `ops` : `git commit*`, `git push*`,
+  `gh pr create*` (flux worktree → push → PR). `gh pr merge*` reste en `ask` ;
+  `reviewer` est en lecture seule et `fixer` a une liste blanche shell limitée
+  (`nix fmt`, `nix flake check`, `git add*`, lectures git).
 - **deny** : `mkfs*`, `wipefs*`, `parted*`, `fdisk*`, `sgdisk*`,
   `zpool destroy*`, `zfs destroy*`, `dd … of=/dev/*`, `cryptsetup*`.
 

@@ -267,9 +267,17 @@ agent_hyper="secrets/hosts/hyper/github-agent-token.age"
 agent_m4="secrets/hosts/m4/github-agent-token.age"
 auth_hyper="secrets/hosts/hyper/opencode-auth.age"
 admin_m4="secrets/hosts/m4/github-homelab-token.age"
+restore_needed=0
 cleanup() {
+  local rc=$?
+  set +e
+  if [[ "${restore_needed:-0}" == "1" ]]; then
+    restore_replaced
+    echo "Interruption avant la fin du rekey — secrets restaurés dans leur état initial." >&2
+  fi
   rm -rf "$workdir"
   rm -f "${admin_hyper}.new" "${agent_hyper}.new" "${agent_m4}.new" "${auth_hyper}.new"
+  exit "$rc"
 }
 trap cleanup EXIT
 printf '%s' "$GITHUB_HOMELAB_TOKEN" > "$workdir/admin-token"
@@ -314,6 +322,16 @@ restore_existing() {
     rm -f "$dest"
   fi
 }
+restore_replaced() {
+  restore_existing "$admin_hyper" admin_hyper
+  restore_existing "$agent_hyper" agent_hyper
+  restore_existing "$agent_m4" agent_m4
+  restore_existing "$admin_m4" admin_m4
+  if [[ -n "${auth_file:-}" ]]; then restore_existing "$auth_hyper" auth_hyper; fi
+  git reset -q -- "$admin_hyper" "$agent_hyper" "$agent_m4" "$admin_m4" 2>/dev/null || true
+  if [[ -n "${auth_file:-}" ]]; then git reset -q -- "$auth_hyper" 2>/dev/null || true; fi
+  restore_needed=0
+}
 
 write_age_new hyper github-homelab-token "$workdir/admin-token" || return 1
 write_age_new hyper github-agent-token "$workdir/agent-token" || return 1
@@ -329,6 +347,7 @@ backup_existing "$agent_hyper" agent_hyper
 backup_existing "$agent_m4" agent_m4
 backup_existing "$admin_m4" admin_m4
 if [[ -n "$auth_file" ]]; then backup_existing "$auth_hyper" auth_hyper; fi
+restore_needed=1
 
 mv -f "${admin_hyper}.new" "$admin_hyper"
 mv -f "${agent_hyper}.new" "$agent_hyper"
@@ -344,16 +363,11 @@ if [[ -n "$auth_file" ]]; then git add -- "$auth_hyper"; fi
 
 say "Rekey des hôtes (peut demander la YubiKey)..."
 if ! agenix_run rekey -a; then
-  restore_existing "$admin_hyper" admin_hyper
-  restore_existing "$agent_hyper" agent_hyper
-  restore_existing "$agent_m4" agent_m4
-  restore_existing "$admin_m4" admin_m4
-  if [[ -n "$auth_file" ]]; then restore_existing "$auth_hyper" auth_hyper; fi
-  git reset -q -- "$admin_hyper" "$agent_hyper" "$agent_m4" "$admin_m4" 2>/dev/null || true
-  if [[ -n "$auth_file" ]]; then git reset -q -- "$auth_hyper" 2>/dev/null || true; fi
+  restore_replaced
   warn "Échec agenix rekey — secrets restaurés dans leur état initial."
   return 1
 fi
+restore_needed=0
 git add -- secrets/rekeyed 2>/dev/null || true
 say "Secrets écrits et indexés (git add) ; ne pas oublier le commit."
 pause "Enter pour appliquer les réglages GitHub."
