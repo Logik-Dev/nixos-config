@@ -175,6 +175,7 @@ _: {
             gh
             opencode
             jq
+            gawk
             gnugrep
             gnused
             findutils

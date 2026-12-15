@@ -2,64 +2,266 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
   workflow_dispatch:
+    inputs:
+      pr:
+        description: "Numéro de PR à relancer (boucle CI)"
+        required: true
+        type: string
 
-# Une seule exécution à la fois sur le runner de hyper : un check/revue de PR
-# et un deploy de main ne se chevauchent jamais, et une exécution en cours
-# n'est jamais annulée par une nouvelle.
+# Une seule boucle par PR ; un push/commit humain ou autofix plus récent annule
+# la boucle précédente de la même PR (mais jamais un deploy, qui a son groupe).
 concurrency:
-  group: hyper-ci
-  cancel-in-progress: false
+  group: ci-pr-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
+  pull-requests: read
 
 env:
-  PATH: /run/wrappers/bin:/home/logikdev/.nix-profile/bin:/run/current-system/sw/bin
+  PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
 
 jobs:
-  check:
-    name: check
-    if: github.event_name == 'pull_request'
-    runs-on: [self-hosted, linux, x64, hyper]
-    env:
-      NH_OS_FLAKE: ${{ github.workspace }}
-      NH_FLAKE: ${{ github.workspace }}
+  meta:
+    name: meta
+    if: github.event_name == 'pull_request' || inputs.pr != ''
+    runs-on: [self-hosted, linux, x64, hyper-pr]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      valid: ${{ steps.meta.outputs.valid }}
+      head_sha: ${{ steps.meta.outputs.head_sha }}
+      head_ref: ${{ steps.meta.outputs.head_ref }}
+      eligible: ${{ steps.meta.outputs.eligible }}
+      autofix_count: ${{ steps.meta.outputs.autofix_count }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Résoudre la PR
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --json state,headRefName,headRefOid,isCrossRepository,isDraft,labels,commits > pr.json
+          bash scripts/ci-pr-meta.sh pr.json >> "$GITHUB_OUTPUT"
+
+  check:
+    name: check
+    needs: meta
+    if: needs.meta.outputs.valid == 'true'
+    runs-on: [self-hosted, linux, x64, hyper-pr]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.head_sha }}
+          persist-credentials: false
       - name: nix flake check
-        run: nix flake check
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix flake check 2>&1 | tee check.log
+      - name: Uploader le log de check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-log
+          path: check.log
+          retention-days: 1
+          if-no-files-found: ignore
 
   review:
     name: review
-    if: github.event_name == 'pull_request'
-    # Sur le runner unique, la revue (~8 min) ne doit pas retarder le status
-    # check requis par la protection de main : check passe d'abord.
-    needs: check
-    runs-on: [self-hosted, linux, x64, hyper]
-    # Non bloquant au démarrage : la revue éclaire l'humain, le status check
-    # requis par la protection de main reste `check`.
-    continue-on-error: true
+    needs: [meta, check]
+    if: needs.meta.outputs.valid == 'true'
+    runs-on: [self-hosted, linux, x64, hyper-pr]
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: write
-    env:
-      PR_NUMBER: ${{ github.event.pull_request.number }}
+    outputs:
+      verdict: ${{ steps.verdict.outputs.verdict }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.head_sha }}
+          persist-credentials: false
       - name: Récupérer le diff de la PR
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > pr.diff
-
       - name: Revue par agent OpenCode
         run: |
           opencode run --standalone --agent reviewer --archived --auto --file pr.diff \
-            "Relis ce diff de pull request du dépôt nixos-config. Classe chaque problème par sévérité (bloquant, important, mineur), cite chemin/fichier.ext:ligne et donne une recommandation actionnable. Vérifie plutôt que supposer : relis le dépôt si un symbole ou une option est en cause. Si tu ne trouves rien de sérieux, dis-le en une ligne. Cette revue est un commentaire indicatif, non bloquant : ne modifie rien et ne propose pas de merge automatique. Réponds en français." \
+            "Relis ce diff de pull request du dépôt nixos-config. Le checkout du dépôt est à côté de pr.diff : vérifie les symboles et options plutôt que de supposer. Classe chaque problème par sévérité (bloquant, important, mineur), cite chemin/fichier.ext:ligne et donne une recommandation actionnable. Un problème bloquant casse le build, expose un secret ou fait perdre des données ; un problème important est un bug, une régression ou une dérive doc/spec. Termine par une dernière ligne unique et exacte : VERDICT: OK si aucun problème bloquant ou important (les mineurs seuls donnent OK), sinon VERDICT: FIX. Ne modifie rien. Réponds en français." \
             > review.md
-
+      - name: Extraire le verdict
+        id: verdict
+        shell: bash
+        run: |
+          set -euo pipefail
+          verdict="$(bash scripts/ci-review-verdict.sh review.md)"
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          if [ "$verdict" = "UNKNOWN" ]; then
+            {
+              echo "> ⚠ Verdict illisible : ni correction ni merge automatique."
+              echo
+              cat review.md
+            } > review.tmp
+            mv review.tmp review.md
+          fi
+      - name: Uploader la revue
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-output
+          path: review.md
+          retention-days: 1
+          if-no-files-found: ignore
       - name: Poster le commentaire de revue
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file review.md
+
+  fix:
+    name: fix
+    needs: [meta, check, review]
+    if: always() && needs.meta.result == 'success' && needs.meta.outputs.eligible == 'true' && (needs.check.result == 'failure' || needs.review.outputs.verdict == 'FIX')
+    runs-on: [self-hosted, linux, x64, hyper-pr]
+    timeout-minutes: 35
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Vérifier le budget d'autofix
+        id: budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTOFIX_COUNT: ${{ needs.meta.outputs.autofix_count }}
+        run: |
+          set -euo pipefail
+          if [ "$AUTOFIX_COUNT" -ge 3 ]; then
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+              --body "Plafond de 3 tours autofix atteint : intervention humaine requise."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.budget.outputs.ok == 'true'
+        with:
+          ref: ${{ needs.meta.outputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Télécharger le log de check
+        if: steps.budget.outputs.ok == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: check-log
+          path: ${{ runner.temp }}/check-log
+      - name: Télécharger la revue
+        if: steps.budget.outputs.ok == 'true' && needs.review.outputs.verdict == 'FIX'
+        uses: actions/download-artifact@v4
+        with:
+          name: review-output
+          path: ${{ runner.temp }}/review-output
+      - name: Correction par agent fixer
+        if: steps.budget.outputs.ok == 'true'
+        env:
+          CHECK_RESULT: ${{ needs.check.result }}
+          VERDICT: ${{ needs.review.outputs.verdict }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$CHECK_RESULT" = "failure" ] && [ -f "$RUNNER_TEMP/check-log/check.log" ]; then
+            args+=(--file "$RUNNER_TEMP/check-log/check.log")
+          fi
+          if [ "$VERDICT" = "FIX" ] && [ -f "$RUNNER_TEMP/review-output/review.md" ]; then
+            args+=(--file "$RUNNER_TEMP/review-output/review.md")
+          fi
+          opencode run --standalone --agent fixer --archived --auto "${args[@]}" \
+            "Corrige les constats bloquants/importants ou l'échec nix flake check joints, mets à jour doc/spec si nécessaire, lance nix fmt et nix flake check. Ne commite pas et ne pousse pas." \
+            > fixer.log 2>&1 || { cat fixer.log >&2; exit 1; }
+      - name: Garde-fou du diff autofix
+        id: guard
+        if: steps.budget.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          paths="$(bash scripts/ci-autofix-guard.sh 2> guard.err)"
+          rc=$?
+          set -e
+          case "$rc" in
+            0)
+              printf '%s\n' "$paths"
+              echo "ok=true" >> "$GITHUB_OUTPUT"
+              ;;
+            2)
+              gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+                --body "Autofix : aucune correction proposée par le fixer."
+              echo "ok=false" >> "$GITHUB_OUTPUT"
+              ;;
+            3)
+              body="$(printf 'Autofix bloqué : le diff touche des chemins interdits :\n\n%s' "$(cat guard.err)")"
+              gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
+              echo "ok=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "ci-autofix-guard a échoué (code $rc)" >&2
+              cat guard.err >&2
+              exit 1
+              ;;
+          esac
+      - name: Commiter, pousser et relancer la CI
+        if: steps.budget.outputs.ok == 'true' && steps.guard.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUTOFIX_COUNT: ${{ needs.meta.outputs.autofix_count }}
+          HEAD_REF: ${{ needs.meta.outputs.head_ref }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          tour=$((AUTOFIX_COUNT + 1))
+          git commit -m "fix(ci): autofix (tour $tour)"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${HEAD_REF}"
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$HEAD_REF" -f pr="$PR_NUMBER"
+
+  merge:
+    name: merge
+    needs: [meta, check, review]
+    if: always() && needs.meta.result == 'success' && needs.meta.outputs.eligible == 'true' && needs.check.result == 'success' && needs.review.outputs.verdict == 'OK'
+    runs-on: [self-hosted, linux, x64, hyper-pr]
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Merge squash et déclenchement du deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --delete-branch
+          state="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)"
+          if [ "$state" != "MERGED" ]; then
+            echo "La PR n'est pas mergée (state=$state)" >&2
+            exit 1
+          fi
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main
