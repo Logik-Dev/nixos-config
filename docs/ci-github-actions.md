@@ -117,9 +117,10 @@ newline final. Pour une
 rotation manuelle :
 
 ```sh
-agenix edit -i /chemin/vers/token.txt -f secrets/hosts/hyper/github-homelab-token.age
-agenix edit -i /chemin/vers/token.txt -f secrets/hosts/hyper/github-agent-token.age
-agenix edit -i /chemin/vers/token.txt -f secrets/hosts/m4/github-agent-token.age
+# admin-token.txt contient github-homelab-token ; agent-token.txt contient github-agent-token
+agenix edit -i /chemin/vers/admin-token.txt -f secrets/hosts/hyper/github-homelab-token.age
+agenix edit -i /chemin/vers/agent-token.txt -f secrets/hosts/hyper/github-agent-token.age
+agenix edit -i /chemin/vers/agent-token.txt -f secrets/hosts/m4/github-agent-token.age
 git add secrets/hosts
 agenix rekey -a
 git add -A secrets/rekeyed
@@ -226,8 +227,9 @@ attente n'est jamais évincé par une PR. Job `deploy` (75 min) sur
 
 1. **Garde-fou sauvegardes/drills** (`scripts/ci-deploy-hyper.sh`) : liste les
    timers actifs `restic-backups-*.timer`, `pgbackrest-*.timer`,
-   `restic-verify.timer`, `postgres-restore-drill.timer`, les arrête, pose un
-   trap `EXIT` qui les réarme (succès, échec ou timeout), puis attend que les
+   `restic-verify.timer`, `postgres-restore-drill.timer`, les arrête, pose des
+   traps `EXIT`, `INT` et `TERM` qui les réarment (succès, échec, timeout ou
+   annulation), puis attend que les
    unités `restic-backups-*.service`, `pgbackrest-*.service`,
    `restic-verify.service` et `postgres-restore-drill.service` ne soient plus
    `running`/`activating` (borne `CI_DEPLOY_TIMEOUT_SECONDS`, défaut 1800 s,
@@ -398,7 +400,7 @@ Pour valider la pipeline (ticket T-0026) :
 |---|---|
 | Runner absent de GitHub | `systemctl status github-runner-hyper github-runner-hyper-pr`, token invalide/expiré, `journalctl -u github-runner-hyper-pr` ; après rotation du PAT admin, redémarrer les unités (elles ne sont pas redémarrées par un switch). |
 | Job `check` ne trouve pas `nix`/`git`/`gh` | Vérifier le `path` du module (bash, git, nix, tar/gzip) et `extraPackages` du runner `hyper-pr` (`gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils) ; `nix` et `git` viennent du `path`, pas d'`extraPackages`. |
-| Job `review` en échec ou sans commentaire | Regarder le log du job ; vérifier `/etc/github-pr/opencode/opencode.json`, que `/run/agenix/opencode-auth` est lisible par `github-pr` (`sudo -u github-pr test -r`), que la base SQLite contient bien les credentials (`sudo -u github-pr` puis `opencode auth list` depuis `/var/lib/github-pr`) et que `/var/lib/github-pr` est inscriptible (`ReadWritePaths`). Un `preStart` en échec empêche le runner de démarrer : lire `journalctl -u github-runner-hyper-pr`. Un crash de `opencode` poste un commentaire `UNKNOWN` puis fait échouer le job. |
+| Job `review` en échec ou sans commentaire | Regarder le log du job ; vérifier `/etc/github-pr/opencode/opencode.json`, que `/run/agenix/opencode-auth` est lisible par `github-pr` (`sudo -u github-pr test -r`), que la base SQLite contient bien les credentials (`sudo -u github-pr env HOME=/var/lib/github-pr XDG_CONFIG_HOME=/etc/github-pr opencode auth list`) et que `/var/lib/github-pr` est inscriptible (`ReadWritePaths`). Un `preStart` en échec empêche le runner de démarrer : lire `journalctl -u github-runner-hyper-pr`. Un crash de `opencode` poste un commentaire `UNKNOWN` puis fait échouer le job. |
 | `review` rend `UNKNOWN` | Le modèle n'a pas terminé par une ligne unique `VERDICT: OK`/`VERDICT: FIX` : relire le commentaire, relancer la PR ou corriger le prompt ; ni fix ni merge automatique. |
 | `fix` ne pousse rien | Voir le commentaire PR : plafond de 3 tours, diff vide, chemin interdit (`.github/**`, `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `modules/features/dev/github-runner.nix`, `modules/features/dev/_opencode-settings.nix`, `modules/features/security/secrets.nix`) ou PR devenue non éligible (label retiré/draft/head modifié) ; corriger à la main. |
 | `merge` n'a pas déclenché le deploy | Vérifier le job `merge` (dispatch `deploy.yml` sur `main`), et que le label `automerge` était présent ainsi que `check` vert + verdict `OK`. |

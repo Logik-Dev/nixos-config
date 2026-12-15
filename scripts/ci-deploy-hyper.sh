@@ -31,9 +31,11 @@ restart_timers() {
   exit "$rc"
 }
 trap restart_timers EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if ! timers_raw="$(
-  sudo systemctl list-units --type=timer --state=active --no-legend --no-pager \
+  sudo systemctl list-units --type=timer --state=active --full --plain --no-legend --no-pager \
     'restic-backups-*.timer' 'pgbackrest-*.timer' \
     'restic-verify.timer' 'postgres-restore-drill.timer' 2>/dev/null
 )"; then
@@ -53,7 +55,7 @@ deadline=$((SECONDS + timeout))
 while :; do
   if ! active_raw="$(
     sudo systemctl list-units --type=service --state=running,activating \
-      --no-legend --no-pager \
+      --full --plain --no-legend --no-pager \
       'restic-backups-*.service' 'pgbackrest-*.service' \
       'restic-verify.service' 'postgres-restore-drill.service' 2>/dev/null
   )"; then
