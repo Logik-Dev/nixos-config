@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, ready_for_review]
+    types: [opened, synchronize, reopened, labeled, unlabeled, converted_to_draft, ready_for_review]
   workflow_dispatch:
     inputs:
       pr:
@@ -26,7 +26,9 @@ env:
 jobs:
   meta:
     name: meta
-    if: github.event_name == 'pull_request' || inputs.pr != ''
+    # Les PR de fork ne doivent jamais exécuter de code sur le runner
+    # self-hosted. En workflow_dispatch, l'output internal (API) filtre aussi.
+    if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.pr != '')
     runs-on: [self-hosted, linux, x64, hyper-pr]
     timeout-minutes: 5
     permissions:
@@ -34,14 +36,31 @@ jobs:
       pull-requests: read
     outputs:
       valid: ${{ steps.meta.outputs.valid }}
+      internal: ${{ steps.meta.outputs.internal }}
       head_sha: ${{ steps.meta.outputs.head_sha }}
       head_ref: ${{ steps.meta.outputs.head_ref }}
       eligible: ${{ steps.meta.outputs.eligible }}
       autofix_count: ${{ steps.meta.outputs.autofix_count }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout de confiance (main) pour helpers
+        uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: main
+          persist-credentials: false
+      - name: Helper meta présent sur main ?
+        id: helper
+        shell: bash
+        run: |
+          if [ -f scripts/ci-pr-meta.sh ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Bootstrap — helper absent de main (PR qui introduit la CI)
+        if: steps.helper.outputs.ready != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Résoudre la PR
         id: meta
@@ -50,13 +69,13 @@ jobs:
         run: |
           set -euo pipefail
           gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
-            --json state,headRefName,headRefOid,isCrossRepository,isDraft,labels,commits > pr.json
-          bash scripts/ci-pr-meta.sh pr.json >> "$GITHUB_OUTPUT"
+            --json state,headRefName,headRefOid,isCrossRepository,isDraft,labels,commits > "$RUNNER_TEMP/pr.json"
+          bash scripts/ci-pr-meta.sh "$RUNNER_TEMP/pr.json" >> "$GITHUB_OUTPUT"
 
   check:
     name: check
     needs: meta
-    if: needs.meta.outputs.valid == 'true'
+    if: needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true'
     runs-on: [self-hosted, linux, x64, hyper-pr]
     timeout-minutes: 30
     permissions:
@@ -83,7 +102,7 @@ jobs:
   review:
     name: review
     needs: [meta, check]
-    if: needs.meta.outputs.valid == 'true'
+    if: needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true'
     runs-on: [self-hosted, linux, x64, hyper-pr]
     timeout-minutes: 20
     permissions:
@@ -92,6 +111,19 @@ jobs:
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
     steps:
+      - name: Checkout de confiance (main) pour helpers
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Capturer le helper verdict
+        shell: bash
+        run: |
+          TRUSTED_SCRIPTS="$RUNNER_TEMP/trusted-scripts"
+          mkdir -p "$TRUSTED_SCRIPTS"
+          if [ -f scripts/ci-review-verdict.sh ]; then
+            cp scripts/ci-review-verdict.sh "$TRUSTED_SCRIPTS/ci-review-verdict.sh"
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.meta.outputs.head_sha }}
@@ -110,7 +142,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          verdict="$(bash scripts/ci-review-verdict.sh review.md)"
+          TRUSTED_SCRIPTS="$RUNNER_TEMP/trusted-scripts"
+          helper="$TRUSTED_SCRIPTS/ci-review-verdict.sh"
+          if [ ! -f "$helper" ]; then
+            helper="scripts/ci-review-verdict.sh"
+          fi
+          verdict="$(bash "$helper" review.md)"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
           if [ "$verdict" = "UNKNOWN" ]; then
             {
@@ -136,7 +173,7 @@ jobs:
   fix:
     name: fix
     needs: [meta, check, review]
-    if: always() && needs.meta.result == 'success' && needs.meta.outputs.eligible == 'true' && (needs.check.result == 'failure' || needs.review.outputs.verdict == 'FIX')
+    if: always() && needs.meta.result == 'success' && needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true' && needs.meta.outputs.eligible == 'true' && (needs.check.result == 'failure' || needs.review.outputs.verdict == 'FIX')
     runs-on: [self-hosted, linux, x64, hyper-pr]
     timeout-minutes: 35
     permissions:
@@ -158,12 +195,35 @@ jobs:
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Checkout de confiance (main) pour helpers
+        if: steps.budget.outputs.ok == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Capturer les helpers de garde
+        if: steps.budget.outputs.ok == 'true'
+        shell: bash
+        run: |
+          TRUSTED_SCRIPTS="$RUNNER_TEMP/trusted-scripts"
+          mkdir -p "$TRUSTED_SCRIPTS"
+          for f in ci-autofix-guard.sh ci-pr-meta.sh; do
+            if [ -f "scripts/$f" ]; then cp "scripts/$f" "$TRUSTED_SCRIPTS/$f"; fi
+          done
       - uses: actions/checkout@v4
         if: steps.budget.outputs.ok == 'true'
         with:
           ref: ${{ needs.meta.outputs.head_sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Bootstrap — helpers absents de main
+        if: steps.budget.outputs.ok == 'true'
+        shell: bash
+        run: |
+          TRUSTED_SCRIPTS="$RUNNER_TEMP/trusted-scripts"
+          for f in ci-autofix-guard.sh ci-pr-meta.sh; do
+            if [ ! -f "$TRUSTED_SCRIPTS/$f" ]; then cp "scripts/$f" "$TRUSTED_SCRIPTS/$f"; fi
+          done
       - name: Télécharger le log de check
         if: steps.budget.outputs.ok == 'true'
         uses: actions/download-artifact@v4
@@ -192,7 +252,7 @@ jobs:
           fi
           opencode run --standalone --agent fixer --archived --auto "${args[@]}" \
             "Corrige les constats bloquants/importants ou l'échec nix flake check joints, mets à jour doc/spec si nécessaire, lance nix fmt et nix flake check. Ne commite pas et ne pousse pas." \
-            > fixer.log 2>&1 || { cat fixer.log >&2; exit 1; }
+            > "$RUNNER_TEMP/fixer.log" 2>&1 || { cat "$RUNNER_TEMP/fixer.log" >&2; exit 1; }
       - name: Garde-fou du diff autofix
         id: guard
         if: steps.budget.outputs.ok == 'true'
@@ -201,8 +261,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          TRUSTED_SCRIPTS="$RUNNER_TEMP/trusted-scripts"
           set +e
-          paths="$(bash scripts/ci-autofix-guard.sh 2> guard.err)"
+          paths="$(bash "$TRUSTED_SCRIPTS/ci-autofix-guard.sh" 2> "$RUNNER_TEMP/guard.err")"
           rc=$?
           set -e
           case "$rc" in
@@ -216,18 +277,40 @@ jobs:
               echo "ok=false" >> "$GITHUB_OUTPUT"
               ;;
             3)
-              body="$(printf 'Autofix bloqué : le diff touche des chemins interdits :\n\n%s' "$(cat guard.err)")"
+              body="$(printf 'Autofix bloqué : le diff touche des chemins interdits :\n\n%s' "$(cat "$RUNNER_TEMP/guard.err")")"
               gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
               echo "ok=false" >> "$GITHUB_OUTPUT"
               ;;
             *)
               echo "ci-autofix-guard a échoué (code $rc)" >&2
-              cat guard.err >&2
+              cat "$RUNNER_TEMP/guard.err" >&2
               exit 1
               ;;
           esac
-      - name: Commiter, pousser et relancer la CI
+      - name: Re-vérifier eligible avant push
+        id: recheck
         if: steps.budget.outputs.ok == 'true' && steps.guard.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ needs.meta.outputs.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TRUSTED_SCRIPTS="$RUNNER_TEMP/trusted-scripts"
+          gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --json state,headRefName,headRefOid,isCrossRepository,isDraft,labels,commits > "$RUNNER_TEMP/pr-recheck.json"
+          out="$(bash "$TRUSTED_SCRIPTS/ci-pr-meta.sh" "$RUNNER_TEMP/pr-recheck.json")"
+          eligible="$(printf '%s\n' "$out" | sed -n 's/^eligible=//p')"
+          head_sha="$(printf '%s\n' "$out" | sed -n 's/^head_sha=//p')"
+          if [ "$eligible" != "true" ] || [ "$head_sha" != "$EXPECTED_HEAD" ]; then
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+              --body "Autofix annulé : la PR n'est plus éligible (label automerge retiré, draft/fermée/fork) ou un nouveau commit est arrivé."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Commiter, pousser et relancer la CI
+        if: steps.budget.outputs.ok == 'true' && steps.guard.outputs.ok == 'true' && steps.recheck.outputs.ok == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           AUTOFIX_COUNT: ${{ needs.meta.outputs.autofix_count }}
@@ -245,7 +328,7 @@ jobs:
   merge:
     name: merge
     needs: [meta, check, review]
-    if: always() && needs.meta.result == 'success' && needs.meta.outputs.eligible == 'true' && needs.check.result == 'success' && needs.review.outputs.verdict == 'OK'
+    if: always() && needs.meta.result == 'success' && needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true' && needs.meta.outputs.eligible == 'true' && needs.check.result == 'success' && needs.review.outputs.verdict == 'OK'
     runs-on: [self-hosted, linux, x64, hyper-pr]
     timeout-minutes: 10
     permissions:
@@ -253,11 +336,22 @@ jobs:
       pull-requests: write
       actions: write
     steps:
-      - name: Merge squash et déclenchement du deploy
+      - name: Re-vérifier eligible puis merge squash et dispatch deploy
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ needs.meta.outputs.head_sha }}
         run: |
           set -euo pipefail
+          info="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state,isDraft,isCrossRepository,labels,headRefOid)"
+          state="$(jq -r '.state // ""' <<<"$info")"
+          draft="$(jq -r 'if has("isDraft") then .isDraft else true end' <<<"$info")"
+          fork="$(jq -r 'if has("isCrossRepository") then .isCrossRepository else true end' <<<"$info")"
+          auto="$(jq -r 'any(.labels[]?; .name == "automerge")' <<<"$info")"
+          head="$(jq -r '.headRefOid // ""' <<<"$info")"
+          if [ "$state" != "OPEN" ] || [ "$draft" != "false" ] || [ "$fork" != "false" ] || [ "$auto" != "true" ] || [ "$head" != "$EXPECTED_HEAD" ]; then
+            echo "Merge annulé : PR non éligible ou head modifié (state=$state draft=$draft fork=$fork automerge=$auto head=$head attendu=$EXPECTED_HEAD)"
+            exit 0
+          fi
           gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --delete-branch
           state="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)"
           if [ "$state" != "MERGED" ]; then

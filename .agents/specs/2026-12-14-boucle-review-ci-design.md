@@ -195,7 +195,7 @@ Pour une PR interne, non draft :
      de mettre à jour doc/spec si nécessaire, de lancer `nix fmt` et `nix flake
      check`, sans commit ni push ;
    - garde-fous déterministes après l'agent : si le diff touche
-     `.github/workflows/**` ou `secrets/**`, ou si le diff est vide → pas de
+     `.github/workflows/**`, `secrets/**` ou `scripts/ci-*`, ou si le diff est vide → pas de
      push, commentaire explicatif, fin de boucle ;
    - sinon commit `fix(ci): autofix (tour N)` (auteur `github-actions[bot]`),
      push sur la branche PR avec le `GITHUB_TOKEN` du job

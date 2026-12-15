@@ -100,6 +100,7 @@ _: {
         systemd.tmpfiles.rules = [
           "d /var/lib/github-pr/.local/share 0700 github-pr github-pr -"
           "d /var/lib/github-pr/.local/share/opencode 0700 github-pr github-pr -"
+          "d /var/lib/github-pr/.local/state 0700 github-pr github-pr -"
           "d /var/lib/github-pr/.cache 0700 github-pr github-pr -"
           "L+ /var/lib/github-pr/.local/share/opencode/auth.json - - - - ${
             config.age.secrets."opencode-auth".path
@@ -216,10 +217,16 @@ _: {
         systemd.services."github-runner-${cfg.prName}" = {
           restartIfChanged = false;
           stopIfChanged = false;
-          serviceConfig.StateDirectory = lib.mkForce [
-            "github-runner/${cfg.prName}"
-            "github-runner-work/${cfg.prName}"
-          ];
+          serviceConfig = {
+            StateDirectory = lib.mkForce [
+              "github-runner/${cfg.prName}"
+              "github-runner-work/${cfg.prName}"
+            ];
+            # ProtectsSystem=strict rend /var en lecture seule hors
+            # StateDirectory : OpenCode/gh/nix ont besoin d'écrire leur base,
+            # leur state et leur cache sous le HOME dédié.
+            ReadWritePaths = lib.mkForce [ "/var/lib/github-pr" ];
+          };
         };
       };
     };

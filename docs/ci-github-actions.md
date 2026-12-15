@@ -131,7 +131,8 @@ secrets/hosts/hyper/opencode-auth.age`, `agenix rekey -a`, redéployer hyper.
 ### `ci.yml` — boucle de PR (`pull_request`, `workflow_dispatch`)
 
 Déclencheurs : `pull_request` (`opened`, `synchronize`, `reopened`, `labeled`,
-`ready_for_review`) et `workflow_dispatch` avec l'entrée `pr` (numéro de PR)
+`unlabeled`, `converted_to_draft`, `ready_for_review`) et `workflow_dispatch`
+avec l'entrée `pr` (numéro de PR)
 pour relancer la boucle après un commit autofix. Concurrence par PR :
 `group: ci-pr-<numéro>`, `cancel-in-progress: true` (un nouveau commit annule la
 boucle précédente de la même PR). Permissions par défaut : `contents: read`,
@@ -139,40 +140,51 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
 `pull_request_target`. Tous les jobs tournent sur
 `[self-hosted, linux, x64, hyper-pr]` et déclarent un `timeout-minutes`.
 
-- **`meta`** (5 min) : résout la PR avec `gh pr view` + `scripts/ci-pr-meta.sh` :
-  `valid` (état `OPEN`), `head_sha`, `head_ref`, `eligible` (PR interne non
-  draft avec label `automerge`) et `autofix_count` (commits
+- **`meta`** (5 min) : saute les PR de fork (`head.repo.full_name ==
+  github.repository` pour `pull_request`), fait un checkout de confiance de
+  `main` pour exécuter `scripts/ci-pr-meta.sh` (fallback sur le checkout de PR
+  uniquement tant que `main` ne contient pas encore le helper), puis résout la
+  PR avec `gh pr view` : `valid` (état `OPEN`), `internal` (API
+  `isCrossRepository == false`), `head_sha`, `head_ref`, `eligible` (PR interne
+  non draft avec label `automerge`) et `autofix_count` (commits
   `fix(ci): autofix`).
 - **`check`** (30 min, status requis par `main`) : checkout du head de la PR,
   `nix flake check` ; le log est conservé en artefact `check-log`.
-- **`review`** (20 min) : checkout du head (le reviewer relit le dépôt, pas
+- **`review`** (20 min) : copie le helper de verdict depuis un checkout de
+  `main` (fallback bootstrap), checkout du head (le reviewer relit le dépôt, pas
   seulement le diff), `gh pr diff > pr.diff`, `opencode run --standalone
   --agent reviewer --archived --auto --file pr.diff "<prompt>" > review.md`,
-  puis `scripts/ci-review-verdict.sh review.md` et commentaire PR. Le prompt
+  puis verdict via la copie de confiance et commentaire PR. Le prompt
   impose un verdict en dernière ligne unique : `VERDICT: OK` si aucun constat
   bloquant ou important (les mineurs seuls donnent `OK`), sinon `VERDICT: FIX`.
   Verdict absent ou ambigu → `UNKNOWN` : commentaire d'avertissement, ni
   correction ni merge automatique. Le job n'est pas un status requis par `main`
   mais conditionne `fix` et `merge`.
 - **`fix`** (35 min, permissions `contents: write`, `pull-requests: write`,
-  `actions: write`) : déclenché seulement si `eligible` et (`check` en échec ou
-  verdict `FIX`). Plafond de **3 tours** (`autofix_count >= 3` → commentaire
-  « intervention humaine requise », aucun push). Télécharge les artefacts dans
+  `actions: write`) : déclenché seulement si `internal` + `eligible` et (`check`
+  en échec ou verdict `FIX`). Plafond de **3 tours** (`autofix_count >= 3` →
+  commentaire « intervention humaine requise », aucun push). Copie les helpers
+  (`ci-autofix-guard.sh`, `ci-pr-meta.sh`) depuis `main` avant de checkout la PR
+  (fallback bootstrap), télécharge les artefacts et écrit ses logs dans
   `$RUNNER_TEMP` (jamais dans le workspace), lance l'agent `fixer` sans
-  `GH_TOKEN` dans son environnement, puis applique `scripts/ci-autofix-guard.sh` :
+  `GH_TOKEN` dans son environnement, puis applique le garde-fou de confiance :
   - diff vide → commentaire « aucune correction proposée », arrêt ;
-  - diff touchant `.github/workflows/**` ou `secrets/**` → commentaire avec les
-    chemins interdits, arrêt sans push ;
+  - diff touchant `.github/workflows/**`, `secrets/**` ou `scripts/ci-*` →
+    commentaire avec les chemins interdits, arrêt sans push ;
+  - re-vérification `eligible` + `head_sha == head relu` via `gh pr view`
+    (annule si label retiré, draft, fermée, fork ou nouveau commit) ;
   - sinon commit `fix(ci): autofix (tour N)`, push sur la branche PR avec le
     `GITHUB_TOKEN` du job, puis `gh workflow run ci.yml --ref <branche> -f
     pr=<numéro>` (un push fait avec `GITHUB_TOKEN` ne déclenche pas
     `pull_request`, d'où le dispatch explicite).
 - **`merge`** (10 min, permissions `contents: write`, `pull-requests: write`,
-  `actions: write`) : déclenché si `eligible`, `check` `success` et verdict
-  `OK`. `gh pr merge --squash --delete-branch`, vérification de l'état
-  `MERGED`, puis `gh workflow run deploy.yml --ref main` (un merge fait avec
-  `GITHUB_TOKEN` ne déclenche pas `push main` ; un merge humain sur GitHub
-  déclenche lui le `push main` normal, sans double deploy).
+  `actions: write`) : déclenché si `internal` + `eligible`, `check` `success` et
+  verdict `OK`. Re-vérifie `state/isDraft/isCrossRepository/labels/headRefOid`
+  via `gh pr view` (annule sans merger si label retiré, draft, fermée, fork ou
+  head différent de celui relu), puis `gh pr merge --squash --delete-branch`,
+  vérification de l'état `MERGED`, puis `gh workflow run deploy.yml --ref main`
+  (un merge fait avec `GITHUB_TOKEN` ne déclenche pas `push main` ; un merge
+  humain sur GitHub déclenche lui le `push main` normal, sans double deploy).
 
 Le label **`automerge`** est la porte d'entrée humaine : il active la boucle de
 correction et l'auto-merge. Le retirer, passer la PR en draft ou merger soi-même
@@ -351,9 +363,9 @@ Pour valider la pipeline (ticket T-0026) :
 |---|---|
 | Runner absent de GitHub | `systemctl status github-runner-hyper github-runner-hyper-pr`, token invalide/expiré, `journalctl -u github-runner-hyper-pr` ; après rotation du PAT admin, redémarrer les unités (elles ne sont pas redémarrées par un switch). |
 | Job `check` ne trouve pas `nix`/`git`/`gh` | Vérifier le `path` du module et `extraPackages` du runner `hyper-pr` (`gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils, nix). |
-| Job `review` sans commentaire ou auth modèle en échec | Regarder le log du job ; vérifier `/etc/github-pr/opencode/opencode.json` et le lien `/var/lib/github-pr/.local/share/opencode/auth.json` → `/run/agenix/opencode-auth` (owner `github-pr` `0400`, `sudo -u github-pr test -r`). |
+| Job `review` sans commentaire ou auth modèle en échec | Regarder le log du job ; vérifier `/etc/github-pr/opencode/opencode.json`, le lien `/var/lib/github-pr/.local/share/opencode/auth.json` → `/run/agenix/opencode-auth` (owner `github-pr` `0400`, `sudo -u github-pr test -r`) et que `/var/lib/github-pr` est inscriptible (`ReadWritePaths`). |
 | `review` rend `UNKNOWN` | Le modèle n'a pas terminé par une ligne unique `VERDICT: OK`/`VERDICT: FIX` : relire le commentaire, relancer la PR ou corriger le prompt ; ni fix ni merge automatique. |
-| `fix` ne pousse rien | Voir le commentaire PR : plafond de 3 tours, diff vide, ou chemin interdit (`.github/workflows/**`, `secrets/**`) ; corriger à la main. |
+| `fix` ne pousse rien | Voir le commentaire PR : plafond de 3 tours, diff vide, chemin interdit (`.github/workflows/**`, `secrets/**`, `scripts/ci-*`) ou PR devenue non éligible (label retiré/draft/head modifié) ; corriger à la main. |
 | `merge` n'a pas déclenché le deploy | Vérifier le job `merge` (dispatch `deploy.yml` sur `main`), et que le label `automerge` était présent ainsi que `check` vert + verdict `OK`. |
 | `deploy` en échec avant activation | Garde-fou backups/drills actif depuis plus de 30 min, ou `homelab-deploy`/`nix flake check` en échec : lire le log du run et le ntfy d'échec ; les timers sont réarmés par le trap du script. |
 | `push main` refusé | Attendu : `main` est protégée. Passer par une branche + PR. |
