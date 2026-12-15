@@ -67,8 +67,9 @@ générée depuis `modules/features/dev/_opencode-settings.nix` dans
 `/etc/github-pr/opencode/opencode.json` (`XDG_CONFIG_HOME=/etc/github-pr`). Son
 auth fournisseur vient du secret agenix `opencode-auth` (owner `github-pr`,
 `0400`) importé dans sa base SQLite OpenCode V2 au démarrage du runner
-(`preStart` : `opencode --standalone auth import`, idempotent ; l'ancien lien
-`auth.json` est retiré car V2 ne lit plus que la base). Le code de PR tourne
+(`preStart` : déconnexion des credentials OpenCode existantes puis
+`opencode --standalone auth import` ; l'ancien lien `auth.json` est retiré car
+V2 ne lit plus que la base). Le code de PR tourne
 sous le même user et peut donc lire cet auth de modèle (limité au fournisseur
 IA, sans pouvoir GitHub) : c'est le résidu de risque assumé du runner PR.
 
@@ -94,7 +95,7 @@ Trois secrets agenix, jamais dans le store ni dans les secrets Actions :
 
 | Secret | Hôtes | Permissions GitHub | Consommateurs |
 |---|---|---|---|
-| `github-homelab-token` | hyper seulement | fine-grained `Logik-Dev/nixos-config` : `Administration: read/write`, `Issues: read/write`, `Pull requests: read/write`, `Contents: read` | `tokenFile` des deux runners (enregistrement), wizard/bootstrap |
+| `github-homelab-token` | hyper seulement | fine-grained `Logik-Dev/nixos-config` : `Administration: read/write`, `Issues: read/write`, `Pull requests: read/write`, `Contents: read` | owner `root` 0400 ; `tokenFile` des deux runners (enregistrement via `ExecStartPre` root), wizard/bootstrap |
 | `github-agent-token` | hyper + m4 | fine-grained `Logik-Dev/nixos-config` : `Pull requests: read/write`, `Contents: read` (**pas** `Administration`) | `GH_TOKEN` des shells (module `github-token`, hyper/m4 seulement) et d'`opencode-remote` via `LoadCredential` |
 | `opencode-auth` | hyper seulement | auth OpenCode (`opencode auth export`), pas un jeton GitHub | `github-pr` (auth du reviewer/fixer/développeur OpenCode) |
 
@@ -142,8 +143,8 @@ git add -A secrets/rekeyed
 ```
 
 Redéployer hyper, puis redémarrer `github-runner-hyper-pr` (le `preStart`
-réimporte les credentials dans sa base SQLite ; l'import ignore celles déjà
-présentes).
+déconnecte les credentials existantes puis réimporte le secret dans sa base
+SQLite : la rotation remplace bien l'ancien auth).
 
 ## Les workflows
 
@@ -195,11 +196,12 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
   - métadonnées `.git` modifiées par le fixer → commentaire et arrêt sans push ;
   - diff vide → commentaire « aucune correction proposée », arrêt ;
   - diff touchant `.github/**`, `secrets/**`, `scripts/ci-*`,
-    `scripts/github-bootstrap.sh`, `modules/features/dev/github-runner.nix`,
-    `modules/features/dev/_opencode-settings.nix` ou
-    `modules/features/security/secrets.nix` (renommages compris, anciens et
-    nouveaux chemins vérifiés, chemins lus en NUL sans quotage git) →
-    commentaire avec les chemins interdits, arrêt sans push ;
+    `scripts/github-bootstrap.sh`, `flake.nix`, `modules/hosts/*/configuration.nix`,
+    `modules/hosts/*/home.nix`, `modules/features/security/**` ou
+    `modules/features/dev/{github-runner,_opencode-settings,opencode-remote,opencode,github-token,github}.nix`
+    (renommages compris, anciens et nouveaux chemins vérifiés, chemins lus en
+    NUL sans quotage git) → commentaire avec les chemins interdits, arrêt sans
+    push ;
   - re-vérification `eligible` + `head_sha == head relu` via `gh pr view`
     (annule si label retiré, draft, fermée, fork ou nouveau commit) ;
   - sinon commit `fix(ci): autofix (tour N)`, push sur la branche PR avec le
@@ -293,11 +295,10 @@ curl -fsS -H "Authorization: Bearer <PAT>" \
   peut éditer et lancer uniquement `nix fmt`, `nix flake check`, `git add*`
   (pour que les nouveaux fichiers soient visibles du flake) et les lectures
   git, avec `external_directory` refusé. Les chemins `.github/**`,
-  `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`,
-  `modules/features/dev/github-runner.nix`,
-  `modules/features/dev/_opencode-settings.nix` et
-  `modules/features/security/secrets.nix` sont interdits par le prompt et le
-  garde-fou.
+  `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `flake.nix`,
+  `modules/hosts/*/configuration.nix`, `modules/hosts/*/home.nix`,
+  `modules/features/security/**` et `modules/features/dev/{github-runner,_opencode-settings,opencode-remote,opencode,github-token,github}.nix`
+  sont interdits par le prompt et le garde-fou.
 - `gh` est installé partout via `dev`, mais `GH_TOKEN` vient de
   `github-agent-token` sur hyper et m4 uniquement (module `github-token`,
   posé explicitement par `programs.fish.shellInit` pour fish et par
@@ -403,7 +404,7 @@ Pour valider la pipeline (ticket T-0026) :
 | Job `check` ne trouve pas `nix`/`git`/`gh` | Vérifier le `path` du module (bash, git, tar/gzip, coreutils) et `extraPackages` du runner `hyper-pr` (`nix`, `gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils) ; `git` vient du `path`, `nix` et `gh` d'`extraPackages`. |
 | Job `review` en échec ou sans commentaire | Regarder le log du job ; vérifier `/etc/github-pr/opencode/opencode.json`, que `/run/agenix/opencode-auth` est lisible par `github-pr` (`sudo -u github-pr test -r`), que la base SQLite contient bien les credentials (`sudo -u github-pr env HOME=/var/lib/github-pr XDG_CONFIG_HOME=/etc/github-pr opencode auth list`) et que `/var/lib/github-pr` est inscriptible (`ReadWritePaths`). Un `preStart` en échec empêche le runner de démarrer : lire `journalctl -u github-runner-hyper-pr`. Un crash de `opencode` poste un commentaire `UNKNOWN` puis fait échouer le job. |
 | `review` rend `UNKNOWN` | Le modèle n'a pas terminé par une ligne unique `VERDICT: OK`/`VERDICT: FIX` : relire le commentaire, relancer la PR ou corriger le prompt ; ni fix ni merge automatique. |
-| `fix` ne pousse rien | Voir le commentaire PR : plafond de 3 tours, diff vide, chemin interdit (`.github/**`, `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `modules/features/dev/github-runner.nix`, `modules/features/dev/_opencode-settings.nix`, `modules/features/security/secrets.nix`) ou PR devenue non éligible (label retiré/draft/head modifié) ; corriger à la main. |
+| `fix` ne pousse rien | Voir le commentaire PR : plafond de 3 tours, diff vide, chemin interdit (`.github/**`, `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `flake.nix`, `modules/hosts/*/{configuration,home}.nix`, `modules/features/security/**`, `modules/features/dev/{github-runner,_opencode-settings,opencode-remote,opencode,github-token,github}.nix`) ou PR devenue non éligible (label retiré/draft/head modifié) ; corriger à la main. |
 | `merge` n'a pas déclenché le deploy | Vérifier le job `merge` (dispatch `deploy.yml` sur `main`), et que le label `automerge` était présent ainsi que `check` vert + verdict `OK`. |
 | `deploy` en échec avant activation | Garde-fou backups/drills actif depuis plus de 30 min, ou `homelab-deploy`/`nix flake check` en échec : lire le log du run et le ntfy d'échec ; les timers sont réarmés par le trap du script. |
 | `push main` refusé | Attendu : `main` est protégée. Passer par une branche + PR. |

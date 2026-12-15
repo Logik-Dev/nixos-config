@@ -128,8 +128,9 @@ enregistrés sur le même dépôt avec le même PAT d'enregistrement
 - Authentification OpenCode de `github-pr` : nouveau secret agenix
   `opencode-auth` sur hyper (contenu = `opencode auth export`, jamais affiché),
   owner `github-pr` `0400`, importé dans la base SQLite OpenCode V2 de
-  `github-pr` au démarrage du runner (`preStart` : `opencode --standalone auth
-  import`, idempotent) ; l'ancien lien `~/.local/share/opencode/auth.json` est
+  `github-pr` au démarrage du runner (`preStart` : déconnexion des credentials
+  existantes puis `opencode --standalone auth import`) ; l'ancien lien
+  `~/.local/share/opencode/auth.json` est
   retiré par tmpfiles (V2 ne lit plus que SQLite). Le wizard
   `scripts/github-bootstrap.sh` ajoute l'étape de création de ce secret. Le code
   de PR tourne sous le même user et peut donc lire cet auth de modèle (limité
@@ -204,11 +205,12 @@ Pour une PR interne, non draft :
      de mettre à jour doc/spec si nécessaire, de lancer `nix fmt` et `nix flake
      check`, sans commit ni push ;
    - garde-fous déterministes après l'agent : si le diff touche `.github/**`,
-     `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`,
-     `modules/features/dev/github-runner.nix`,
-     `modules/features/dev/_opencode-settings.nix` ou
-     `modules/features/security/secrets.nix` (renommages compris), ou si le
-     diff est vide → pas de push, commentaire explicatif, fin de boucle ;
+     `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `flake.nix`,
+     `modules/hosts/*/configuration.nix`, `modules/hosts/*/home.nix`,
+     `modules/features/security/**` ou
+     `modules/features/dev/{github-runner,_opencode-settings,opencode-remote,opencode,github-token,github}.nix`
+     (renommages compris), ou si le diff est vide → pas de push, commentaire
+     explicatif, fin de boucle ;
    - sinon commit `fix(ci): autofix (tour N)` (auteur `github-actions[bot]`),
      push sur la branche PR avec le `GITHUB_TOKEN` du job
      (`contents: write`, pas dans l'environnement de l'agent), puis

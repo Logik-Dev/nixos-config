@@ -230,12 +230,22 @@ _: {
           stopIfChanged = false;
 
           # OpenCode V2 stocke ses credentials dans SQLite ; le symlink
-          # auth.json n'est plus importé (format export V2 non reconnu). On
-          # importe le secret agenix au démarrage (idempotent : les
-          # credentials déjà présentes sont ignorées), sous l'utilisateur
-          # github-pr et avec son HOME/XDG_CONFIG_HOME du service.
+          # auth.json n'est plus importé (format export V2 non reconnu). Au
+          # démarrage, on déconnecte les credentials présentes puis on
+          # réimporte le secret agenix (une rotation remplace donc l'ancien
+          # auth), sous l'utilisateur github-pr et avec son HOME/XDG_CONFIG_HOME.
           preStart = ''
-            ${lib.getExe pkgs.opencode} --standalone auth import ${config.age.secrets."opencode-auth".path}
+            opencode=${lib.getExe pkgs.opencode}
+            jq=${lib.getExe pkgs.jq}
+            for integration in opencode-go opencode; do
+              creds="$("$opencode" --standalone auth list --format json 2>/dev/null \
+                | "$jq" -r --arg i "$integration" '.[] | select(.id == $i) | .connections[]? | select(.type == "credential") | .id')"
+              while IFS= read -r cred; do
+                [ -n "$cred" ] || continue
+                "$opencode" --standalone auth logout "$integration" "$cred" >/dev/null 2>&1 || true
+              done <<< "$creds"
+            done
+            "$opencode" --standalone auth import ${config.age.secrets."opencode-auth".path}
           '';
 
           serviceConfig = {

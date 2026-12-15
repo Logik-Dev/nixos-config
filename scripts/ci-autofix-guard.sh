@@ -4,7 +4,8 @@
 # Sorties : 0 = changements autorisés (chemins sur stdout) ;
 #           2 = aucun changement ;
 #           3 = chemin interdit (stderr) : .github/, secrets/, scripts/ci-*,
-#               bootstrap, configuration du runner/des agents ou des secrets.
+#               bootstrap, configuration du runner/des agents, des secrets ou
+#               des privilèges (hosts, sécurité, flake).
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -32,9 +33,16 @@ forbidden=()
 for path in "${paths[@]}"; do
   case "$path" in
     .github/* | secrets/* | scripts/ci-* | scripts/github-bootstrap.sh | \
+      flake.nix | \
       modules/features/dev/github-runner.nix | \
       modules/features/dev/_opencode-settings.nix | \
-      modules/features/security/secrets.nix)
+      modules/features/dev/opencode-remote.nix | \
+      modules/features/dev/opencode.nix | \
+      modules/features/dev/github-token.nix | \
+      modules/features/dev/github.nix | \
+      modules/features/security/* | \
+      modules/hosts/*/configuration.nix | \
+      modules/hosts/*/home.nix)
       forbidden+=("$path")
       ;;
   esac

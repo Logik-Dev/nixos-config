@@ -109,9 +109,10 @@ let
         };
         # PAT admin fine-grained : réservé à l'enregistrement des runners
         # self-hosted et au wizard de bootstrap (jamais exposé aux shells ni
-        # aux agents).
+        # aux agents). Owner root : seuls les ExecStartPre root des runners
+        # (préfixe +) le lisent ; logikdev/github-pr ne peuvent pas l'ouvrir.
         age.secrets."github-homelab-token" = {
-          owner = "logikdev";
+          owner = "root";
           mode = "0400";
         };
         # PAT d'exécution sans Administration : GH_TOKEN des shells et

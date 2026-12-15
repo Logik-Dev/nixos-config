@@ -175,6 +175,8 @@ jobs:
           fi
       - name: Extraire le verdict
         id: verdict
+        env:
+          AGENT_FAILED: ${{ steps.agent.outputs.failed }}
         shell: bash
         run: |
           set -euo pipefail
@@ -183,9 +185,13 @@ jobs:
           if [ ! -f "$helper" ]; then
             helper="scripts/ci-review-verdict.sh"
           fi
-          verdict="$(bash "$helper" review.md)"
+          if [ "$AGENT_FAILED" = "true" ]; then
+            verdict="UNKNOWN"
+          else
+            verdict="$(bash "$helper" review.md)"
+          fi
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
-          if [ "$verdict" = "UNKNOWN" ]; then
+          if [ "$verdict" = "UNKNOWN" ] && [ "$AGENT_FAILED" != "true" ]; then
             {
               echo "> ⚠ Verdict illisible : ni correction ni merge automatique."
               echo
@@ -215,7 +221,7 @@ jobs:
   fix:
     name: fix
     needs: [meta, check, review]
-    if: always() && needs.meta.result == 'success' && needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true' && needs.meta.outputs.eligible == 'true' && (needs.check.result == 'failure' || needs.review.outputs.verdict == 'FIX')
+    if: always() && needs.meta.result == 'success' && needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true' && needs.meta.outputs.eligible == 'true' && (needs.check.result == 'failure' || (needs.review.result == 'success' && needs.review.outputs.verdict == 'FIX'))
     runs-on: [self-hosted, linux, x64, hyper-pr]
     timeout-minutes: 35
     permissions:
