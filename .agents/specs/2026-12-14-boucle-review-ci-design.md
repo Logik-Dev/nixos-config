@@ -202,8 +202,9 @@ Pour une PR interne, non draft :
    - checkout de la branche head (`persist-credentials: false`), lance l'agent
      `fixer` avec les constats/erreurs en pièce jointe ; le prompt lui demande
      de corriger les points bloquants/importants (ou l'échec `nix flake check`),
-     de mettre à jour doc/spec si nécessaire, de lancer `nix fmt` et `nix flake
-     check`, sans commit ni push ;
+     de mettre à jour doc/spec si nécessaire et de formater les fichiers, sans
+     commande shell (le job `check` suivant vérifie `nix fmt`/`nix flake check`),
+     sans commit ni push ;
    - garde-fous déterministes après l'agent : si le diff touche `.github/**`,
      `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `flake.nix`,
      `modules/hosts/*/configuration.nix`, `modules/hosts/*/home.nix`,
@@ -227,9 +228,9 @@ Pour une PR interne, non draft :
      normal (pas de double deploy).
 
 L'agent `fixer` (nouveau) : mode `all`, modèle DeepSeek V4.1 Flash (variant
-high), `edit` autorisé, `shell` limité par liste blanche (`nix fmt`, `nix flake
-check`, `git add*`, lecture git), `external_directory` et `webfetch`/`websearch` refusés,
-`subagent` refusé. Les règles de permission par agent V2 sont utilisées ;
+high), `edit` autorisé dans le workspace, `shell` refusé (aucune commande de la
+PR exécutée pendant `fix`), `external_directory` et `webfetch`/`websearch`
+refusés, `subagent` refusé. Les règles de permission par agent V2 sont utilisées ;
 globalement `git commit*`, `git push*`, `gh pr create*` redeviennent `ask` et
 sont autorisés pour le seul agent `ops` (corrige l'élargissement à tous les
 agents).

@@ -192,7 +192,10 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
   (fallback bootstrap), télécharge les artefacts et écrit ses logs dans
   `$RUNNER_TEMP` (jamais dans le workspace), empreinte `.git/config`, `.git/HEAD`,
   `.git/info/exclude` et `.git/hooks` avant de lancer l'agent `fixer` (sans
-  `GH_TOKEN` dans son environnement), puis applique le garde-fou de confiance :
+  `GH_TOKEN` dans son environnement et sans permission shell : il ne peut
+  qu'éditer le workspace, donc ni exécuter de code de la PR ni atteindre les
+  helpers/empreintes de `$RUNNER_TEMP`), puis applique le garde-fou de
+  confiance :
   - métadonnées `.git` modifiées par le fixer → commentaire et arrêt sans push ;
   - diff vide → commentaire « aucune correction proposée », arrêt ;
   - diff touchant `.github/**`, `secrets/**`, `scripts/ci-*`,
@@ -292,9 +295,10 @@ curl -fsS -H "Authorization: Bearer <PAT>" \
   `deny`.
 - `reviewer` est en lecture seule (`shell`, `edit`, `webfetch`, `websearch`,
   `subagent`, `question`, `external_directory` refusés) ; `fixer` (nouveau)
-  peut éditer et lancer uniquement `nix fmt`, `nix flake check`, `git add*`
-  (pour que les nouveaux fichiers soient visibles du flake) et les lectures
-  git, avec `external_directory` refusé. Les chemins `.github/**`,
+  peut seulement éditer dans le workspace (`shell`, `external_directory`,
+  `webfetch`, `websearch`, `subagent`, `question` refusés) : il n'exécute
+  aucune commande, et le job `check` suivant vérifie `nix fmt` et
+  `nix flake check`. Les chemins `.github/**`,
   `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `flake.nix`,
   `modules/hosts/*/configuration.nix`, `modules/hosts/*/home.nix`,
   `modules/features/security/**` et `modules/features/dev/{github-runner,_opencode-settings,opencode-remote,opencode,github-token,github}.nix`

@@ -310,7 +310,7 @@ jobs:
             args+=(--file "$RUNNER_TEMP/review-output/review.md")
           fi
           opencode run --standalone --agent fixer --archived --auto "${args[@]}" \
-            "Corrige les constats bloquants/importants ou l'échec nix flake check joints, mets à jour doc/spec si nécessaire, lance nix fmt et nix flake check. Ne commite pas et ne pousse pas." \
+            "Corrige les constats bloquants/importants ou l'échec nix flake check joints, mets à jour doc/spec si nécessaire, formate les fichiers modifiés. N'exécute aucune commande shell, ne commite pas et ne pousse pas." \
             > "$RUNNER_TEMP/fixer.log" 2>&1 || { cat "$RUNNER_TEMP/fixer.log" >&2; exit 1; }
       - name: Vérifier l'intégrité de .git après le fixer
         if: steps.budget.outputs.ok == 'true'

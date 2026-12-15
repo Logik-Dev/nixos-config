@@ -99,7 +99,7 @@ Créer le fichier (préfixe `_` : ignoré par import-tree) et y déplacer le con
       system = ''
         Tu corriges une PR dans son workspace CI. Corrige les constats bloquants et
         importants du fichier de revue joint, ou l'échec de nix flake check joint.
-        Mets à jour doc/spec si nécessaire. Lance nix fmt puis nix flake check.
+        Mets à jour doc/spec si nécessaire. Formate les fichiers modifiés. N'exécute aucune commande shell.
         Ne commite pas, ne pousse pas, ne merge pas, ne lis pas de secrets, ne modifie
         jamais .github/workflows/ ni secrets/.
       '';
@@ -535,7 +535,7 @@ Déclenchement : `needs: [meta, check, review]`, `if: always() && needs.meta.res
 1. **Budget** : si `needs.meta.outputs.autofix_count >= 3` → `gh pr comment` « plafond de 3 tours autofix atteint : intervention humaine requise » puis marquer la suite sautée (step output), pas de push.
 2. **Checkout** : `actions/checkout@v4` `ref: ${{ needs.meta.outputs.head_sha }}`, `fetch-depth: 0`, `persist-credentials: false`.
 3. **Artefacts** : télécharger `check-log` vers `${{ runner.temp }}/check-log` et, si `needs.review.outputs.verdict == 'FIX'`, `review-output` vers `${{ runner.temp }}/review-output` (`actions/download-artifact@v4`). Jamais dans le workspace (ne pas polluer le diff du fixer).
-4. **Fixer** : `opencode run --standalone --agent fixer --archived --auto` avec `--file "$RUNNER_TEMP/check-log/check.log"` (si check rouge) et/ou `--file "$RUNNER_TEMP/review-output/review.md"` (si verdict FIX), prompt « Corrige les points indiqués, mets à jour doc/spec si nécessaire, lance nix fmt et nix flake check. Ne commite pas et ne pousse pas. » Sans `GH_TOKEN` dans l'environnement du fixer.
+4. **Fixer** : `opencode run --standalone --agent fixer --archived --auto` avec `--file "$RUNNER_TEMP/check-log/check.log"` (si check rouge) et/ou `--file "$RUNNER_TEMP/review-output/review.md"` (si verdict FIX), prompt « Corrige les points indiqués, mets à jour doc/spec si nécessaire, formate les fichiers modifiés. N'exécute aucune commande shell, ne commite pas et ne pousse pas. » Sans `GH_TOKEN` dans l'environnement du fixer.
 5. **Garde-fou** : `set +e; out="$(bash scripts/ci-autofix-guard.sh 2>guard.err)"; rc=$?; set -e`. `rc=2` → commentaire « aucune correction proposée », fin (succès). `rc=3` → commentaire avec les chemins interdits, fin (succès, pas de push). `rc=0` → continuer.
 6. **Commit + push + dispatch** (env `GH_TOKEN: ${{ github.token }}` uniquement sur cette étape) :
    - `git config user.name "github-actions[bot]"`, `user.email "41898282+github-actions[bot]@users.noreply.github.com"` ;

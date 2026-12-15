@@ -96,12 +96,12 @@ key). Révoquer l'ancienne.
   `git clean*`, `sudo`, `nh`, `nixos-rebuild`, `homelab-deploy`, `systemctl`,
   `rm` en `ask` ; les commandes disque destructrices restent en `deny`.
   `reviewer` est en lecture seule (`shell`, `edit`, `webfetch`, `websearch`,
-  `external_directory` refusés) et `fixer` (CI) limite `shell` à `nix fmt`,
-  `nix flake check`, `git add*` et aux lectures git ; les chemins `.github/**`,
-  `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`,
-  `modules/features/dev/github-runner.nix`,
-  `modules/features/dev/_opencode-settings.nix` et
-  `modules/features/security/secrets.nix` lui sont interdits.
+  `external_directory` refusés) et `fixer` (CI) peut seulement éditer le
+  workspace (`shell` refusé) ; les chemins interdits (`.github/**`,
+  `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `flake.nix`,
+  `modules/hosts/*/{configuration,home}.nix`, `modules/features/security/**`,
+  `modules/features/dev/{github-runner,_opencode-settings,opencode-remote,opencode,github-token,github}.nix`)
+  sont listés dans [`ci-github-actions.md`](ci-github-actions.md).
 - **Prompt `ops`** : clone principal sur `main` propre ; worktree
   `.worktrees/<slug>` sur `feat/<slug>`, commit, `nix flake check`, push de la
   branche et `gh pr create` (titre = message final, corps = template de PR). Il
@@ -110,7 +110,7 @@ key). Révoquer l'ancienne.
   label `automerge` est posé par l'humain (sinon merge humain sur GitHub).
   Après merge, `git fetch` + `git pull --ff-only` sur `main`, suppression du
   worktree et de la branche.
-- **Plus d'agent `shipper`** : `ops` porte tout le flux git/PR. Le `reviewer`
+- **Agent `ops` unique** : `ops` porte tout le flux git/PR. Le `reviewer`
   local reste pour les plans ; la revue du diff d'une PR est le job CI
   `review` (verdict `OK`/`FIX`/`UNKNOWN`), suivi de la boucle `fix` bornée à
   3 tours et du `merge` sur label `automerge` — détail dans

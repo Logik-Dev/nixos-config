@@ -280,7 +280,7 @@ cleanup() {
     restore_replaced
     echo "Interruption avant la fin du rekey — secrets restaurés dans leur état initial." >&2
   fi
-  rm -rf "$workdir"
+  if [[ -n "${workdir:-}" ]]; then rm -rf "$workdir"; fi
   rm -f "${admin_hyper}.new" "${agent_hyper}.new" "${agent_m4}.new" "${auth_hyper}.new"
   exit "$rc"
 }
@@ -383,6 +383,8 @@ if ! agenix_run rekey -a; then
 fi
 restore_needed=0
 git add -- secrets/rekeyed 2>/dev/null || true
+rm -rf "$workdir"
+workdir=""
 say "Secrets écrits et indexés (git add) ; ne pas oublier le commit."
 pause "Enter pour appliquer les réglages GitHub."
 

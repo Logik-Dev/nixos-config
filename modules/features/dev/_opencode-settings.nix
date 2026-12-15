@@ -416,8 +416,10 @@
     };
 
     # FIXER : correction CI d'une PR (constats de revue ou check rouge).
-    # Le workspace est déjà isolé par le runner github-pr ; les permissions
-    # limitent en plus les commandes shell à la vérification Nix/git.
+    # Le fixer ne peut qu'éditer dans le workspace : aucune commande shell
+    # (donc aucun code de la PR exécuté pendant le job fix, et les helpers de
+    # confiance / empreintes dans RUNNER_TEMP sont hors de portée). Le job
+    # check suivant vérifie nix fmt et nix flake check.
     fixer = {
       description = "Corrige les constats de revue CI ou un check rouge dans le workspace de la PR.";
       mode = "all";
@@ -426,12 +428,18 @@
       system = ''
         Tu corriges une PR dans son workspace CI. Corrige les constats bloquants et
         importants du fichier de revue joint, ou l'échec de nix flake check joint.
-        Mets à jour doc/spec si nécessaire. Lance nix fmt puis nix flake check.
-        Ne commite pas, ne pousse pas, ne merge pas, ne lis pas de secrets, ne modifie
-        jamais .github/, secrets/, scripts/ci-*, scripts/github-bootstrap.sh,
+        Mets à jour doc/spec si nécessaire et formate les fichiers modifiés.
+        N'exécute aucune commande shell (le job check suivant vérifiera nix fmt et
+        nix flake check). Ne commite pas, ne pousse pas, ne merge pas, ne lis pas de
+        secrets, ne modifie jamais .github/, secrets/, scripts/ci-*,
+        scripts/github-bootstrap.sh, flake.nix, modules/hosts/*/configuration.nix,
+        modules/hosts/*/home.nix, modules/features/security/**,
         modules/features/dev/github-runner.nix,
-        modules/features/dev/_opencode-settings.nix ni
-        modules/features/security/secrets.nix.
+        modules/features/dev/_opencode-settings.nix,
+        modules/features/dev/opencode-remote.nix,
+        modules/features/dev/opencode.nix,
+        modules/features/dev/github-token.nix ni
+        modules/features/dev/github.nix.
       '';
       permissions = [
         {
@@ -463,41 +471,6 @@
           action = "shell";
           resource = "*";
           effect = "deny";
-        }
-        {
-          action = "shell";
-          resource = "nix fmt*";
-          effect = "allow";
-        }
-        {
-          action = "shell";
-          resource = "nix flake check*";
-          effect = "allow";
-        }
-        {
-          action = "shell";
-          resource = "git add*";
-          effect = "allow";
-        }
-        {
-          action = "shell";
-          resource = "git status*";
-          effect = "allow";
-        }
-        {
-          action = "shell";
-          resource = "git diff*";
-          effect = "allow";
-        }
-        {
-          action = "shell";
-          resource = "git log*";
-          effect = "allow";
-        }
-        {
-          action = "shell";
-          resource = "git show*";
-          effect = "allow";
         }
       ];
     };
