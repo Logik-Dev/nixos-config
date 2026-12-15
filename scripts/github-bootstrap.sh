@@ -200,19 +200,19 @@ finish() {
 
 run_wizard() {
 
-TOTAL_STAGES=4
+TOTAL_STAGES=5
 
 banner "GitHub — bootstrap du dépôt nixos-config"
 
-stage "PAT fine-grained github-homelab-token"
-say "Crée le PAT fine-grained qui sert au runner et à gh (permissions admin + PR)."
+stage "PAT fine-grained github-homelab-token (runner/bootstrap)"
+say "Crée le PAT fine-grained réservé à l'enregistrement du runner et au wizard (pas aux shells/agents)."
 open_url "https://github.com/settings/personal-access-tokens/new"
 step "Token name : homelab github-homelab-token."
 step "Resource owner : Logik-Dev ; Repository access : Only select repositories → Logik-Dev/nixos-config."
 step "Repository permissions : Administration → Read and write ; Pull requests → Read and write ; Contents → Read-only (Metadata est automatique)."
 step "Expiration : 90 jours ou 1 an (noter la date de rotation)."
 step "Generate token, puis copie la valeur github_pat_… (une seule ligne)."
-ask_secret GITHUB_HOMELAB_TOKEN "Colle le PAT fine-grained (github_pat_…):"
+ask_secret GITHUB_HOMELAB_TOKEN "Colle le PAT admin fine-grained (github_pat_…):"
 if [[ -z "${GITHUB_HOMELAB_TOKEN:-}" ]]; then
   warn "Aucun token saisi."
   return 1
@@ -220,15 +220,39 @@ fi
 if ! curl -fsS -H "Authorization: Bearer $GITHUB_HOMELAB_TOKEN" \
   -H "Accept: application/vnd.github+json" \
   "https://api.github.com/repos/Logik-Dev/nixos-config" >/dev/null; then
-  warn "Le token ne permet pas de lire Logik-Dev/nixos-config (réseau ou permissions)."
+  warn "Le token admin ne permet pas de lire Logik-Dev/nixos-config (réseau ou permissions)."
   if ! confirm "Continuer quand même ?"; then return 1; fi
 else
-  say "Token OK pour Logik-Dev/nixos-config."
+  say "Token admin OK pour Logik-Dev/nixos-config."
+fi
+pause "Enter pour configurer le PAT d'exécution."
+
+stage "PAT fine-grained github-agent-token (exécution)"
+say "Crée le PAT fine-grained d'exécution pour gh (shells et opencode-remote) — sans Administration."
+open_url "https://github.com/settings/personal-access-tokens/new"
+step "Token name : homelab github-agent-token."
+step "Resource owner : Logik-Dev ; Repository access : Only select repositories → Logik-Dev/nixos-config."
+step "Repository permissions : Pull requests → Read and write ; Contents → Read-only (Metadata est automatique)."
+step "Ne donne PAS Administration."
+step "Expiration : 90 jours ou 1 an (noter la date de rotation)."
+step "Generate token, puis copie la valeur github_pat_… (une seule ligne)."
+ask_secret GITHUB_AGENT_TOKEN "Colle le PAT agent fine-grained (github_pat_…):"
+if [[ -z "${GITHUB_AGENT_TOKEN:-}" ]]; then
+  warn "Aucun token agent saisi."
+  return 1
+fi
+if ! curl -fsS -H "Authorization: Bearer $GITHUB_AGENT_TOKEN" \
+  -H "Accept: application/vnd.github+json" \
+  "https://api.github.com/repos/Logik-Dev/nixos-config" >/dev/null; then
+  warn "Le token agent ne permet pas de lire Logik-Dev/nixos-config (réseau ou permissions)."
+  if ! confirm "Continuer quand même ?"; then return 1; fi
+else
+  say "Token agent OK pour Logik-Dev/nixos-config."
 fi
 pause "Enter pour écrire les secrets agenix."
 
 stage "Secrets agenix (hyper + m4)"
-say "Les deux .age sont créés sans newline final, puis rekeyés pour les hôtes."
+say "Les .age sont créés sans newline final, puis rekeyés pour les hôtes."
 if ! command -v agenix >/dev/null 2>&1 && ! command -v nix >/dev/null 2>&1; then
   warn "Ni agenix ni nix dans le PATH — lance le script depuis le devshell (nix develop)."
   return 1
@@ -236,58 +260,125 @@ fi
 agenix_run() {
   if command -v agenix >/dev/null 2>&1; then agenix "$@"; else nix develop --command agenix "$@"; fi
 }
-tmp_token="$(mktemp)"
-chmod 600 "$tmp_token"
-printf '%s' "$GITHUB_HOMELAB_TOKEN" > "$tmp_token"
-tmp_backup="$(mktemp)"
-rm -f "$tmp_backup"
-trap 'rm -f "$tmp_token" "$tmp_backup"' EXIT
-for host in hyper m4; do
-  dest="secrets/hosts/$host/github-homelab-token.age"
+workdir="$(mktemp -d)"
+chmod 700 "$workdir"
+admin_hyper="secrets/hosts/hyper/github-homelab-token.age"
+agent_hyper="secrets/hosts/hyper/github-agent-token.age"
+agent_m4="secrets/hosts/m4/github-agent-token.age"
+auth_hyper="secrets/hosts/hyper/opencode-auth.age"
+admin_m4="secrets/hosts/m4/github-homelab-token.age"
+cleanup() {
+  rm -rf "$workdir"
+  rm -f "${admin_hyper}.new" "${agent_hyper}.new" "${agent_m4}.new" "${auth_hyper}.new"
+}
+trap cleanup EXIT
+printf '%s' "$GITHUB_HOMELAB_TOKEN" > "$workdir/admin-token"
+printf '%s' "$GITHUB_AGENT_TOKEN" > "$workdir/agent-token"
+chmod 600 "$workdir/admin-token" "$workdir/agent-token"
+auth_file=""
+if command -v opencode >/dev/null 2>&1 \
+  && opencode auth export > "$workdir/opencode-auth" 2>/dev/null \
+  && [[ -s "$workdir/opencode-auth" ]]; then
+  chmod 600 "$workdir/opencode-auth"
+  auth_file="$workdir/opencode-auth"
+else
+  SKIPPED+=("Secret opencode-auth (hyper) — créer avec 'opencode auth export > /tmp/auth.json' puis 'agenix edit -i /tmp/auth.json -f secrets/hosts/hyper/opencode-auth.age'")
+  warn "Export OpenCode indisponible : opencode-auth sera à créer à la main."
+fi
+
+write_age_new() {
+  local host="$1" name="$2" content="$3"
+  local dest="secrets/hosts/$host/$name.age"
+  local new="${dest}.new"
   say "→ $dest"
-  # agenix edit --input refuse d'écraser un fichier existant, même avec -f :
-  # on met l'ancien de côté et on le restaure si l'écriture échoue.
-  backup=""
-  if [[ -e "$dest" ]]; then
-    backup="$(mktemp)"
-    cp "$dest" "$backup"
-    rm -f "$dest"
-  fi
-  if ! agenix_run edit -i "$tmp_token" -f "$dest"; then
-    if [[ -n "$backup" ]]; then mv "$backup" "$dest"; fi
-    warn "Échec agenix edit pour $host"
+  mkdir -p "secrets/hosts/$host"
+  if ! agenix_run edit -i "$content" -f "$new"; then
+    warn "Échec agenix edit pour $host/$name"
     return 1
   fi
-  if [[ -n "$backup" ]]; then rm -f "$backup"; fi
-done
-rm -f "$tmp_token"
-trap 'rm -f "$tmp_backup"' EXIT
+}
+
+backup_existing() {
+  local dest="$1" key="$2"
+  if [[ -e "$dest" ]]; then
+    cp "$dest" "$workdir/$key.bak"
+  else
+    : > "$workdir/$key.absent"
+  fi
+}
+restore_existing() {
+  local dest="$1" key="$2"
+  if [[ -f "$workdir/$key.bak" ]]; then
+    cp "$workdir/$key.bak" "$dest"
+  elif [[ -f "$workdir/$key.absent" ]]; then
+    rm -f "$dest"
+  fi
+}
+
+write_age_new hyper github-homelab-token "$workdir/admin-token" || return 1
+write_age_new hyper github-agent-token "$workdir/agent-token" || return 1
+write_age_new m4 github-agent-token "$workdir/agent-token" || return 1
+if [[ -n "$auth_file" ]]; then
+  write_age_new hyper opencode-auth "$auth_file" || return 1
+fi
+
+# Tout a été chiffré dans des .new : on sauvegarde l'état initial puis on
+# remplace atomiquement (mv) pour pouvoir restaurer si le rekey échoue.
+backup_existing "$admin_hyper" admin_hyper
+backup_existing "$agent_hyper" agent_hyper
+backup_existing "$agent_m4" agent_m4
+backup_existing "$admin_m4" admin_m4
+if [[ -n "$auth_file" ]]; then backup_existing "$auth_hyper" auth_hyper; fi
+
+mv -f "${admin_hyper}.new" "$admin_hyper"
+mv -f "${agent_hyper}.new" "$agent_hyper"
+mv -f "${agent_m4}.new" "$agent_m4"
+if [[ -n "$auth_file" ]]; then mv -f "${auth_hyper}.new" "$auth_hyper"; fi
+rm -f "$admin_m4"
+
+# Les fichiers .age doivent être suivis par git avant agenix rekey -a
+# (la découverte des secrets lit l'arbre git du flake).
+git add -- "$admin_hyper" "$agent_hyper" "$agent_m4"
+git add -A -- "$admin_m4" 2>/dev/null || true
+if [[ -n "$auth_file" ]]; then git add -- "$auth_hyper"; fi
+
 say "Rekey des hôtes (peut demander la YubiKey)..."
 if ! agenix_run rekey -a; then
-  warn "Échec agenix rekey — relance « agenix rekey -a » depuis le dépôt."
+  restore_existing "$admin_hyper" admin_hyper
+  restore_existing "$agent_hyper" agent_hyper
+  restore_existing "$agent_m4" agent_m4
+  restore_existing "$admin_m4" admin_m4
+  if [[ -n "$auth_file" ]]; then restore_existing "$auth_hyper" auth_hyper; fi
+  git reset -q -- "$admin_hyper" "$agent_hyper" "$agent_m4" "$admin_m4" 2>/dev/null || true
+  if [[ -n "$auth_file" ]]; then git reset -q -- "$auth_hyper" 2>/dev/null || true; fi
+  warn "Échec agenix rekey — secrets restaurés dans leur état initial."
   return 1
 fi
-say "Secrets écrits. Pense à les committer (git add secrets/…)."
+git add -- secrets/rekeyed 2>/dev/null || true
+say "Secrets écrits et indexés (git add) ; ne pas oublier le commit."
 pause "Enter pour appliquer les réglages GitHub."
 
 stage "Protection de main + squash-only"
-say "Application par l'API GitHub avec le PAT (administration: write) :"
+say "Application par l'API GitHub avec le PAT admin (administration: write) :"
 step "merge squash uniquement (merge commit et rebase désactivés) ;"
 step "PR obligatoire, status check « check » requis, historique linéaire ;"
 step "push direct, force-push et suppression de main interdits (admins inclus)."
 if ! confirm "Appliquer ces réglages sur Logik-Dev/nixos-config ?"; then
+  SKIPPED+=("Réglages GitHub (merge squash / protection de main) — Settings → Branches")
   warn "Réglages GitHub non appliqués — refais-les dans Settings → Branches."
 else
   api="https://api.github.com/repos/Logik-Dev/nixos-config"
   if ! curl -fsS -X PATCH -H "Authorization: Bearer $GITHUB_HOMELAB_TOKEN" \
     -H "Accept: application/vnd.github+json" "$api" \
     --data '{"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"allow_auto_merge":false}' >/dev/null; then
+    SKIPPED+=("Réglages de merge GitHub (squash-only) — Settings → General → Pull Requests")
     warn "Échec du réglage des méthodes de merge (permissions administration: write ?)."
   fi
   if ! curl -fsS -X PUT -H "Authorization: Bearer $GITHUB_HOMELAB_TOKEN" \
     -H "Accept: application/vnd.github+json" \
     "$api/branches/main/protection" \
     --data '{"required_status_checks":{"strict":true,"contexts":["check"]},"enforce_admins":true,"required_pull_request_reviews":{"required_approving_review_count":0,"dismiss_stale_reviews":true},"restrictions":null,"required_linear_history":true,"allow_force_pushes":false,"allow_deletions":false,"required_conversation_resolution":false}' >/dev/null; then
+    SKIPPED+=("Protection de main non appliquée — Settings → Branches")
     warn "Échec de la protection de main — configure-la dans Settings → Branches."
   else
     say "Protection de main appliquée (PR obligatoire, check requis, linéaire, squash-only)."
@@ -296,9 +387,10 @@ fi
 
 stage "Vérification"
 say "Contrôles à faire après déploiement de hyper :"
-step "GitHub → Settings → Actions → Runners : le runner « hyper » est Idle."
+step "GitHub → Settings → Actions → Runners : « hyper » (deploy) et « hyper-pr » (PR) sont Idle."
 step "git push origin main doit être refusé par la protection."
-step "Une PR d'essai déclenche check + commentaire review."
+step "Une PR d'essai déclenche check + review (commentaire avec VERDICT:)."
+step "Avec le label automerge et un verdict OK, la CI merge et déclenche deploy."
 note "Le template de PR (.github/pull_request_template.md) est déjà dans le dépôt."
 pause "Enter pour terminer."
 
