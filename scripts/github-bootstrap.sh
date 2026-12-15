@@ -209,7 +209,7 @@ say "Crée le PAT fine-grained réservé à l'enregistrement du runner et au wiz
 open_url "https://github.com/settings/personal-access-tokens/new"
 step "Token name : homelab github-homelab-token."
 step "Resource owner : Logik-Dev ; Repository access : Only select repositories → Logik-Dev/nixos-config."
-step "Repository permissions : Administration → Read and write ; Pull requests → Read and write ; Contents → Read-only (Metadata est automatique)."
+step "Repository permissions : Administration → Read and write ; Issues → Read and write ; Pull requests → Read and write ; Contents → Read-only (Metadata est automatique)."
 step "Expiration : 90 jours ou 1 an (noter la date de rotation)."
 step "Generate token, puis copie la valeur github_pat_… (une seule ligne)."
 ask_secret GITHUB_HOMELAB_TOKEN "Colle le PAT admin fine-grained (github_pat_…):"
@@ -217,6 +217,8 @@ if [[ -z "${GITHUB_HOMELAB_TOKEN:-}" ]]; then
   warn "Aucun token saisi."
   return 1
 fi
+write_env GITHUB_HOMELAB_TOKEN "$GITHUB_HOMELAB_TOKEN"
+chmod 600 "$ENV_FILE"
 if ! curl -fsS -H "Authorization: Bearer $GITHUB_HOMELAB_TOKEN" \
   -H "Accept: application/vnd.github+json" \
   "https://api.github.com/repos/Logik-Dev/nixos-config" >/dev/null; then
@@ -241,6 +243,8 @@ if [[ -z "${GITHUB_AGENT_TOKEN:-}" ]]; then
   warn "Aucun token agent saisi."
   return 1
 fi
+write_env GITHUB_AGENT_TOKEN "$GITHUB_AGENT_TOKEN"
+chmod 600 "$ENV_FILE"
 if ! curl -fsS -H "Authorization: Bearer $GITHUB_AGENT_TOKEN" \
   -H "Accept: application/vnd.github+json" \
   "https://api.github.com/repos/Logik-Dev/nixos-config" >/dev/null; then
@@ -291,7 +295,7 @@ if command -v opencode >/dev/null 2>&1 \
   chmod 600 "$workdir/opencode-auth"
   auth_file="$workdir/opencode-auth"
 else
-  SKIPPED+=("Secret opencode-auth (hyper) — créer avec 'opencode auth export > /tmp/auth.json' puis 'agenix edit -i /tmp/auth.json -f secrets/hosts/hyper/opencode-auth.age'")
+  SKIPPED+=("Secret opencode-auth (hyper) — créer avec : tmp=\$(mktemp); chmod 600 \"\$tmp\"; opencode auth export > \"\$tmp\" && agenix edit -i \"\$tmp\" -f secrets/hosts/hyper/opencode-auth.age; rm -f \"\$tmp\"")
   warn "Export OpenCode indisponible : opencode-auth sera à créer à la main."
 fi
 

@@ -93,7 +93,7 @@ Trois secrets agenix, jamais dans le store ni dans les secrets Actions :
 
 | Secret | Hôtes | Permissions GitHub | Consommateurs |
 |---|---|---|---|
-| `github-homelab-token` | hyper seulement | fine-grained `Logik-Dev/nixos-config` : `Administration: read/write`, `Pull requests: read/write`, `Contents: read` | `tokenFile` des deux runners (enregistrement), wizard/bootstrap |
+| `github-homelab-token` | hyper seulement | fine-grained `Logik-Dev/nixos-config` : `Administration: read/write`, `Issues: read/write`, `Pull requests: read/write`, `Contents: read` | `tokenFile` des deux runners (enregistrement), wizard/bootstrap |
 | `github-agent-token` | hyper + m4 | fine-grained `Logik-Dev/nixos-config` : `Pull requests: read/write`, `Contents: read` (**pas** `Administration`) | `GH_TOKEN` des shells (module `github-token`, hyper/m4 seulement) et d'`opencode-remote` via `LoadCredential` |
 | `opencode-auth` | hyper seulement | auth OpenCode (`opencode auth export`), pas un jeton GitHub | `github-pr` (auth du reviewer/fixer/développeur OpenCode) |
 
@@ -109,9 +109,11 @@ et réarme les secrets en cas d'échec) :
 bash scripts/github-bootstrap.sh
 ```
 
-Le wizard demande les deux PAT fine-grained, exporte l'auth OpenCode vers
-`secrets/hosts/hyper/opencode-auth.age` (sans l'afficher), réécrit les secrets
-et réapplique la protection de `main`. Il écrit sans newline final. Pour une
+Le wizard demande les deux PAT fine-grained (mémorisés dans `.env`, ignoré de
+git et en `0600`), exporte l'auth OpenCode vers
+`secrets/hosts/hyper/opencode-auth.age` (sans l'afficher), réécrit les secrets,
+réapplique la protection de `main` et crée le label `automerge`. Il écrit sans
+newline final. Pour une
 rotation manuelle :
 
 ```sh
@@ -125,11 +127,21 @@ git add -A secrets/rekeyed
 
 Puis déployer hyper et m4, redémarrer les runners après rotation du PAT admin,
 et révoquer l'ancien token sur GitHub. En cas de rotation de l'auth OpenCode :
-`opencode auth export > /tmp/auth.json`, `agenix edit -i /tmp/auth.json -f
-secrets/hosts/hyper/opencode-auth.age`, `git add secrets/hosts`, `agenix rekey
--a`, `git add -A secrets/rekeyed`, redéployer hyper, puis redémarrer
-`github-runner-hyper-pr` (le `preStart` réimporte les credentials dans sa base
-SQLite ; l'import ignore celles déjà présentes).
+
+```sh
+tmp=$(mktemp)
+chmod 600 "$tmp"
+opencode auth export > "$tmp"
+agenix edit -i "$tmp" -f secrets/hosts/hyper/opencode-auth.age
+rm -f "$tmp"
+git add secrets/hosts
+agenix rekey -a
+git add -A secrets/rekeyed
+```
+
+Redéployer hyper, puis redémarrer `github-runner-hyper-pr` (le `preStart`
+réimporte les credentials dans sa base SQLite ; l'import ignore celles déjà
+présentes).
 
 ## Les workflows
 
@@ -237,7 +249,7 @@ des secrets agenix et l'application de la protection de `main` par l'API. Les
 1. **PAT admin `github-homelab-token`** (`Settings → Developer settings →
    Personal access tokens → Fine-grained tokens`) : resource owner `Logik-Dev`,
    dépôt `Logik-Dev/nixos-config`, `Administration: Read and write`,
-   `Pull requests: Read and write`, `Contents: Read`.
+   `Issues: Read and write`, `Pull requests: Read and write`, `Contents: Read`.
 2. **PAT agent `github-agent-token`** : même dépôt, `Pull requests: Read and
    write`, `Contents: Read`, **pas** `Administration`.
 3. **Protection de `main`** (`Settings → Branches`) : pull request obligatoire

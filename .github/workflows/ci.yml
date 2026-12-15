@@ -309,7 +309,9 @@ jobs:
             find .git/hooks -maxdepth 1 -type f -print0 2>/dev/null \
               | sort -z | xargs -0 -r sha256sum
           } > "$RUNNER_TEMP/git-meta.after"
-          if ! cmp -s "$RUNNER_TEMP/git-meta.before" "$RUNNER_TEMP/git-meta.after"; then
+          before="$(<"$RUNNER_TEMP/git-meta.before")"
+          after="$(<"$RUNNER_TEMP/git-meta.after")"
+          if [[ "$before" != "$after" ]]; then
             gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
               --body "Autofix annulé : le fixer a modifié les métadonnées .git (config, HEAD, exclude ou hooks)."
             exit 1
