@@ -107,10 +107,16 @@ let
           owner = "logikdev";
           mode = "0400";
         };
-        # PAT fine-grained : enregistrement du runner self-hosted et PR (`gh`).
-        # Le runner le lit via tokenFile, opencode-remote via LoadCredential ;
-        # le terminal de logikdev le lit aussi depuis /run/agenix.
+        # PAT admin fine-grained : réservé à l'enregistrement des runners
+        # self-hosted et au wizard de bootstrap (jamais exposé aux shells ni
+        # aux agents).
         age.secrets."github-homelab-token" = {
+          owner = "logikdev";
+          mode = "0400";
+        };
+        # PAT d'exécution sans Administration : GH_TOKEN des shells et
+        # d'opencode-remote (gh pr create/commentaires, lecture du dépôt).
+        age.secrets."github-agent-token" = {
           owner = "logikdev";
           mode = "0400";
         };

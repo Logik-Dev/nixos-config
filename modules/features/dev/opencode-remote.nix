@@ -55,13 +55,13 @@ _: {
 
         githubTokenFile = lib.mkOption {
           description = ''
-            Fichier contenant le PAT fine-grained `github-homelab-token` (création
-            de PR, commentaires, administration du runner). Lu via
+            Fichier contenant le PAT fine-grained d'exécution `github-agent-token`
+            (création de PR et commentaires, sans Administration). Lu via
             `LoadCredential` et exposé à l'agent sous `GH_TOKEN`, jamais depuis le
             store Nix.
           '';
           type = lib.types.str;
-          default = "/run/agenix/github-homelab-token";
+          default = "/run/agenix/github-agent-token";
         };
       };
 
