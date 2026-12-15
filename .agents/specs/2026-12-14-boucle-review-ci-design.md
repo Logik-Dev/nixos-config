@@ -154,8 +154,8 @@ Deux workflows au lieu d'un :
   attente n'est jamais évincé par une PR. Tourne sur `[self-hosted, linux, x64,
   hyper]` (runner privilégié), `timeout-minutes: 75` (garde-fou 30 min + build).
 
-`timeout-minutes` explicites : `check` 30, `review` 45 (`opencode` borné à
-30 min par `timeout --kill-after=30s 30m` pour laisser poster le commentaire
+`timeout-minutes` explicites : `check` 30, `review` 50 (`opencode` borné à
+40 min par `timeout --kill-after=30s 40m` pour laisser poster le commentaire
 `UNKNOWN` avant l'échec du job), `fix` 35, `merge` 10, `deploy` 75.
 
 ### 3. Verdict de revue structuré
