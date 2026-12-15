@@ -386,7 +386,8 @@ stage "Protection de main + squash-only"
 say "Application par l'API GitHub avec le PAT admin (administration: write) :"
 step "merge squash uniquement (merge commit et rebase désactivés) ;"
 step "PR obligatoire, status check « check » requis, historique linéaire ;"
-step "push direct, force-push et suppression de main interdits (admins inclus)."
+step "push direct, force-push et suppression de main interdits (admins inclus) ;"
+step "label automerge créé (créé ou déjà présent)."
 if ! confirm "Appliquer ces réglages sur Logik-Dev/nixos-config ?"; then
   SKIPPED+=("Réglages GitHub (merge squash / protection de main) — Settings → Branches")
   warn "Réglages GitHub non appliqués — refais-les dans Settings → Branches."
@@ -406,6 +407,18 @@ else
     warn "Échec de la protection de main — configure-la dans Settings → Branches."
   else
     say "Protection de main appliquée (PR obligatoire, check requis, linéaire, squash-only)."
+  fi
+  if curl -fsS -X POST -H "Authorization: Bearer $GITHUB_HOMELAB_TOKEN" \
+    -H "Accept: application/vnd.github+json" \
+    "$api/labels" \
+    --data '{"name":"automerge","color":"0e8a16","description":"Autorise la CI à merger la PR en squash après check vert et verdict OK"}' >/dev/null 2>&1 \
+    || curl -fsS -H "Authorization: Bearer $GITHUB_HOMELAB_TOKEN" \
+      -H "Accept: application/vnd.github+json" \
+      "$api/labels/automerge" >/dev/null 2>&1; then
+    say "Label automerge créé ou déjà présent."
+  else
+    SKIPPED+=("Label automerge — gh label create automerge")
+    warn "Échec de la création du label automerge."
   fi
 fi
 

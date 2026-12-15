@@ -112,16 +112,19 @@ tailscale serve status
 
 ## Authentification OpenCode Go
 
-Le serveur utilise les credentials de `~/.local/share/opencode/auth.json` sur
-hyper (hors Nix). L'ancien fichier v1 n'est pas relu par la v2 :
+OpenCode V2 stocke les credentials dans sa base SQLite
+(`~/.local/share/opencode/opencode.db` sur hyper, hors Nix) ; l'ancien
+`auth.json` n'est plus lu que comme source de migration V1 :
 
 ```sh
 # m4 en v2
 opencode auth export | ssh hyper 'opencode auth import'
-# ou copie ciblée de ~/.local/share/opencode/auth.json
+# vérifier
 ssh hyper 'opencode auth list'
 ```
 
+Le runner CI `github-pr` importe le même format depuis le secret agenix
+`opencode-auth` au démarrage (voir [`ci-github-actions.md`](ci-github-actions.md)).
 Après un `opencode auth logout` ou une rotation de clé, refaire l'import.
 
 ## Migration m4 v1 → v2 (session en cours)
@@ -151,4 +154,4 @@ La base m4 est volumineuse ; la migration est à sens unique :
   être dans `[Unit]` (le module les pose dans `unitConfig`), pas `[Service]`.
 - **L'app ne joint rien** : Tailscale coupé sur l'iPhone, ACL/tag manquant,
   HTTPS non activé dans la console Tailscale, ou `tailscale serve status` vide.
-- **`auth list` vide** : réimporter `auth.json` (format v2).
+- **`auth list` vide** : réimporter l'auth V2 (`opencode auth export | opencode auth import` depuis un poste authentifié).

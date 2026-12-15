@@ -173,6 +173,9 @@ _: {
           inherit (cfg) url;
           name = cfg.prName;
           workDir = workDirFor cfg.prName;
+          # Le module nixpkgs lit tokenFile dans un ExecStartPre root (préfixe +)
+          # et copie le jeton dans le StateDirectory pour le service : github-pr
+          # ne lit jamais le PAT admin.
           tokenFile = config.age.secrets."github-homelab-token".path;
           user = "github-pr";
           group = "github-pr";

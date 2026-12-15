@@ -105,7 +105,7 @@ jobs:
   review:
     name: review
     needs: [meta, check]
-    if: needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true'
+    if: needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true' && needs.check.result == 'success'
     runs-on: [self-hosted, linux, x64, hyper-pr]
     timeout-minutes: 45
     permissions:
@@ -309,7 +309,7 @@ jobs:
             find .git/hooks -maxdepth 1 -type f -print0 2>/dev/null \
               | sort -z | xargs -0 -r sha256sum
           } > "$RUNNER_TEMP/git-meta.after"
-          if ! diff -u "$RUNNER_TEMP/git-meta.before" "$RUNNER_TEMP/git-meta.after"; then
+          if ! cmp -s "$RUNNER_TEMP/git-meta.before" "$RUNNER_TEMP/git-meta.after"; then
             gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
               --body "Autofix annulé : le fixer a modifié les métadonnées .git (config, HEAD, exclude ou hooks)."
             exit 1

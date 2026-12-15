@@ -118,16 +118,18 @@ rotation manuelle :
 agenix edit -i /chemin/vers/token.txt -f secrets/hosts/hyper/github-homelab-token.age
 agenix edit -i /chemin/vers/token.txt -f secrets/hosts/hyper/github-agent-token.age
 agenix edit -i /chemin/vers/token.txt -f secrets/hosts/m4/github-agent-token.age
+git add secrets/hosts
 agenix rekey -a
-git add secrets/hosts secrets/rekeyed
+git add -A secrets/rekeyed
 ```
 
 Puis déployer hyper et m4, redémarrer les runners après rotation du PAT admin,
 et révoquer l'ancien token sur GitHub. En cas de rotation de l'auth OpenCode :
-`opencode auth export > /tmp/auth.json` puis `agenix edit -i /tmp/auth.json -f
-secrets/hosts/hyper/opencode-auth.age`, `agenix rekey -a`, redéployer hyper,
-puis redémarrer `github-runner-hyper-pr` (le `preStart` réimporte les
-credentials dans sa base SQLite ; l'import ignore celles déjà présentes).
+`opencode auth export > /tmp/auth.json`, `agenix edit -i /tmp/auth.json -f
+secrets/hosts/hyper/opencode-auth.age`, `git add secrets/hosts`, `agenix rekey
+-a`, `git add -A secrets/rekeyed`, redéployer hyper, puis redémarrer
+`github-runner-hyper-pr` (le `preStart` réimporte les credentials dans sa base
+SQLite ; l'import ignore celles déjà présentes).
 
 ## Les workflows
 
@@ -242,9 +244,9 @@ des secrets agenix et l'application de la protection de `main` par l'API. Les
    (0 approbation requise), status check requis `check` (strict), historique
    linéaire, squash-only (merge commit et rebase désactivés), push direct /
    force-push / suppression interdits (`enforce_admins` activé).
-4. **Label `automerge`** : à créer sur le dépôt (`gh label create automerge`)
-   et à poser manuellement sur les PR qu'on autorise à la boucle et au merge
-   automatique.
+4. **Label `automerge`** : créé par le wizard (ou à la main via
+   `gh label create automerge`), puis posé manuellement sur les PR qu'on
+   autorise à la boucle et au merge automatique.
 5. **Template de PR** : `.github/pull_request_template.md` (résumé, doc/
    `SUMMARY.md`, lien semis, checklist, label `automerge`).
 6. **Merge** : l'humain peut toujours merger en squash sur GitHub ; sinon la CI
