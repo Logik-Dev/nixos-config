@@ -10,18 +10,19 @@ set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 
-mapfile -d '' -t paths < <(
-  {
-    # --no-renames : un renommage fait apparaître l'ancien ET le nouveau
-    # chemin, pour qu'un fichier interdit renommé vers un chemin autorisé
-    # soit toujours intercepté.
-    #
-    # -z et core.quotepath=false : ne jamais laisser git quoter un chemin
-    # (accents, espaces, guillemets) sous peine de contourner le filtre.
-    git -c core.quotepath=false diff -z --name-only --no-renames HEAD
-    git -c core.quotepath=false ls-files -z --others --exclude-standard
-  } | sort -z -u
-)
+paths_file="$(mktemp)"
+trap 'rm -f "$paths_file"' EXIT
+# --no-renames : un renommage fait apparaître l'ancien ET le nouveau chemin,
+# pour qu'un fichier interdit renommé vers un chemin autorisé soit toujours
+# intercepté.
+#
+# -z et core.quotepath=false : ne jamais laisser git quoter un chemin
+# (accents, espaces, guillemets) sous peine de contourner le filtre.
+# Les commandes git écrivent dans un fichier temporaire pour que set -e
+# propage leur code d'erreur (une substitution de processus le masquerait).
+git -c core.quotepath=false diff -z --name-only --no-renames HEAD >> "$paths_file"
+git -c core.quotepath=false ls-files -z --others --exclude-standard >> "$paths_file"
+mapfile -d '' -t paths < <(sort -z -u "$paths_file")
 
 if [ "${#paths[@]}" -eq 0 ]; then
   exit 2

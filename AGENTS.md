@@ -30,8 +30,8 @@
 |---|---|
 | Build/check all | `nix flake check` (treefmt + checks d'éval des hôtes du système courant) ; `nix flake check --all-systems --no-build` pour tout évaluer |
 | Format | `nix fmt` avant chaque commit (nixfmt + deadnix + statix ; `treefmt-check` dans `nix flake check`) |
-| Feature (workflow PR) | `git fetch origin main && git worktree add .worktrees/<slug> -b feat/<slug> origin/main` · dans le worktree : `nix fmt`, `git add -A`, `git commit`, `nix flake check`, `git push -u origin feat/<slug>`, `gh pr create` ; après merge humain en squash : `git fetch origin main && git pull --ff-only` puis `git worktree remove .worktrees/<slug>` et `git branch -d feat/<slug>` |
-| Pipeline CI (hyper) | `gh pr checks` · `gh run list --workflow ci` ; runner : `systemctl status github-runner-hyper` · `journalctl -u github-runner-hyper` ; bootstrap GitHub : `scripts/github-bootstrap.sh` ; doc : `docs/ci-github-actions.md` |
+| Feature (workflow PR) | `git fetch origin main && git worktree add .worktrees/<slug> -b feat/<slug> origin/main` · dans le worktree : `nix fmt`, `git add -A`, `git commit`, `nix flake check`, `git push -u origin feat/<slug>`, `gh pr create` ; après merge (humain ou CI via label `automerge`) en squash : `git fetch origin main && git pull --ff-only` puis `git worktree remove .worktrees/<slug>` et `git branch -d feat/<slug>` |
+| Pipeline CI (hyper) | `gh pr checks` · `gh run list --workflow ci` ; runners : `systemctl status github-runner-hyper github-runner-hyper-pr` · `journalctl -u github-runner-hyper -u github-runner-hyper-pr` ; bootstrap GitHub : `scripts/github-bootstrap.sh` ; doc : `docs/ci-github-actions.md` |
 | Deploy to hyper | normal : merge squash d'une PR sur `main` → job `deploy` de la CI (`homelab-deploy --skip-sync` sur hyper) ; bootstrap/dépannage seulement : `homelab-deploy hyper` depuis m4 ou `NH_OS_FLAKE=$PWD NH_FLAKE=$PWD PATH=/run/wrappers/bin:$PATH homelab-deploy --skip-sync` en local sur hyper |
 | Deploy to m4 | `sudo darwin-rebuild switch --flake .#m4` (local) |
 | Deploy to sonicmaster | `nh os switch --hostname sonicmaster` (local, sshd désactivé) |

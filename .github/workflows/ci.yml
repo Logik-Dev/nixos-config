@@ -134,7 +134,16 @@ jobs:
       - name: Récupérer le diff de la PR
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > pr.diff
+          EXPECTED_HEAD: ${{ needs.meta.outputs.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          head="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)"
+          if [ "$head" != "$EXPECTED_HEAD" ]; then
+            echo "Head de la PR modifié ($head != $EXPECTED_HEAD) : revue annulée." >&2
+            exit 1
+          fi
+          gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > pr.diff
       - name: Revue par agent OpenCode
         id: agent
         shell: bash

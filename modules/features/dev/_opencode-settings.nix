@@ -540,6 +540,11 @@
           resource = "*";
           effect = "deny";
         }
+        {
+          action = "shell";
+          resource = "*";
+          effect = "deny";
+        }
       ];
     };
   };

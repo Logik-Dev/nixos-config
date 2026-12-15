@@ -173,7 +173,8 @@ Deux workflows au lieu d'un :
 - Le job `review` fait un `actions/checkout` du head de la PR
   (`persist-credentials: false`) avant la revue : l'agent relit le dépôt au lieu
   du seul `pr.diff` (corrige le constat « pas de checkout »). Le diff et le
-  checkout sont à la même révision (`head.sha` / `github.sha`).
+  checkout sont à la même révision (`head.sha` / `github.sha`) : avant
+  `gh pr diff`, le job relit `headRefOid` et échoue si la tête a changé.
 - L'agent `reviewer` reste en lecture seule et reçoit en plus des règles de
   permission `deny` sur `edit`, `shell`, `webfetch`, `websearch` et
   `external_directory` (il ne lit que le workspace de la PR).
