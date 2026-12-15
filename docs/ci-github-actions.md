@@ -173,21 +173,23 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
   commentaire « intervention humaine requise », aucun push). Copie les helpers
   (`ci-autofix-guard.sh`, `ci-pr-meta.sh`) depuis `main` avant de checkout la PR
   (fallback bootstrap), télécharge les artefacts et écrit ses logs dans
-  `$RUNNER_TEMP` (jamais dans le workspace), lance l'agent `fixer` sans
-  `GH_TOKEN` dans son environnement, puis applique le garde-fou de confiance :
+  `$RUNNER_TEMP` (jamais dans le workspace), empreinte `.git/config`, `.git/HEAD`,
+  `.git/info/exclude` et `.git/hooks` avant de lancer l'agent `fixer` (sans
+  `GH_TOKEN` dans son environnement), puis applique le garde-fou de confiance :
+  - métadonnées `.git` modifiées par le fixer → commentaire et arrêt sans push ;
   - diff vide → commentaire « aucune correction proposée », arrêt ;
   - diff touchant `.github/**`, `secrets/**`, `scripts/ci-*`,
     `scripts/github-bootstrap.sh`, `modules/features/dev/github-runner.nix`,
     `modules/features/dev/_opencode-settings.nix` ou
     `modules/features/security/secrets.nix` (renommages compris, anciens et
-    nouveaux chemins vérifiés) → commentaire avec les chemins interdits, arrêt
-    sans push ;
+    nouveaux chemins vérifiés, chemins lus en NUL sans quotage git) →
+    commentaire avec les chemins interdits, arrêt sans push ;
   - re-vérification `eligible` + `head_sha == head relu` via `gh pr view`
     (annule si label retiré, draft, fermée, fork ou nouveau commit) ;
   - sinon commit `fix(ci): autofix (tour N)`, push sur la branche PR avec le
-    `GITHUB_TOKEN` du job, puis `gh workflow run ci.yml --ref <branche> -f
-    pr=<numéro>` (un push fait avec `GITHUB_TOKEN` ne déclenche pas
-    `pull_request`, d'où le dispatch explicite).
+    `GITHUB_TOKEN` du job (`core.hooksPath=/dev/null`, `--no-verify`), puis
+    `gh workflow run ci.yml --ref <branche> -f pr=<numéro>` (un push fait avec
+    `GITHUB_TOKEN` ne déclenche pas `pull_request`, d'où le dispatch explicite).
 - **`merge`** (10 min, permissions `contents: write`, `pull-requests: write`,
   `actions: write`) : déclenché si `internal` + `eligible`, `check` `success` et
   verdict `OK`. Re-vérifie `state/isDraft/isCrossRepository/labels/headRefOid`

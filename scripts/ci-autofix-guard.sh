@@ -10,24 +10,38 @@ set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 
-paths="$(
+mapfile -d '' -t paths < <(
   {
     # --no-renames : un renommage fait apparaître l'ancien ET le nouveau
     # chemin, pour qu'un fichier interdit renommé vers un chemin autorisé
     # soit toujours intercepté.
-    git diff --name-only --no-renames HEAD
-    git ls-files --others --exclude-standard
-  } | sort -u
-)"
+    #
+    # -z et core.quotepath=false : ne jamais laisser git quoter un chemin
+    # (accents, espaces, guillemets) sous peine de contourner le filtre.
+    git -c core.quotepath=false diff -z --name-only --no-renames HEAD
+    git -c core.quotepath=false ls-files -z --others --exclude-standard
+  } | sort -z -u
+)
 
-if [ -z "$paths" ]; then
+if [ "${#paths[@]}" -eq 0 ]; then
   exit 2
 fi
 
-forbidden="$(printf '%s\n' "$paths" | grep -E '^(\.github/|secrets/|scripts/ci-|scripts/github-bootstrap\.sh$|modules/features/dev/github-runner\.nix$|modules/features/dev/_opencode-settings\.nix$|modules/features/security/secrets\.nix$)' || true)"
-if [ -n "$forbidden" ]; then
-  printf '%s\n' "$forbidden" >&2
+forbidden=()
+for path in "${paths[@]}"; do
+  case "$path" in
+    .github/* | secrets/* | scripts/ci-* | scripts/github-bootstrap.sh | \
+      modules/features/dev/github-runner.nix | \
+      modules/features/dev/_opencode-settings.nix | \
+      modules/features/security/secrets.nix)
+      forbidden+=("$path")
+      ;;
+  esac
+done
+
+if [ "${#forbidden[@]}" -gt 0 ]; then
+  printf '%s\n' "${forbidden[@]}" >&2
   exit 3
 fi
 
-printf '%s\n' "$paths"
+printf '%s\n' "${paths[@]}"

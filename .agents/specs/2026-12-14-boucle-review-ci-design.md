@@ -78,8 +78,9 @@ sandboxé d'un runner de déploiement privilégié.
 - Le dépôt est privé et mono-mainteneur : une PR vient d'une branche interne,
   jamais d'un fork (garde-fou explicite quand même).
 - OpenCode V2 supporte les permissions ordonnées globales et par agent
-  (`permissions: [{action, resource, effect}]`), avec `deny` qui prime sur
-  `allow`; `--auto` n'approuve jamais un `deny`.
+  (`permissions: [{action, resource, effect}]`), avec la **dernière règle qui
+  matche** qui l'emporte (règles larges avant exceptions) ; `--auto` n'approuve
+  jamais un `deny`.
 - Un nouveau fichier doit être `git add`-é avant `nix flake check` (l'arbre du
   flake est git) ; agenix ne découvre que les secrets suivis dans l'arbre git.
 - `services.github-runners` utilise `tokenFile` lu par `ExecStartPre` en root
@@ -126,11 +127,14 @@ enregistrés sur le même dépôt avec le même PAT d'enregistrement
   surcharge de hyper/logikdev.
 - Authentification OpenCode de `github-pr` : nouveau secret agenix
   `opencode-auth` sur hyper (contenu = `opencode auth export`, jamais affiché),
-  owner `github-pr` `0400`, lié à `~/.local/share/opencode/auth.json` par
-  tmpfiles. Le wizard `scripts/github-bootstrap.sh` ajoute l'étape de création
-  de ce secret. Le code de PR tourne sous le même user et peut donc lire cet
-  auth de modèle (limité au fournisseur IA, sans pouvoir GitHub) : c'est le
-  résidu de risque documenté de ne pas donner de PAT au runner PR.
+  owner `github-pr` `0400`, importé dans la base SQLite OpenCode V2 de
+  `github-pr` au démarrage du runner (`preStart` : `opencode --standalone auth
+  import`, idempotent) ; l'ancien lien `~/.local/share/opencode/auth.json` est
+  retiré par tmpfiles (V2 ne lit plus que SQLite). Le wizard
+  `scripts/github-bootstrap.sh` ajoute l'étape de création de ce secret. Le code
+  de PR tourne sous le même user et peut donc lire cet auth de modèle (limité
+  au fournisseur IA, sans pouvoir GitHub) : c'est le résidu de risque documenté
+  de ne pas donner de PAT au runner PR.
 - Les deux services ont `restartIfChanged=false` / `stopIfChanged=false` pour
   qu'un switch de déploiement ne tue pas un job en cours.
 
@@ -255,8 +259,9 @@ agents).
 
 - `scripts/github-bootstrap.sh` : `git add` des `.age` avant `agenix rekey -a`
   (et ajout des `secrets/rekeyed`), écriture atomique des `.age` (fichier
-  temporaire + `mv`), sauvegarde couverte par le trap, rollback des deux hôtes
-  en cas d'échec, échec des `PATCH`/`PUT` GitHub ajouté à `SKIPPED` (et pas
+  temporaire + `mv`), sauvegarde couverte par le trap (y compris
+  `secrets/rekeyed`), rollback des deux hôtes en cas d'échec, échec des
+  `PATCH`/`PUT` GitHub ajouté à `SKIPPED` (et pas
   seulement un `warn`), étapes pour `github-agent-token` et `opencode-auth`.
 - `deploy.yml` : garde-fou sauvegardes/drills renforcé — arrêt des timers
   `restic-backups-*.timer`, `pgbackrest-*.timer`, `restic-verify.timer`,

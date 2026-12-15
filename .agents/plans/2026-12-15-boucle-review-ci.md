@@ -1,5 +1,8 @@
 # Boucle de revue CI, correction agentique et auto-merge — Implementation Plan
 
+> Plan d'implémentation historique : en cas de divergence, la spec
+> `.agents/specs/2026-12-14-boucle-review-ci-design.md` et le code font foi.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Faire tourner la CI de PR en boucle `check → review → fix → check…`, avec merge squash automatique sur label `automerge` quand le reviewer rend `OK`, le tout sur deux runners isolés (PR sandboxé, deploy privilégié).
@@ -241,7 +244,7 @@ git commit -m "feat(ci): helpers verdict, garde-fou autofix et métadonnées PR"
 
 1. Stage PAT admin : préciser « réservé à l'enregistrement du runner et au wizard (pas aux shells/agents) » ; permissions `Administration: Read and write`, `Pull requests: Read and write`, `Contents: Read-only` ; `TOTAL_STAGES` ajusté.
 2. Nouveau stage PAT agent `GITHUB_AGENT_TOKEN` : instructions fine-grained `Logik-Dev/nixos-config`, `Pull requests: Read and write`, `Contents: Read-only`, **pas Administration** ; `ask_secret GITHUB_AGENT_TOKEN`.
-3. Stage secrets agenix : helper `write_age_new <host> <nom> <fichier_contenu>` qui écrit dans `secrets/hosts/<host>/<nom>.age.new` via `agenix edit -i <contenu> -f <dest>.new` ; ne remplace les destinations par `mv` qu'après succès de tous les chiffrements ; trap nettoie tous les `*.age.new` et fichiers temporaires ; écrire `github-homelab-token` pour hyper uniquement, `github-agent-token` pour hyper et m4, `opencode-auth` pour hyper à partir de `opencode auth export` capturé dans un fichier `chmod 600` (ne jamais l'afficher ; si `opencode auth export` échoue ou sort vide → `SKIPPED` + `warn`, pas de fichier). Supprimer `secrets/hosts/m4/github-homelab-token.age` s'il existe (le retirer de la liste des secrets générés). Faire `git add` des 3 `.age` + suppression m4 **avant** `agenix rekey -a`, puis `git add secrets/rekeyed` après rekey. En cas d'échec de rekey, remettre les `.age` dans l'état git initial (`git checkout -- secrets/hosts` sans toucher aux autres fichiers) et signaler.
+3. Stage secrets agenix : helper `write_age_new <host> <nom> <fichier_contenu>` qui écrit dans `secrets/hosts/<host>/<nom>.age.new` via `agenix edit -i <contenu> -f <dest>.new` ; ne remplace les destinations par `mv` qu'après succès de tous les chiffrements ; trap nettoie tous les `*.age.new` et fichiers temporaires ; écrire `github-homelab-token` pour hyper uniquement, `github-agent-token` pour hyper et m4, `opencode-auth` pour hyper à partir de `opencode auth export` capturé dans un fichier `chmod 600` (ne jamais l'afficher ; si `opencode auth export` échoue ou sort vide → `SKIPPED` + `warn`, pas de fichier). Supprimer `secrets/hosts/m4/github-homelab-token.age` s'il existe (le retirer de la liste des secrets générés). Faire `git add` des 3 `.age` + suppression m4 **avant** `agenix rekey -a`, puis `git add secrets/rekeyed` après rekey. En cas d'échec de rekey, restaurer les `.age` et `secrets/rekeyed` dans leur état initial (sauvegarde du wizard + `git reset` sur ces chemins) et signaler.
 4. Stage réglages GitHub : en cas d'échec `curl` du PATCH méthodes de merge ou du PUT protection, ajouter une entrée explicite à `SKIPPED` (ex. « Protection de main non appliquée — Settings → Branches ») en plus du `warn`.
 5. Stage vérification : deux runners (`hyper`, `hyper-pr`), commentaire de revue avec `VERDICT:`, label `automerge`.
 
@@ -284,7 +287,7 @@ git commit -m "feat(ci): wizard — PAT agent, auth OpenCode runner et secrets a
 
 **Interfaces:**
 - Consomme `secrets/hosts/{hyper,m4}/github-agent-token.age` (Task 3).
-- Produit `flake.modules.homeManager.github-token` (expose `home.sessionVariables.GH_TOKEN` depuis `/run/agenix/github-agent-token`) ; `github` ne pose plus que `programs.gh` ; `opencode-remote.githubTokenFile` par défaut `/run/agenix/github-agent-token`.
+- Produit `flake.modules.homeManager.github-token` (expose `GH_TOKEN` dans `programs.fish.shellInit` et `programs.nushell.extraConfig` depuis `/run/agenix/github-agent-token`) ; `github` ne pose plus que `programs.gh` ; `opencode-remote.githubTokenFile` par défaut `/run/agenix/github-agent-token`.
 
 - [ ] **Step 1: Séparer le module home-manager**
 
@@ -293,9 +296,16 @@ git commit -m "feat(ci): wizard — PAT agent, auth OpenCode runner et secrets a
 ```nix
 _: {
   flake.modules.homeManager.github-token = {
-    home.sessionVariables = {
-      GH_TOKEN = "$(cat /run/agenix/github-agent-token 2>/dev/null)";
-    };
+    programs.fish.shellInit = ''
+      if test -r /run/agenix/github-agent-token
+        set -gx GH_TOKEN (cat /run/agenix/github-agent-token 2>/dev/null | string trim)
+      else
+        set -gx GH_TOKEN ""
+      end
+    '';
+    programs.nushell.extraConfig = ''
+      $env.GH_TOKEN = (try { open --raw "/run/agenix/github-agent-token" | str trim } catch { "" })
+    '';
   };
 }
 ```
@@ -309,10 +319,9 @@ Dans `modules/features/dev/opencode-remote.nix`, `githubTokenFile` default = `/r
 - [ ] **Step 3: Vérifier l'éval**
 
 ```bash
-nix eval --json .#homeConfigurations.\"logikdev@m4\".config.home.sessionVariables.GH_TOKEN
-# attendu : "$(cat /run/agenix/github-agent-token 2>/dev/null)"
-nix eval --json .#homeConfigurations.\"logikdev@sonicmaster\".config.home.sessionVariables --apply 's: s ? GH_TOKEN'
-# attendu : false
+nix eval --raw .#homeConfigurations.\"logikdev@m4\".config.programs.fish.shellInit | grep -q github-agent-token
+nix eval --json .#homeConfigurations.\"logikdev@sonicmaster\".config.programs.fish.shellInit
+# attendu : ""
 nix eval --json .#nixosConfigurations.hyper.config.age.secrets.github-agent-token.owner
 # attendu : "logikdev"
 nix flake check
@@ -334,7 +343,7 @@ git commit -m "feat(github): jeton d'exécution github-agent-token séparé du P
 
 **Interfaces:**
 - Consomme `import ./_opencode-settings.nix` (Task 1), `secrets/hosts/hyper/opencode-auth.age` (Task 3), `config.age.secrets."github-homelab-token".path`.
-- Produit : user système `github-pr` (home `/var/lib/github-pr`), runner `hyper-pr` (labels `hyper-pr`), fichier `/etc/github-pr/opencode/opencode.json`, symlink `/var/lib/github-pr/.local/share/opencode/auth.json` → `/run/agenix/opencode-auth`, déclaration `age.secrets."opencode-auth" = { owner = "github-pr"; mode = "0400"; }`.
+- Produit : user système `github-pr` (home `/var/lib/github-pr`), runner `hyper-pr` (labels `hyper-pr`), fichier `/etc/github-pr/opencode/opencode.json`, import de `opencode-auth` dans la base SQLite V2 au démarrage (`preStart` : `opencode auth import`, tmpfiles retire l'ancien `auth.json`), déclaration `age.secrets."opencode-auth" = { owner = "github-pr"; mode = "0400"; }`.
 
 - [ ] **Step 1: Refactorer les options et le workdir**
 
@@ -361,9 +370,12 @@ systemd.tmpfiles.rules = [
   "d /var/lib/github-pr/.local/share 0700 github-pr github-pr -"
   "d /var/lib/github-pr/.local/share/opencode 0700 github-pr github-pr -"
   "d /var/lib/github-pr/.cache 0700 github-pr github-pr -"
-  "L+ /var/lib/github-pr/.local/share/opencode/auth.json - - - - ${config.age.secrets."opencode-auth".path}"
+  "r /var/lib/github-pr/.local/share/opencode/auth.json - - - -"
 ];
 ```
+
+Et sur `systemd.services."github-runner-${cfg.prName}"` :
+`preStart = "${lib.getExe pkgs.opencode} --standalone auth import ${config.age.secrets."opencode-auth".path}";`.
 
 - [ ] **Step 3: Déclarer le runner `hyper-pr` et garder le durcissement**
 

@@ -267,6 +267,7 @@ agent_hyper="secrets/hosts/hyper/github-agent-token.age"
 agent_m4="secrets/hosts/m4/github-agent-token.age"
 auth_hyper="secrets/hosts/hyper/opencode-auth.age"
 admin_m4="secrets/hosts/m4/github-homelab-token.age"
+rekeyed_dir="secrets/rekeyed"
 restore_needed=0
 cleanup() {
   local rc=$?
@@ -322,6 +323,13 @@ restore_existing() {
     rm -f "$dest"
   fi
 }
+restore_rekeyed() {
+  if [[ -d "$workdir/rekeyed.bak" ]]; then
+    rm -rf -- "$rekeyed_dir"
+    cp -a "$workdir/rekeyed.bak" "$rekeyed_dir"
+  fi
+  git reset -q -- "$rekeyed_dir" 2>/dev/null || true
+}
 restore_replaced() {
   restore_existing "$admin_hyper" admin_hyper
   restore_existing "$agent_hyper" agent_hyper
@@ -330,6 +338,7 @@ restore_replaced() {
   if [[ -n "${auth_file:-}" ]]; then restore_existing "$auth_hyper" auth_hyper; fi
   git reset -q -- "$admin_hyper" "$agent_hyper" "$agent_m4" "$admin_m4" 2>/dev/null || true
   if [[ -n "${auth_file:-}" ]]; then git reset -q -- "$auth_hyper" 2>/dev/null || true; fi
+  restore_rekeyed
   restore_needed=0
 }
 
@@ -347,6 +356,7 @@ backup_existing "$agent_hyper" agent_hyper
 backup_existing "$agent_m4" agent_m4
 backup_existing "$admin_m4" admin_m4
 if [[ -n "$auth_file" ]]; then backup_existing "$auth_hyper" auth_hyper; fi
+if [[ -d "$rekeyed_dir" ]]; then cp -a "$rekeyed_dir" "$workdir/rekeyed.bak"; fi
 restore_needed=1
 
 mv -f "${admin_hyper}.new" "$admin_hyper"

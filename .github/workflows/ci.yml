@@ -270,6 +270,16 @@ jobs:
         with:
           name: review-output
           path: ${{ runner.temp }}/review-output
+      - name: Empreinte des métadonnées .git de confiance
+        if: steps.budget.outputs.ok == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            sha256sum .git/config .git/HEAD .git/info/exclude 2>/dev/null || true
+            find .git/hooks -maxdepth 1 -type f -print0 2>/dev/null \
+              | sort -z | xargs -0 -r sha256sum
+          } > "$RUNNER_TEMP/git-meta.before"
       - name: Correction par agent fixer
         if: steps.budget.outputs.ok == 'true'
         env:
@@ -287,6 +297,23 @@ jobs:
           opencode run --standalone --agent fixer --archived --auto "${args[@]}" \
             "Corrige les constats bloquants/importants ou l'échec nix flake check joints, mets à jour doc/spec si nécessaire, lance nix fmt et nix flake check. Ne commite pas et ne pousse pas." \
             > "$RUNNER_TEMP/fixer.log" 2>&1 || { cat "$RUNNER_TEMP/fixer.log" >&2; exit 1; }
+      - name: Vérifier l'intégrité de .git après le fixer
+        if: steps.budget.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            sha256sum .git/config .git/HEAD .git/info/exclude 2>/dev/null || true
+            find .git/hooks -maxdepth 1 -type f -print0 2>/dev/null \
+              | sort -z | xargs -0 -r sha256sum
+          } > "$RUNNER_TEMP/git-meta.after"
+          if ! diff -u "$RUNNER_TEMP/git-meta.before" "$RUNNER_TEMP/git-meta.after"; then
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+              --body "Autofix annulé : le fixer a modifié les métadonnées .git (config, HEAD, exclude ou hooks)."
+            exit 1
+          fi
       - name: Garde-fou du diff autofix
         id: guard
         if: steps.budget.outputs.ok == 'true'
@@ -355,8 +382,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           tour=$((AUTOFIX_COUNT + 1))
-          git commit -m "fix(ci): autofix (tour $tour)"
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${HEAD_REF}"
+          git -c core.hooksPath=/dev/null commit --no-verify -m "fix(ci): autofix (tour $tour)"
+          git -c core.hooksPath=/dev/null push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${HEAD_REF}"
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$HEAD_REF" -f pr="$PR_NUMBER"
 
   merge:

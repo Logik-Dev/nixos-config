@@ -141,8 +141,9 @@ let
       # Serve expose le loopback sur https://hyper.bream-toad.ts.net.
       { opencode.remote.enable = true; }
 
-      # Runner GitHub Actions self-hosted : exécute check/review (PR) et
-      # deploy (push main) sur hyper, en tant que logikdev.
+      # Runners GitHub Actions self-hosted sur hyper : hyper (logikdev) exécute
+      # deploy (push main) ; hyper-pr (user github-pr sandboxé) exécute
+      # check/review/fix/merge des PR.
       { homelab.githubRunner.enable = true; }
       # host-specific musique : import auto de la file (WP5). Un faux positif
       # se corrige via `beet-classique remove -d` (M16).
