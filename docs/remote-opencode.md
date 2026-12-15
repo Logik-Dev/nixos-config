@@ -78,8 +78,8 @@ pour le runner CI `github-pr` :
   garbage collection, `reboot`/`shutdown`.
 - **allow** pour le seul agent `ops` : `git commit*`, `git push*`,
   `gh pr create*` (flux worktree → push → PR). `gh pr merge*` reste en `ask` ;
-  `reviewer` est en lecture seule et `fixer` a une liste blanche shell limitée
-  (`nix fmt`, `nix flake check`, `git add*`, lectures git).
+  `reviewer` est en lecture seule et `fixer` peut seulement éditer le workspace
+  (`shell` refusé ; le job `check` suivant vérifie `nix fmt` et `nix flake check`).
 - **deny** : `mkfs*`, `wipefs*`, `parted*`, `fdisk*`, `sgdisk*`,
   `zpool destroy*`, `zfs destroy*`, `dd … of=/dev/*`, `cryptsetup*`.
 

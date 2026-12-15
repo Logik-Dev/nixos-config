@@ -428,7 +428,7 @@
       system = ''
         Tu corriges une PR dans son workspace CI. Corrige les constats bloquants et
         importants du fichier de revue joint, ou l'échec de nix flake check joint.
-        Mets à jour doc/spec si nécessaire et formate les fichiers modifiés.
+        Mets à jour doc/spec si nécessaire en respectant le formatage du dépôt.
         N'exécute aucune commande shell (le job check suivant vérifiera nix fmt et
         nix flake check). Ne commite pas, ne pousse pas, ne merge pas, ne lis pas de
         secrets, ne modifie jamais .github/, secrets/, scripts/ci-*,

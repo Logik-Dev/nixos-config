@@ -340,7 +340,9 @@ restore_replaced() {
   restore_existing "$agent_m4" agent_m4
   restore_existing "$admin_m4" admin_m4
   if [[ -n "${auth_file:-}" ]]; then restore_existing "$auth_hyper" auth_hyper; fi
-  git reset -q -- "$admin_hyper" "$agent_hyper" "$agent_m4" "$admin_m4" 2>/dev/null || true
+  for dest in "$admin_hyper" "$agent_hyper" "$agent_m4" "$admin_m4"; do
+    git reset -q -- "$dest" 2>/dev/null || true
+  done
   if [[ -n "${auth_file:-}" ]]; then git reset -q -- "$auth_hyper" 2>/dev/null || true; fi
   restore_rekeyed
   restore_needed=0
