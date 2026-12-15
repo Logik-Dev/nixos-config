@@ -107,7 +107,7 @@ jobs:
     needs: [meta, check]
     if: needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true'
     runs-on: [self-hosted, linux, x64, hyper-pr]
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: read
       pull-requests: write
@@ -140,8 +140,8 @@ jobs:
         shell: bash
         run: |
           set +e
-          opencode run --standalone --agent reviewer --archived --auto --file pr.diff \
-            "Relis ce diff de pull request du dépôt nixos-config. Le checkout du dépôt est à côté de pr.diff : vérifie les symboles et options plutôt que de supposer. Classe chaque problème par sévérité (bloquant, important, mineur), cite chemin/fichier.ext:ligne et donne une recommandation actionnable. Un problème bloquant casse le build, expose un secret ou fait perdre des données ; un problème important est un bug, une régression ou une dérive doc/spec. Termine par une dernière ligne unique et exacte : VERDICT: OK si aucun problème bloquant ou important (les mineurs seuls donnent OK), sinon VERDICT: FIX. Ne modifie rien. Réponds en français." \
+          timeout --kill-after=30s 30m opencode run --standalone --agent reviewer --archived --auto --file pr.diff \
+            "Relis ce diff de pull request du dépôt nixos-config. Le checkout du dépôt est à côté de pr.diff : vérifie les symboles et options plutôt que de supposer. Limite tes lectures aux fichiers du diff et à leurs dépendances directes : pas d'audit exhaustif du reste du dépôt. Classe chaque problème par sévérité (bloquant, important, mineur), cite chemin/fichier.ext:ligne et donne une recommandation actionnable. Un problème bloquant casse le build, expose un secret ou fait perdre des données ; un problème important est un bug, une régression ou une dérive doc/spec. Termine par une dernière ligne unique et exacte : VERDICT: OK si aucun problème bloquant ou important (les mineurs seuls donnent OK), sinon VERDICT: FIX. Ne modifie rien. Réponds en français." \
             > review.md 2> "$RUNNER_TEMP/review.err"
           rc=$?
           set -e

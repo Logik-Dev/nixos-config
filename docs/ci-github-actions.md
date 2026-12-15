@@ -150,17 +150,18 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
   `fix(ci): autofix`).
 - **`check`** (30 min, status requis par `main`) : checkout du head de la PR,
   `nix flake check` ; le log est conservé en artefact `check-log`.
-- **`review`** (20 min) : copie le helper de verdict depuis un checkout de
-  `main` (fallback bootstrap), checkout du head (le reviewer relit le dépôt, pas
-  seulement le diff), `gh pr diff > pr.diff`, `opencode run --standalone
-  --agent reviewer --archived --auto --file pr.diff "<prompt>" > review.md`,
+- **`review`** (45 min ; `opencode` borné à 30 min par `timeout`) : copie le
+  helper de verdict depuis un checkout de `main` (fallback bootstrap), checkout
+  du head (le reviewer relit le dépôt, pas seulement le diff), `gh pr diff >
+  pr.diff`, `timeout --kill-after=30s 30m opencode run --standalone --agent
+  reviewer --archived --auto --file pr.diff "<prompt>" > review.md`,
   puis verdict via la copie de confiance et commentaire PR. Le prompt
   impose un verdict en dernière ligne unique : `VERDICT: OK` si aucun constat
   bloquant ou important (les mineurs seuls donnent `OK`), sinon `VERDICT: FIX`.
-  Si `opencode run` échoue (auth, modèle, timeout), l'étape capture l'erreur
-  et rédige un `review.md` d'avertissement avec le journal tronqué, le verdict
-  devient `UNKNOWN`, le commentaire est posté puis le job échoue : ni
-  correction ni merge automatique. Verdict absent ou ambigu → `UNKNOWN` :
+  Si `opencode run` échoue (auth, modèle, timeout à 30 min), l'étape capture
+  l'erreur (code 124 pour le timeout) et rédige un `review.md` d'avertissement
+  avec le journal tronqué, le verdict devient `UNKNOWN`, le commentaire est
+  posté puis le job échoue : ni correction ni merge automatique. Verdict absent ou ambigu → `UNKNOWN` :
   commentaire d'avertissement, ni correction ni merge automatique. Le job n'est
   pas un status requis par `main` mais conditionne `fix` et `merge`.
 - **`fix`** (35 min, permissions `contents: write`, `pull-requests: write`,
