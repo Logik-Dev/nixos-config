@@ -115,7 +115,7 @@ enregistrés sur le même dépôt avec le même PAT d'enregistrement
   (`/var/lib/github-runner-work/<name>`) et le défaut de `workDir` est dérivé du
   `name` du runner (plus de `hyper` codé en dur).
 - PATH du runner PR : le `path` par défaut du module (`bash`, `coreutils`,
-  `git`, `tar`, `gzip`, `nix`) complété par `extraPackages` (`gh`, `opencode`
+  `git`, `tar`, `gzip`) complété par `extraPackages` (`nix`, `gh`, `opencode`
   2.5.1 du flake/overlay, `jq`, `gawk`, grep/sed/findutils). Pas de
   `/run/wrappers/bin`, pas de `sudo`, `homelab-deploy`, `nh`, `semis`.
 - Nix : `github-pr` doit pouvoir utiliser le daemon nix (vérifier

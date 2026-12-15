@@ -184,6 +184,7 @@ _: {
           replace = true;
           extraPackages = with pkgs; [
             gh
+            nix
             opencode
             jq
             gawk

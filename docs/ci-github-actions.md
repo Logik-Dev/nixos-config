@@ -60,8 +60,9 @@ périmètre de sécurité est le compte `logikdev`, et il n'exécute que le code
 
 Le runner `hyper-pr` tourne sous l'utilisateur système `github-pr` : pas de
 `sudo`, pas d'accès au home de `logikdev`, pas de lecture du PAT admin. Il
-dispose de `nix`, `git`, `gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils
-via `extraPackages` et le `path` du module. Sa configuration OpenCode est
+dispose de `nix`, `gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils via
+`extraPackages` et de `git`, `bash`, `tar/gzip`, `coreutils` via le `path` du
+module. Sa configuration OpenCode est
 générée depuis `modules/features/dev/_opencode-settings.nix` dans
 `/etc/github-pr/opencode/opencode.json` (`XDG_CONFIG_HOME=/etc/github-pr`). Son
 auth fournisseur vient du secret agenix `opencode-auth` (owner `github-pr`,
@@ -112,9 +113,9 @@ bash scripts/github-bootstrap.sh
 Le wizard demande les deux PAT fine-grained (mémorisés dans `.env`, ignoré de
 git et en `0600`), exporte l'auth OpenCode vers
 `secrets/hosts/hyper/opencode-auth.age` (sans l'afficher), réécrit les secrets,
-réapplique la protection de `main` et crée le label `automerge`. Il écrit sans
-newline final. Pour une
-rotation manuelle :
+réapplique la protection de `main` et crée le label `automerge`. Les PAT sont
+écrits sans newline final (l'export `opencode-auth` conserve sa sortie telle
+quelle). Pour une rotation manuelle :
 
 ```sh
 # admin-token.txt contient github-homelab-token ; agent-token.txt contient github-agent-token
@@ -399,11 +400,11 @@ Pour valider la pipeline (ticket T-0026) :
 | Symptôme | Cause probable / action |
 |---|---|
 | Runner absent de GitHub | `systemctl status github-runner-hyper github-runner-hyper-pr`, token invalide/expiré, `journalctl -u github-runner-hyper-pr` ; après rotation du PAT admin, redémarrer les unités (elles ne sont pas redémarrées par un switch). |
-| Job `check` ne trouve pas `nix`/`git`/`gh` | Vérifier le `path` du module (bash, git, nix, tar/gzip) et `extraPackages` du runner `hyper-pr` (`gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils) ; `nix` et `git` viennent du `path`, pas d'`extraPackages`. |
+| Job `check` ne trouve pas `nix`/`git`/`gh` | Vérifier le `path` du module (bash, git, tar/gzip, coreutils) et `extraPackages` du runner `hyper-pr` (`nix`, `gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils) ; `git` vient du `path`, `nix` et `gh` d'`extraPackages`. |
 | Job `review` en échec ou sans commentaire | Regarder le log du job ; vérifier `/etc/github-pr/opencode/opencode.json`, que `/run/agenix/opencode-auth` est lisible par `github-pr` (`sudo -u github-pr test -r`), que la base SQLite contient bien les credentials (`sudo -u github-pr env HOME=/var/lib/github-pr XDG_CONFIG_HOME=/etc/github-pr opencode auth list`) et que `/var/lib/github-pr` est inscriptible (`ReadWritePaths`). Un `preStart` en échec empêche le runner de démarrer : lire `journalctl -u github-runner-hyper-pr`. Un crash de `opencode` poste un commentaire `UNKNOWN` puis fait échouer le job. |
 | `review` rend `UNKNOWN` | Le modèle n'a pas terminé par une ligne unique `VERDICT: OK`/`VERDICT: FIX` : relire le commentaire, relancer la PR ou corriger le prompt ; ni fix ni merge automatique. |
 | `fix` ne pousse rien | Voir le commentaire PR : plafond de 3 tours, diff vide, chemin interdit (`.github/**`, `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `modules/features/dev/github-runner.nix`, `modules/features/dev/_opencode-settings.nix`, `modules/features/security/secrets.nix`) ou PR devenue non éligible (label retiré/draft/head modifié) ; corriger à la main. |
 | `merge` n'a pas déclenché le deploy | Vérifier le job `merge` (dispatch `deploy.yml` sur `main`), et que le label `automerge` était présent ainsi que `check` vert + verdict `OK`. |
 | `deploy` en échec avant activation | Garde-fou backups/drills actif depuis plus de 30 min, ou `homelab-deploy`/`nix flake check` en échec : lire le log du run et le ntfy d'échec ; les timers sont réarmés par le trap du script. |
 | `push main` refusé | Attendu : `main` est protégée. Passer par une branche + PR. |
-| Le workspace de job contient des restes | Les workdirs `/var/lib/github-runner-work/{hyper,hyper-pr}` sont nettoyés au redémarrage du service ; `actions/checkout` remet le checkout à plat à chaque job. |
+| Le workspace de job contient des restes | Les workdirs `/var/lib/github-runner-work/{hyper,hyper-pr}` (StateDirectory) sont vidés par le script `unconfigure` du module au (re)démarrage du service ; `actions/checkout` remet le checkout à plat à chaque job. |

@@ -62,7 +62,7 @@ while :; do
     echo "Échec de systemctl list-units (services de sauvegarde) : garde-fou impossible, déploiement annulé." >&2
     exit 1
   fi
-  active="$(printf '%s\n' "$active_raw" | awk '{print $1}' | grep -v '^notify-failure' | grep -v '^$' || true)"
+  active="$(printf '%s\n' "$active_raw" | awk '{print $1}' | grep -v '^$' || true)"
   if [ -z "$active" ]; then
     echo "Aucun job de sauvegarde ou drill actif."
     break
