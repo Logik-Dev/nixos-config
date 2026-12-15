@@ -84,8 +84,8 @@ key). Révoquer l'ancienne.
   `Logik-Dev/nixos-config` : `Pull requests: read/write`, `Contents: read`,
   **sans** `Administration` ; jamais dans le store). Exposé au service
   `opencode-remote` sur hyper par `LoadCredential`, et aux shells de m4/hyper
-  uniquement par le module `github-token` (`home.sessionVariables.GH_TOKEN`
-  pour fish et `programs.nushell.extraConfig` pour Nushell, lisant
+  uniquement par le module `github-token` (`programs.fish.shellInit` pour fish
+  et `programs.nushell.extraConfig` pour Nushell, lisant
   `/run/agenix/github-agent-token` ; pas sur sonicmaster). Le PAT admin
   `github-homelab-token` est réservé au wizard et à l'enregistrement des runners
   (`tokenFile`).

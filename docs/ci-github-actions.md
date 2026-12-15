@@ -277,7 +277,7 @@ curl -fsS -H "Authorization: Bearer <PAT>" \
   garde-fou.
 - `gh` est installé partout via `dev`, mais `GH_TOKEN` vient de
   `github-agent-token` sur hyper et m4 uniquement (module `github-token`,
-  posé à la fois par `home.sessionVariables` pour fish et par
+  posé explicitement par `programs.fish.shellInit` pour fish et par
   `programs.nushell.extraConfig` pour Nushell, que le terminal lance hors
   fish). Le git reste sur les clés SSH existantes : deploy key
   `github-deploy-key` de hyper et clé de compte de m4.
