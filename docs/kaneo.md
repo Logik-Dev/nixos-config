@@ -82,18 +82,28 @@ compte GitHub exigée au moment de connecter un dépôt.
   - `.github/workflows/kaneo-relay.yml` (fichier de `main`, runner `hyper`) :
     il se déclenche sur `issues`, `issue_comment` et `workflow_run` — jamais
     sur `pull_request` ni `push`, dont le fichier workflow viendrait de la
-    branche et exécuterait du code arbitraire sur le runner non sandboxé. Il
-    appelle `kaneo-relay` (`modules/features/dev/kaneo-relay.sh`, installé par
-    `kaneo.nix`), qui lit le secret webhook, injecte `installation.id`
-    (absent du payload Actions), signe en `X-Hub-Signature-256` et poste sur
-    `http://127.0.0.1:5173/api/github-integration/webhook`.
+    branche et exécuterait du code arbitraire sur le runner non sandboxé. Sur
+    `issues`/`issue_comment` (payload authentique fourni par GitHub), il appelle
+    `kaneo-relay` en mode `direct`. Sur `workflow_run`, il appelle
+    `kaneo-relay workflow-run <id>` : le script interroge l'API GitHub avec le
+    `GITHUB_TOKEN` et **reconstruit** l'événement `pull_request`/`push` depuis
+    le run (chemin `.github/workflows/kaneo-relay-emit.yml` attendu, dépôt
+    vérifié, PR/commit relus via l'API, forks écartés) — aucune donnée de la
+    branche n'est signée.
   - `.github/workflows/kaneo-relay-emit.yml` (runner sandboxé `hyper-pr`) :
-    capture les payloads `pull_request` (opened/closed) et `push` (hors `main`)
-    dans un artefact `kaneo-event`, que `kaneo-relay.yml` relaie via
-    `workflow_run`. Le contenu de l'artefact n'est jamais exécuté.
-  Le relais est propre à ce dépôt (dupliquer les workflows pour un autre) ; un
-  événement arrivé pendant un déploiement est ignoré tant que le binaire n'est
-  pas installé. Les événements sont sérialisés (`concurrency: kaneo-relay`).
+    simple déclencheur sur `pull_request` (opened/closed) et `push` (hors
+    `main`). Il ne transmet aucune donnée ; il ne sert qu'à produire un
+    `workflow_run` exploitable par le relais de confiance.
+  Dans les deux cas `kaneo-relay` (`modules/features/dev/kaneo-relay.sh`,
+  installé par `kaneo.nix`) injecte `installation.id` (absent du payload
+  Actions), calcule le HMAC-SHA256 sans jamais passer le secret en argument
+  (Python lit le fichier), signe en `X-Hub-Signature-256` et poste sur
+  `http://127.0.0.1:5173/api/github-integration/webhook`, les POST locaux
+  sérialisés par un verrou `flock`. Le relais est propre à ce dépôt (dupliquer
+  les workflows pour un autre) ; un événement arrivé pendant un déploiement est
+  ignoré tant que le binaire n'est pas installé. Pas de groupe de concurrence
+  (un seul run en attente est conservé par GitHub) et pas de garantie
+  d'ordre/exhaustivité des événements.
 - **Secrets agenix (hyper seulement)** : `kaneo-github-private-key` (PEM,
   `root:root 0440`), `kaneo-github-webhook-secret` (`logikdev:root 0440` —
   le conteneur `gid 0` et le runner `logikdev` le lisent),

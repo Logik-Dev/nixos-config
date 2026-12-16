@@ -21,7 +21,8 @@ _: {
         runtimeInputs = [
           pkgs.curl
           pkgs.jq
-          pkgs.openssl
+          pkgs.python3
+          pkgs.util-linux
           pkgs.coreutils
         ];
         text = builtins.readFile ./kaneo-relay.sh;

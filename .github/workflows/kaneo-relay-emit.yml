@@ -1,9 +1,11 @@
 name: Kaneo emit
 
-# Capture les événements PR/push sur le runner sandboxé hyper-pr. Le fichier
-# workflow peut venir de la branche de la PR : il ne doit donc exécuter que du
-# code non privilégié et ne reçoit aucun secret. L'artefact est ensuite relayé
-# par kaneo-relay.yml (workflow de main, runner hyper).
+# Déclencheur uniquement : tourne sur le runner sandboxé hyper-pr. Le fichier
+# workflow peut venir de la branche de la PR, il ne doit donc exécuter que du
+# code non privilégié et ne reçoit aucun secret. Il ne transmet aucune donnée :
+# kaneo-relay.yml (workflow de main, runner hyper) reconstruit l'événement
+# pull_request/push depuis l'API GitHub à partir du run (workflow_run), donc un
+# contenu forgé par une PR ne peut pas être signé.
 on:
   pull_request:
     types: [opened, closed]
@@ -15,17 +17,11 @@ permissions:
 
 jobs:
   emit:
-    name: capturer l'événement
+    name: émettre le signal
     if: github.repository == 'Logik-Dev/nixos-config' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, linux, x64, hyper-pr]
     timeout-minutes: 5
     steps:
-      - name: Capturer le payload
+      - name: Signaler l'événement
         shell: bash
-        run: cp "$GITHUB_EVENT_PATH" event.json
-      - name: Publier l'artefact
-        uses: actions/upload-artifact@v4
-        with:
-          name: kaneo-event
-          path: event.json
-          retention-days: 1
+        run: echo "workflow_run déclenché"
