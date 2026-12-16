@@ -99,7 +99,10 @@ compte GitHub exigée au moment de connecter un dépôt.
     vus. Latence maximale d'environ 5 min pour les PR/push ; pas de perte liée
     à une rafale tant que les événements restent dans la fenêtre de l'API
     Events (300 événements / 90 jours). Les relances concurrentes sont
-    sérialisées par `flock` et le curseur n'avance qu'après POST réussi.
+    sérialisées par `flock` et le curseur n'avance qu'après POST réussi ; il
+    conserve les 500 IDs les plus récents (tri numérique). Un échec sur un
+    événement est isolé (compteur `state.json.failures.json`, 3 tentatives aux
+    polls suivants puis abandon) sans bloquer les événements suivants du lot.
   Dans les deux modes `kaneo-relay` (`modules/features/dev/kaneo-relay.sh`,
   installé par `kaneo.nix`) injecte `installation.id` (absent du payload
   Actions), calcule le HMAC-SHA256 sans jamais passer le secret en argument
