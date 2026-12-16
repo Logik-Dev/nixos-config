@@ -19,14 +19,15 @@ in
         src = ./kaneo-mcp;
         npmDepsHash = "sha256-CFtPbP3mQB6hld0rIvsCBs8kr3oW12MleHLOdwrSVO4=";
         dontNpmBuild = true;
-        # postUnpack s'exécute dans le répertoire parent de `sourceRoot`.
+        # Cible absolue : ne dépend pas du répertoire courant de postUnpack
+        # ni du caractère relatif de `sourceRoot`.
         postUnpack = ''
           tar -xzf ${
             pkgs.fetchurl {
               url = tarball;
               hash = "sha256-gQFgGiZGPMFN/gNoe+501vAxgtsClrciJzdxxFtTk8I=";
             }
-          } --strip-components=1 -C "$sourceRoot" package/dist package/LICENSE package/README.md
+          } --strip-components=1 -C "$NIX_BUILD_TOP/$sourceRoot" package/dist package/LICENSE package/README.md
         '';
 
         meta = {
