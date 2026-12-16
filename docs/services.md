@@ -33,6 +33,7 @@ par défaut). URL = `https://<nom>.hyper.logikdev.fr`.
 | `unifi` | 8443 | Réseau & Stockage | oui | HTTPS self-signed, MongoDB-ce |
 | `syncthing` | 8384 | Réseau & Stockage | oui | Sync `paperless-consume` (m4↔hyper) |
 | `n8n` | 5678 | Automatisation | oui | Postgres (`n8n`, store + données), Ollama |
+| `kaneo` | 5173 | Automatisation | **non** (auth propre + API MCP/webhook) | **containeur podman** (`--network=host`, image épinglée) ; Postgres base `kaneo` ; `/var/lib/kaneo` cache reconstruit |
 
 Hors glossaire (non catégorisés) : `auth` (portail Authelia 9091) et `home`
 (Glance 3004) — exclus du dashboard.
@@ -87,8 +88,8 @@ Plan et pièges : [music-library-plan.md](music-library-plan.md) ; stack voix :
 ## Exceptions Authelia
 
 Volontairement sans forwardAuth (clients natifs ne gèrent pas une redirection) :
-**Audiobookshelf, Immich, Jellyfin, Music Assistant, Navidrome, Vaultwarden, Home
-Assistant, ntfy**. Chacun a sa propre auth (app, API token ou mot de passe). Traefik
+**Audiobookshelf, Immich, Jellyfin, Kaneo, Music Assistant, Navidrome, Vaultwarden,
+Home Assistant, ntfy**. Chacun a sa propre auth (app, API token ou mot de passe). Traefik
 `stripAuthHeaders` empêche toute usurpation de `Remote-User`.
 Détails : [security.md](security.md).
 

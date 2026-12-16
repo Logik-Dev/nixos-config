@@ -37,6 +37,10 @@ suivre une redirection forward-auth :
 - **Music Assistant** (`medias/music-assistant.nix`) — auth propre ; UI/API en
   loopback derrière Traefik, mais flux (`8097`) et découverte (mDNS/SSDP)
   joignables **uniquement depuis `br-iot`** par les Sonos.
+- **Kaneo** (`dev/kaneo.nix`) — auth propre ; clients natifs et OAuth du MCP ne
+  peuvent pas suivre un forward-auth. Le port 5173 n'est pas ouvert dans le
+  pare-feu (Traefik l'atteint via localhost) et hyper n'est pas exposé sur
+  Internet (ports du routeur fermés).
 
 Les \*arr (prowlarr/radarr/sonarr/lidarr) restent bien derrière Authelia, en
 `one_factor` depuis le LAN/tailnet.
