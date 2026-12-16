@@ -11,9 +11,12 @@ MCP pour les agents (étapes suivantes). Il remplace à terme le hub semis.
 - **Conteneur** : `ghcr.io/usekaneo/kaneo:2.53.0` épinglé, `podman-kaneo.service`
   (`--network=host`, uid 1001). L'image embarque web + API : nginx sur `5173`,
   API sur `127.0.0.1:1337`. Aucun port n'est ouvert dans le pare-feu.
-- **Sans Authelia** : Kaneo porte sa propre authentification. Les webhooks
-  GitHub, l'OAuth du MCP et les clients natifs ne supportent pas un forward-auth
-  (exception documentée dans [security.md](security.md)).
+- **Sans Authelia** : Kaneo porte sa propre authentification ; les clients
+  natifs et l'OAuth du MCP ne supportent pas un forward-auth (exception
+  documentée dans [security.md](security.md)).
+- **Pas d'exposition WAN** : les ports du routeur sont fermés ; la route n'est
+  joignable que depuis le LAN ou le tailnet (la redirection/le tunnel pour les
+  webhooks GitHub sera traité avec l'intégration GitHub).
 - **Inscriptions fermées** : `DISABLE_REGISTRATION=true`,
   `DISABLE_GUEST_ACCESS=true`. Le **premier compte non-invité** peut terminer
   l'initialisation ; ensuite plus aucune inscription publique. Créer le compte

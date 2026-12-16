@@ -44,8 +44,11 @@ _: {
       # must stay out of the Nix store. Set it from agenix on every boot.
       systemd.services.kaneo-db-password = {
         description = "Set the Kaneo PostgreSQL role password from agenix";
-        after = [ "postgresql.service" ];
-        requires = [ "postgresql.service" ];
+        # postgresql-setup creates the role/database after postgresql.service
+        # is up; wait for it or ALTER ROLE fails on first boot ("role kaneo
+        # does not exist").
+        after = [ "postgresql-setup.service" ];
+        requires = [ "postgresql-setup.service" ];
         wantedBy = [ "multi-user.target" ];
         serviceConfig = {
           Type = "oneshot";
@@ -97,10 +100,9 @@ _: {
           "postgresql.service"
           "kaneo-db-password.service"
         ];
-        wants = [
-          "postgresql.service"
-          "kaneo-db-password.service"
-        ];
+        # Fail closed: do not start the container if the role password could
+        # not be applied.
+        requires = [ "kaneo-db-password.service" ];
         # A broken secret/config should stop retrying and notify instead of
         # crash-looping forever.
         unitConfig = {
@@ -111,8 +113,9 @@ _: {
 
       traefik.services.kaneo = {
         port = 5173;
-        # Kaneo has its own auth: the GitHub webhook, MCP OAuth and native
-        # clients cannot follow an Authelia forward-auth (docs/security.md).
+        # Kaneo has its own auth: native clients and MCP OAuth cannot follow
+        # an Authelia forward-auth. Access is LAN/tailnet only (no WAN port
+        # forward), so the route is not publicly exposed (docs/security.md).
         enableAuthelia = false;
         category = "Automatisation";
         title = "Kaneo";
