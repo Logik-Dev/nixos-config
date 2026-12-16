@@ -2,6 +2,7 @@ _: {
   flake.modules.nixos.kaneo =
     {
       config,
+      pkgs,
       ...
     }:
     let
@@ -9,10 +10,26 @@ _: {
       # must be deliberate (see docs/kaneo.md).
       image = "ghcr.io/usekaneo/kaneo:2.53.0";
       url = "https://kaneo.${config.networking.hostName}.${config.constants.domain}";
+
+      # Identifiants publics des apps GitHub (non secrets) — voir docs/kaneo.md.
+      githubAppId = "6256104";
+      githubAppName = "kaneo-homelab-logikdev";
+      githubOauthClientId = "Ov23liduR4HooZC8v9hZ";
+
+      kaneoRelay = pkgs.writeShellApplication {
+        name = "kaneo-relay";
+        runtimeInputs = [
+          pkgs.curl
+          pkgs.jq
+          pkgs.openssl
+          pkgs.coreutils
+        ];
+        text = builtins.readFile ./kaneo-relay.sh;
+      };
     in
     {
-      # The container runs as uid 1001, gid 0: both secrets are readable by
-      # group root (0440). The DB password is owned by postgres so the
+      # The container runs as uid 1001, gid 0: secrets are readable by group
+      # root (0440). The DB password is owned by postgres so the
       # kaneo-db-password unit can read it without runuser.
       age.secrets = {
         "kaneo-db-password" = {
@@ -31,7 +48,29 @@ _: {
           owner = "logikdev";
           mode = "0400";
         };
+        # GitHub App (sync) + OAuth App (liaison du compte) : le conteneur
+        # (gid 0) lit le groupe root ; le secret webhook appartient à logikdev
+        # pour que le relais Actions (runner hyper) le lise aussi.
+        "kaneo-github-private-key" = {
+          owner = "root";
+          group = "root";
+          mode = "0440";
+        };
+        "kaneo-github-webhook-secret" = {
+          owner = "logikdev";
+          group = "root";
+          mode = "0440";
+        };
+        "kaneo-github-oauth-client-secret" = {
+          owner = "root";
+          group = "root";
+          mode = "0440";
+        };
       };
+
+      # Le relais GitHub Actions (workflow kaneo-relay.yml) poste les
+      # événements signés sur le webhook local de Kaneo.
+      environment.systemPackages = [ kaneoRelay ];
 
       # Kaneo stores everything in Postgres. The host cluster already gives
       # PITR (pgBackRest) and the offsite pg_dumpall, so no restic source is
@@ -85,6 +124,13 @@ _: {
         volumes = [
           "${config.age.secrets."kaneo-db-password".path}:/run/secrets/kaneo-db-password:ro"
           "${config.age.secrets."kaneo-auth-secret".path}:/run/secrets/kaneo-auth-secret:ro"
+          "${config.age.secrets."kaneo-github-private-key".path}:/run/secrets/kaneo-github-private-key:ro"
+          "${
+            config.age.secrets."kaneo-github-webhook-secret".path
+          }:/run/secrets/kaneo-github-webhook-secret:ro"
+          "${
+            config.age.secrets."kaneo-github-oauth-client-secret".path
+          }:/run/secrets/kaneo-github-oauth-client-secret:ro"
         ];
         environment = {
           KANEO_CLIENT_URL = url;
@@ -94,6 +140,15 @@ _: {
           POSTGRES_PORT = "5432";
           POSTGRES_PASSWORD_FILE = "/run/secrets/kaneo-db-password";
           AUTH_SECRET_FILE = "/run/secrets/kaneo-auth-secret";
+          # GitHub App (webhook « Active » désactivé côté GitHub : le relais
+          # Actions signe et poste les événements localement) + OAuth App
+          # pour la liaison du compte GitHub exigée pour connecter un dépôt.
+          GITHUB_APP_ID = githubAppId;
+          GITHUB_APP_NAME = githubAppName;
+          GITHUB_PRIVATE_KEY_FILE = "/run/secrets/kaneo-github-private-key";
+          GITHUB_WEBHOOK_SECRET_FILE = "/run/secrets/kaneo-github-webhook-secret";
+          GITHUB_OAUTH_CLIENT_ID = githubOauthClientId;
+          GITHUB_OAUTH_CLIENT_SECRET_FILE = "/run/secrets/kaneo-github-oauth-client-secret";
           # Single-admin instance. The first non-guest user can still complete
           # initial setup; later sign-ups and guests are closed.
           DISABLE_REGISTRATION = "true";

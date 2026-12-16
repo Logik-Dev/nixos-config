@@ -68,6 +68,49 @@ Kaneo expose deux serveurs MCP : l'endpoint HTTP intégré `/api/mcp` (OAuth
   `kaneo` connecté ; un agent peut alors lister les projets/tâches
   (`list_projects`, `list_tasks`) et les modifier.
 
+## Intégration GitHub {#kaneo-github}
+
+Kaneo est relié à `Logik-Dev/nixos-config` via une **GitHub App**
+`kaneo-homelab-logikdev` (App ID `6256104`, installation `193819527`) et une
+**OAuth App** (`Ov23liduR4HooZC8v9hZ`, callback
+`https://kaneo.hyper.logikdev.fr/api/auth/callback/github`) pour la liaison du
+compte GitHub exigée au moment de connecter un dépôt.
+
+- **Webhooks sans exposition entrante** : les ports du routeur sont fermés,
+  donc la GitHub App a son webhook **désactivé** (`Active` décoché). Le
+  relais passe par deux workflows :
+  - `.github/workflows/kaneo-relay.yml` (fichier de `main`, runner `hyper`) :
+    il se déclenche sur `issues`, `issue_comment` et `workflow_run` — jamais
+    sur `pull_request` ni `push`, dont le fichier workflow viendrait de la
+    branche et exécuterait du code arbitraire sur le runner non sandboxé. Il
+    appelle `kaneo-relay` (`modules/features/dev/kaneo-relay.sh`, installé par
+    `kaneo.nix`), qui lit le secret webhook, injecte `installation.id`
+    (absent du payload Actions), signe en `X-Hub-Signature-256` et poste sur
+    `http://127.0.0.1:5173/api/github-integration/webhook`.
+  - `.github/workflows/kaneo-relay-emit.yml` (runner sandboxé `hyper-pr`) :
+    capture les payloads `pull_request` (opened/closed) et `push` (hors `main`)
+    dans un artefact `kaneo-event`, que `kaneo-relay.yml` relaie via
+    `workflow_run`. Le contenu de l'artefact n'est jamais exécuté.
+  Le relais est propre à ce dépôt (dupliquer les workflows pour un autre) ; un
+  événement arrivé pendant un déploiement est ignoré tant que le binaire n'est
+  pas installé. Les événements sont sérialisés (`concurrency: kaneo-relay`).
+- **Secrets agenix (hyper seulement)** : `kaneo-github-private-key` (PEM,
+  `root:root 0440`), `kaneo-github-webhook-secret` (`logikdev:root 0440` —
+  le conteneur `gid 0` et le runner `logikdev` le lisent),
+  `kaneo-github-oauth-client-secret` (`root:root 0440`), montés dans le
+  conteneur sous `/run/secrets/` et consommés via `GITHUB_PRIVATE_KEY_FILE`,
+  `GITHUB_WEBHOOK_SECRET_FILE`, `GITHUB_OAUTH_CLIENT_SECRET_FILE`.
+- **Activation dans l'UI** : Settings → Projects → projet → Integrations →
+  GitHub → *Connect* ; lier le compte GitHub, saisir
+  `Logik-Dev/nixos-config`, connecter. Les transitions push/PR → colonnes se
+  règlent dans Workflow → Automations (le pattern de branche par défaut de
+  Kaneo est `{slug}-{number}` ; une PR peut aussi référencer la tâche par sa
+  clé `PROJ-42` ou l'issue par `Closes #N`). Import des issues ouvertes via le
+  même panneau.
+- **Diagnostic** : `journalctl -u podman-kaneo -g 'GitHub Webhook'` ; côté
+  Actions, l'historique du workflow `Kaneo relay` montre le code HTTP du POST
+  local ; le POST attend `{"status":"success"}`.
+
 ## Exploitation
 
 ```bash

@@ -1,0 +1,87 @@
+name: Kaneo relay
+
+# Relais GitHub -> Kaneo sans exposition entrante (ports du routeur fermés).
+# Ce workflow doit rester exécuté depuis la branche par défaut sur le runner
+# non sandboxé `hyper` : il ne se déclenche que sur des événements dont le
+# fichier workflow vient de main (issues/issue_comment) ou sur workflow_run.
+# Les événements PR/push sont d'abord capturés par kaneo-relay-emit.yml sur le
+# runner sandboxé `hyper-pr` puis relayés via l'artefact (contenu non exécuté).
+on:
+  issues:
+    types: [opened, edited, closed, reopened, labeled, unlabeled]
+  issue_comment:
+    types: [created]
+  workflow_run:
+    workflows: [Kaneo emit]
+    types: [completed]
+
+# Sérialise les relais : le board doit recevoir les événements dans l'ordre.
+concurrency:
+  group: kaneo-relay
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  direct:
+    name: relay issues/commentaires
+    if: github.repository == 'Logik-Dev/nixos-config' && (github.event_name == 'issues' || github.event_name == 'issue_comment')
+    runs-on: [self-hosted, linux, x64, hyper]
+    timeout-minutes: 5
+    env:
+      KANEO_GITHUB_INSTALLATION_ID: "193819527"
+    steps:
+      - name: Relayer l'événement vers Kaneo
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Premier déploiement : le binaire n'existe qu'après le switch.
+          if [ ! -x /run/current-system/sw/bin/kaneo-relay ]; then
+            echo "kaneo-relay absent (déploiement en cours) — événement ignoré" >&2
+            exit 0
+          fi
+          /run/current-system/sw/bin/kaneo-relay
+
+  from-emitter:
+    name: relay PR/push
+    if: |
+      github.repository == 'Logik-Dev/nixos-config' &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'push')
+    runs-on: [self-hosted, linux, x64, hyper]
+    timeout-minutes: 5
+    env:
+      KANEO_GITHUB_INSTALLATION_ID: "193819527"
+    steps:
+      - name: Télécharger l'événement (artefact non exécuté)
+        uses: actions/download-artifact@v4
+        with:
+          name: kaneo-event
+          path: kaneo-event
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: Relayer l'événement vers Kaneo
+        shell: bash
+        env:
+          RELAY_EVENT_NAME: ${{ github.event.workflow_run.event }}
+          RELAY_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          if [ ! -x /run/current-system/sw/bin/kaneo-relay ]; then
+            echo "kaneo-relay absent (déploiement en cours) — événement ignoré" >&2
+            exit 0
+          fi
+          event_file="kaneo-event/event.json"
+          if [ ! -s "$event_file" ]; then
+            echo "artefact kaneo-event introuvable" >&2
+            exit 1
+          fi
+          GITHUB_EVENT_NAME="$RELAY_EVENT_NAME" \
+          GITHUB_EVENT_PATH="$event_file" \
+          GITHUB_RUN_ID="$RELAY_RUN_ID" \
+          GITHUB_RUN_ATTEMPT="1" \
+            /run/current-system/sw/bin/kaneo-relay
