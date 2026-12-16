@@ -218,7 +218,9 @@ _: {
           # StateDirectory crée le workDir avant le démarrage (et donc avant
           # BindPaths/WorkingDirectory), contrairement à un tmpfiles. Le module
           # nixpkgs en déclare déjà un pour l'état du runner ; on ajoute le
-          # workDir dans la même liste.
+          # workDir dans la même liste. Le module transmet explicitement
+          # `%S/github-runner/<name>` à ses scripts et prévoit plusieurs
+          # entrées (commentaire de `writeScript` dans le module nixpkgs).
           serviceConfig.StateDirectory = lib.mkForce [
             "github-runner/${cfg.name}"
             "github-runner-work/${cfg.name}"

@@ -49,7 +49,9 @@ sandboxé d'un runner de déploiement privilégié.
   commentaire demande l'intervention humaine et la boucle s'arrête.
 - Pas de refonte de la factory (`usine à tickets`) au-delà de l'alignement de
   sa spec avec l'auto-merge conditionnel.
-- Pas de changement du runner de déploiement ni de `homelab-deploy`.
+- Pas de changement du fonctionnement de `homelab-deploy` ; le workflow
+  `deploy.yml` et la déclaration des deux runners dans
+  `modules/features/dev/github-runner.nix` font partie de cette PR.
 
 ## Anti-objectifs
 
@@ -108,8 +110,8 @@ enregistrés sur le même dépôt avec le même PAT d'enregistrement
 
 | Runner | User / labels | Rôle | Durcissement |
 |---|---|---|---|
-| `hyper` (existant) | `logikdev`, labels `self-hosted,linux,x64,hyper` | `deploy` uniquement (`push main`, `workflow_dispatch` sur `main`) | durcissement retiré (accès `sudo`/nix/home de logikdev), `restartIfChanged=false` |
-| `hyper-pr` (nouveau) | user système dédié `github-pr` (groupe `github-pr`, home `/var/lib/github-pr`), labels `self-hosted,linux,x64,hyper-pr` | `check`, `review`, `fix`, `merge` | garde le durcissement du module (ProtectSystem strict, ProtectHome, NoNewPrivileges, PrivateUsers, RestrictNamespaces, etc.) avec les seules exceptions rendues nécessaires par nix/OpenCode |
+| `hyper` (déploiement) | `logikdev`, labels `self-hosted,linux,x64,hyper` | `deploy` uniquement (`push main`, `workflow_dispatch` sur `main`) | durcissement retiré (accès `sudo`/nix/home de logikdev), `restartIfChanged=false` |
+| `hyper-pr` (PR) | user système dédié `github-pr` (groupe `github-pr`, home `/var/lib/github-pr`), labels `self-hosted,linux,x64,hyper-pr` | `check`, `review`, `fix`, `merge` | garde le durcissement du module (ProtectSystem strict, ProtectHome, NoNewPrivileges, PrivateUsers, RestrictNamespaces, etc.) avec les seules exceptions rendues nécessaires par nix/OpenCode |
 
 - Le workdir du runner PR est dans `StateDirectory`
   (`/var/lib/github-runner-work/<name>`) et le défaut de `workDir` est dérivé du
@@ -161,6 +163,12 @@ Deux workflows au lieu d'un :
 
 ### 3. Verdict de revue structuré
 
+- Périmètre de la revue CI : uniquement les bugs de la feature introduits par
+  le diff (logique, régression, référence/configuration cassée, rupture de
+  build ou d'évaluation). L'architecture, la sécurité, les choix de conception,
+  la dérive doc/spec/plan, le style et les problèmes préexistants sont hors
+  périmètre : ils ne sont pas signalés comme bloquants et ne déclenchent ni
+  `FIX` ni autofix.
 - Le prompt du reviewer impose : constats classés `bloquant` / `important` /
   `mineur`, citations `chemin:ligne`, recommandations actionnables, et en
   **dernière ligne unique** exactement `VERDICT: OK` (aucun constat bloquant ou
@@ -276,23 +284,8 @@ agents).
   label `automerge`, runners, nouveaux secrets, consignes `ops` (ne pose pas
   `automerge` lui-même, ne merge pas manuellement).
 
-## Ce qui reste au builder
+## Vérification post-déploiement
 
-- Forme exacte de la config systemd du runner `hyper-pr` : quelles exceptions
-  au durcissement du module sont réellement nécessaires pour `nix flake check`,
-  `gh` et `opencode run` (à valider sur hyper).
-- Syntaxe exacte OpenCode V2 dans `programs.opencode.settings` pour les
-  permissions par agent (`permissions` ordonnées) et génération du JSON partagé
-  pour `github-pr` ; vérifier avec `opencode debug config`.
-- Commande exacte de parse du verdict, gestion des artefacts entre jobs, et
-  forme du commentaire de revue (verdict lisible).
-- Découpage précis des étapes shell du job `fix` (garde-fous `git diff`, auteur
-  du commit, message `fix(ci): autofix (tour N)`) et du `workflow_dispatch`
-  (nom du fichier, input `pr`, droit `actions: write`).
-- Détail du trap de réarmement des timers dans `deploy.yml` (ne pas redémarrer
-  un service de backup en cours, seulement les timers).
-- Mise à jour des tickets semis et de la spec usine à tickets (nouveau chemin
-  d'auto-merge conditionnel).
 - Vérification bout en bout (T-0026) après déploiement de hyper : deux runners
   online, PR d'essai avec label `automerge` → check/review/merge/dispatch
   deploy/ntfy ; cas verdict `FIX` → commit autofix puis nouveau tour ; cas

@@ -176,6 +176,10 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
   pr.diff`, `timeout --kill-after=30s 40m opencode run --standalone --agent
   reviewer --archived --auto --file pr.diff "<prompt>" > review.md`,
   puis verdict via la copie de confiance et commentaire PR. Le prompt
+  limite la revue aux bugs de la feature introduits par le diff (logique,
+  régression, référence/configuration cassée, build/éval) ; l'architecture, la
+  sécurité, les choix de conception, la dérive doc/spec/plan, le style et les
+  problèmes préexistants sont hors périmètre et ne donnent pas `FIX`. Il
   impose un verdict en dernière ligne unique : `VERDICT: OK` si aucun constat
   bloquant ou important (les mineurs seuls donnent `OK`), sinon `VERDICT: FIX`.
   Si `opencode run` échoue (auth, modèle, timeout à 40 min), l'étape capture
