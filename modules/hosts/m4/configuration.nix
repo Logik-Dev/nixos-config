@@ -31,6 +31,13 @@ let
       owner = "logikdev";
       mode = "0400";
     };
+
+    # Clé API Kaneo (MCP des agents OpenCode) : lue par les shells (module
+    # home-manager `kaneo-mcp`) et, sur hyper, par `opencode-remote`.
+    age.secrets."kaneo-api-key" = {
+      owner = "logikdev";
+      mode = "0400";
+    };
   };
 
 in

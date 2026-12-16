@@ -25,6 +25,12 @@ _: {
           group = "root";
           mode = "0440";
         };
+        # Clé API d'agent (créée dans l'UI Kaneo, lue par les shells et par
+        # opencode-remote via LoadCredential).
+        "kaneo-api-key" = {
+          owner = "logikdev";
+          mode = "0400";
+        };
       };
 
       # Kaneo stores everything in Postgres. The host cluster already gives

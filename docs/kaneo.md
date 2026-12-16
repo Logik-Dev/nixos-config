@@ -32,6 +32,39 @@ MCP pour les agents (étapes suivantes). Il remplace à terme le hub semis.
 - **Sauvegardes** : la base `kaneo` est couverte par pgBackRest (PITR) et par le
   `pg_dumpall` quotidien ; pas de source restic dédiée.
 
+## Accès MCP (agents) {#kaneo-mcp}
+
+Kaneo expose deux serveurs MCP : l'endpoint HTTP intégré `/api/mcp` (OAuth
+2.1, la clé API n'y est **pas** acceptée) et le paquet npm officiel
+`@kaneo/mcp` en stdio (clé API en Bearer). Les agents utilisent le second,
+épinglé `0.1.14` et packagé par Nix (`packages.kaneo-mcp`, lockfile dans
+`modules/features/dev/kaneo-mcp/`).
+
+- **Clé API** : créée dans l'UI (Settings → Account → Developer, nom
+  `opencode-ops`), stockée dans le secret agenix `kaneo-api-key` (hyper + m4,
+  owner `logikdev` 0400). C'est une clé de compte (mêmes droits que
+  `logikdev` dans Kaneo) ; la révoquer dans l'UI en cas de fuite.
+- **OpenCode** : le serveur MCP `kaneo` est déclaré par le module
+  home-manager `kaneo-mcp` (`modules/features/dev/kaneo-mcp.nix`) sur hyper et
+  m4 — `type = "local"`, commande `${pkgs.kaneo-mcp}/bin/kaneo-mcp serve`,
+  `KANEO_API_URL=https://kaneo.hyper.logikdev.fr` et
+  `KANEO_API_KEY={env:KANEO_API_KEY}`. Le nom du serveur donne les actions de
+  permission `kaneo_<outil>` : les suppressions (`kaneo_delete_task`,
+  `kaneo_delete_task_comment`, `kaneo_delete_label`,
+  `kaneo_delete_task_relation`) demandent confirmation (`ask`), le reste suit
+  la politique par défaut.
+- **Environnement** : `kaneo-mcp` exporte `KANEO_API_KEY` dans les shells fish
+  et Nushell depuis `/run/agenix/kaneo-api-key` ; `opencode-remote` la reçoit
+  par `LoadCredential` (variable injectée dans le processus serveur).
+- **Redémarrage après déploiement** : `opencode-remote` ne redémarre pas sur
+  un switch (`restartIfChanged = false`) ; pour que le serveur distant prenne
+  la variable, faire `sudo systemctl restart opencode-remote` hors session
+  active. Sur m4, le rebuild darwin applique la config et le shell exporte la
+  clé à la prochaine session.
+- **Vérification** : `opencode mcp list` (ou `/mcps` dans le TUI) doit montrer
+  `kaneo` connecté ; un agent peut alors lister les projets/tâches
+  (`list_projects`, `list_tasks`) et les modifier.
+
 ## Exploitation
 
 ```bash

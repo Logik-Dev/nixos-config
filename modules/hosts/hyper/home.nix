@@ -6,6 +6,7 @@ let
       (with inputs.self.modules.homeManager; [
         dev
         github-token
+        kaneo-mcp
       ])
       ++ [
         # hyper n'utilise pas les paquets système pour home-manager

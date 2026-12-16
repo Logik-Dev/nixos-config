@@ -25,6 +25,7 @@ _: {
         set -eu
         export OPENCODE_SERVER_PASSWORD="$(<"$CREDENTIALS_DIRECTORY/server-password")"
         export GH_TOKEN="$(<"$CREDENTIALS_DIRECTORY/github-token")"
+        export KANEO_API_KEY="$(<"$CREDENTIALS_DIRECTORY/kaneo-api-key")"
         exec ${lib.getExe pkgs.opencode} serve --hostname 127.0.0.1 --port ${toString cfg.port}
       '';
     in
@@ -62,6 +63,16 @@ _: {
           '';
           type = lib.types.str;
           default = "/run/agenix/github-agent-token";
+        };
+
+        kaneoApiKeyFile = lib.mkOption {
+          description = ''
+            Fichier contenant la clé API Kaneo de l'agent (`kaneo-api-key`). Lu
+            via `LoadCredential` et exposé sous `KANEO_API_KEY` pour le serveur
+            MCP Kaneo, jamais depuis le store Nix.
+          '';
+          type = lib.types.str;
+          default = "/run/agenix/kaneo-api-key";
         };
       };
 
@@ -117,6 +128,7 @@ _: {
             LoadCredential = [
               "server-password:${cfg.passwordFile}"
               "github-token:${cfg.githubTokenFile}"
+              "kaneo-api-key:${cfg.kaneoApiKeyFile}"
             ];
             ExecStart = startScript;
 

@@ -10,6 +10,7 @@ let
       dev
       dev-rust
       github-token
+      kaneo-mcp
       dictation
       gmail-cleanup
       musique

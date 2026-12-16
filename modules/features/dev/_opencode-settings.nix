@@ -238,6 +238,29 @@
       resource = "*";
       effect = "allow";
     }
+    # MCP Kaneo (configuré sur hyper/m4 par `kaneo-mcp.nix`) : les tâches et
+    # commentaires se gèrent librement (politique par défaut), mais toute
+    # suppression demande une confirmation.
+    {
+      action = "kaneo_delete_task";
+      resource = "*";
+      effect = "ask";
+    }
+    {
+      action = "kaneo_delete_task_comment";
+      resource = "*";
+      effect = "ask";
+    }
+    {
+      action = "kaneo_delete_label";
+      resource = "*";
+      effect = "ask";
+    }
+    {
+      action = "kaneo_delete_task_relation";
+      resource = "*";
+      effect = "ask";
+    }
   ];
 
   agents = {

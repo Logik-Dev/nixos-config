@@ -15,7 +15,9 @@ iPhone (Tailscale)
 
 - `opencode-remote.service` : serveur systemd sous `logikdev`, écoute
   uniquement sur loopback. Le mot de passe HTTP Basic vient du secret agenix
-  `opencode-server-password`, injecté par `LoadCredential`.
+  `opencode-server-password`, injecté par `LoadCredential`. `GH_TOKEN` et
+  `KANEO_API_KEY` (MCP Kaneo) sont aussi injectés par `LoadCredential`
+  (`github-agent-token`, `kaneo-api-key`).
 - `tailscale-serve-opencode.service` : publie le loopback sur le tailnet
   (`tailscale serve --bg --https=443`). Rien n'est exposé au LAN ni à Internet.
 - L'app se connecte en **manuel** : URL `https://hyper.bream-toad.ts.net`,
