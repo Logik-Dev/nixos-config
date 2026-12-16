@@ -331,6 +331,8 @@ restore_rekeyed() {
   if [[ -d "$workdir/rekeyed.bak" ]]; then
     rm -rf -- "$rekeyed_dir"
     cp -a "$workdir/rekeyed.bak" "$rekeyed_dir"
+  elif [[ -f "$workdir/rekeyed.absent" ]]; then
+    rm -rf -- "$rekeyed_dir"
   fi
   git reset -q -- "$rekeyed_dir" 2>/dev/null || true
 }
@@ -362,7 +364,11 @@ backup_existing "$agent_hyper" agent_hyper
 backup_existing "$agent_m4" agent_m4
 backup_existing "$admin_m4" admin_m4
 if [[ -n "$auth_file" ]]; then backup_existing "$auth_hyper" auth_hyper; fi
-if [[ -d "$rekeyed_dir" ]]; then cp -a "$rekeyed_dir" "$workdir/rekeyed.bak"; fi
+if [[ -d "$rekeyed_dir" ]]; then
+  cp -a "$rekeyed_dir" "$workdir/rekeyed.bak"
+else
+  : > "$workdir/rekeyed.absent"
+fi
 restore_needed=1
 
 mv -f "${admin_hyper}.new" "$admin_hyper"

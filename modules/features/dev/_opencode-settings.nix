@@ -375,7 +375,11 @@
     reviewer = {
       description = "Relecture technique (plan local ou diff de PR en CI), en lecture seule. Aucune modification.";
       model = "opencode-go/deepseek-v4.1-flash";
-      variant = "low";
+      # Variante high demandée pour la revue CI (essai local sur diff filtré :
+      # ~10 min) ; `steps` borne l'exploration (sessions CI observées jusqu'à
+      # 65 tours) et force une synthèse en dernière étape.
+      variant = "high";
+      steps = 16;
       permissions = [
         {
           action = "shell";

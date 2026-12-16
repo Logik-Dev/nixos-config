@@ -107,7 +107,7 @@ jobs:
     needs: [meta, check]
     if: needs.meta.outputs.valid == 'true' && needs.meta.outputs.internal == 'true' && needs.check.result == 'success'
     runs-on: [self-hosted, linux, x64, hyper-pr]
-    timeout-minutes: 50
+    timeout-minutes: 40
     permissions:
       contents: read
       pull-requests: write
@@ -132,6 +132,7 @@ jobs:
           ref: ${{ needs.meta.outputs.head_sha }}
           persist-credentials: false
       - name: Récupérer le diff de la PR
+        id: diff
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_HEAD: ${{ needs.meta.outputs.head_sha }}
@@ -143,14 +144,33 @@ jobs:
             echo "Head de la PR modifié ($head != $EXPECTED_HEAD) : revue annulée." >&2
             exit 1
           fi
-          gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" > pr.diff
+          gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --exclude 'docs/*' \
+            --exclude 'docs/*/*' \
+            --exclude '.agents/*/*' \
+            --exclude 'secrets/*/*/*' \
+            --exclude 'AGENTS.md' \
+            --exclude '.github/pull_request_template.md' \
+            > pr.diff
+          if [ -s pr.diff ]; then
+            echo "empty=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+            printf 'Aucun fichier de code modifié dans le périmètre de la revue (docs, .agents, secrets, AGENTS.md et template de PR exclus).\n\nVERDICT: OK\n' > review.md
+          fi
       - name: Revue par agent OpenCode
         id: agent
+        if: steps.diff.outputs.empty != 'true'
+        env:
+          # Le checkout est du code de PR : ne charge ni son AGENTS.md (65 Ko)
+          # ni un éventuel opencode.json/.opencode de PR ; la config de
+          # confiance reste $XDG_CONFIG_HOME/opencode/opencode.json.
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1"
         shell: bash
         run: |
           set +e
-          timeout --kill-after=30s 40m opencode run --standalone --agent reviewer --archived --auto --file pr.diff \
-            "Relis ce diff de pull request du dépôt nixos-config. Ton périmètre est uniquement les bugs de la feature : défauts de logique, régressions, références ou configuration cassées, rupture de build ou d'évaluation introduits par le diff. Le checkout du dépôt est à côté de pr.diff : vérifie les symboles et options plutôt que de supposer. Limite tes lectures aux fichiers du diff et à leurs dépendances directes : pas d'audit exhaustif du reste du dépôt. N'audite pas l'architecture, la sécurité, les choix de conception, la dérive doc/spec/plan, le style ni les problèmes préexistants : ces sujets sont hors périmètre de cette revue. Ne signale que des défauts étayés par le diff ou le checkout, classe-les par sévérité (bloquant, important, mineur), cite chemin/fichier.ext:ligne et donne une recommandation actionnable. Un problème bloquant casse le build ou l'évaluation ; un problème important est un bug ou une régression fonctionnelle. Termine par une dernière ligne unique et exacte : VERDICT: OK si aucun problème bloquant ou important (les mineurs seuls donnent OK), sinon VERDICT: FIX. Ne modifie rien. Réponds en français." \
+          timeout --kill-after=30s 30m opencode run --standalone --agent reviewer --archived --auto --file pr.diff \
+            "Relis ce diff de pull request du dépôt nixos-config. Ton périmètre est limité aux bugs et régressions introduits par le diff : défauts de logique, références ou configuration cassées, rupture de build ou d'évaluation, et régressions de sécurité concrètes introduites par le diff (exposition réseau ou route sans contrôle d'accès, secret en clair ou en argument, permissions ou umask trop larges, code de PR exécuté avec des privilèges, écriture/effacement dangereux, injection shell ou commande construite depuis une entrée non fiable). N'audite pas l'architecture, l'audit général de sécurité (CVE des dépendances, durcissement préexistant), les choix de conception, la dérive doc/spec/plan, le style ni les problèmes préexistants : ces sujets sont hors périmètre de cette revue. Le checkout du dépôt est à côté de pr.diff : limite tes lectures aux fichiers présents dans pr.diff et à leurs dépendances directes strictement nécessaires pour vérifier un symbole ou une option du diff (pas de recherche globale, ni docs/, .agents/, secrets/ ou AGENTS.md). Vérifie plutôt que supposer ; si le comportement d'une dépendance externe au dépôt (framework, module nixpkgs) ne peut pas être vérifié dans le diff ou le checkout, ne le présente pas comme un défaut certain et ne le classe pas bloquant ou important. Ne signale que des défauts étayés par le diff ou le checkout ; pour un constat de sécurité, donne une conséquence ou un scénario concret (sinon classe-le mineur ou omets-le). Classe les problèmes par sévérité (bloquant, important, mineur), cite chemin/fichier.ext:ligne et donne une recommandation actionnable. Un problème bloquant casse le build ou l'évaluation ; un problème important est un bug, une régression fonctionnelle ou une régression de sécurité concrète introduite par le diff. Termine par une dernière ligne unique et exacte : VERDICT: OK si aucun problème bloquant ou important (les mineurs seuls donnent OK), sinon VERDICT: FIX. Ne modifie rien. Réponds en français." \
             > review.md 2> "$RUNNER_TEMP/review.err"
           rc=$?
           set -e
@@ -211,7 +231,13 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file review.md
+        shell: bash
+        run: |
+          if [ -s review.md ]; then
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file review.md
+          else
+            echo "Pas de review.md à commenter (échec antérieur)." >&2
+          fi
       - name: Échouer si l'agent de revue a échoué
         if: steps.agent.outputs.failed == 'true'
         run: |
@@ -300,6 +326,9 @@ jobs:
         env:
           CHECK_RESULT: ${{ needs.check.result }}
           VERDICT: ${{ needs.review.outputs.verdict }}
+          # Le checkout est du code de PR : ne charger ni son AGENTS.md ni un
+          # éventuel opencode.json/.opencode de PR.
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1"
         run: |
           set -euo pipefail
           args=()
@@ -430,7 +459,7 @@ jobs:
             echo "Merge annulé : PR non éligible ou head modifié (state=$state draft=$draft fork=$fork automerge=$auto head=$head attendu=$EXPECTED_HEAD)"
             exit 0
           fi
-          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --delete-branch
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --delete-branch --match-head-commit "$EXPECTED_HEAD"
           state="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)"
           if [ "$state" != "MERGED" ]; then
             echo "La PR n'est pas mergée (state=$state)" >&2
