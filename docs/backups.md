@@ -74,7 +74,7 @@ Source `immich` → `usb + hetzner`. Avec le live, ça fait 3 copies, 2 supports
 
 ### PostgreSQL — pgBackRest (PITR) + dump logique
 Postgres porte les joyaux (coffre **Vaultwarden**, prowlarr, métadonnées Immich,
-authelia, *arr, **store n8n**). Deux mécanismes complémentaires :
+authelia, *arr, **store n8n**, **Kaneo**). Deux mécanismes complémentaires :
 
 1. **pgBackRest — primaire, PITR, on-site ET offsite.** Archivage WAL continu
    (asynchrone, spool) + base backup full hebdo (dim. 03:30, rétention 8 fulls)

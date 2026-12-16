@@ -22,6 +22,7 @@ let
       immich
       music-assistant
       io-scheduler
+      kaneo
       kvm-intel
       lab-actions
       lab-doc
