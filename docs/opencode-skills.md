@@ -96,7 +96,8 @@ key). Révoquer l'ancienne.
   `git clean*`, `sudo`, `nh`, `nixos-rebuild`, `homelab-deploy`, `systemctl`,
   `rm` en `ask` ; les commandes disque destructrices restent en `deny`.
   `reviewer` est en lecture seule (`shell`, `edit`, `webfetch`, `websearch`,
-  `subagent`, `question`, `external_directory` refusés) et `fixer` (CI) peut seulement éditer le
+  `subagent`, `question`, `external_directory` refusés), en variante `high`
+  avec `steps = 16`, et `fixer` (CI) peut seulement éditer le
   workspace (`shell` refusé) ; les chemins interdits (`.github/**`,
   `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `flake.nix`,
   `modules/hosts/*/{configuration,home}.nix`, `modules/features/security/**`,

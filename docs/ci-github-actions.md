@@ -170,19 +170,32 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
   `fix(ci): autofix`).
 - **`check`** (30 min, status requis par `main`) : checkout du head de la PR,
   `nix flake check` ; le log est conservé en artefact `check-log`.
-- **`review`** (50 min ; `opencode` borné à 40 min par `timeout`) : copie le
+- **`review`** (40 min ; `opencode` borné à 30 min par `timeout`) : copie le
   helper de verdict depuis un checkout de `main` (fallback bootstrap), checkout
-  du head (le reviewer relit le dépôt, pas seulement le diff), `gh pr diff >
-  pr.diff`, `timeout --kill-after=30s 40m opencode run --standalone --agent
-  reviewer --archived --auto --file pr.diff "<prompt>" > review.md`,
-  puis verdict via la copie de confiance et commentaire PR. Le prompt
-  limite la revue aux bugs de la feature introduits par le diff (logique,
-  régression, référence/configuration cassée, build/éval) ; l'architecture, la
-  sécurité, les choix de conception, la dérive doc/spec/plan, le style et les
-  problèmes préexistants sont hors périmètre et ne donnent pas `FIX`. Il
-  impose un verdict en dernière ligne unique : `VERDICT: OK` si aucun constat
-  bloquant ou important (les mineurs seuls donnent `OK`), sinon `VERDICT: FIX`.
-  Si `opencode run` échoue (auth, modèle, timeout à 40 min), l'étape capture
+  du head, `gh pr diff --exclude` de `docs/*`, `docs/*/*`, `.agents/*/*`,
+  `secrets/*/*/*`, `AGENTS.md` et `.github/pull_request_template.md` vers
+  `pr.diff` (les globs `*` de `gh` matchent un segment de chemin ; diff filtré
+  pour réduire le contexte ; si vide, `review.md` pose `VERDICT: OK` sans
+  appeler le modèle). Le `reviewer` (variante `high`, `steps = 16`) tourne avec
+  `OPENCODE_DISABLE_PROJECT_CONFIG=1` : il ne charge ni l'`AGENTS.md` de 65 Ko
+  ni un éventuel `opencode.json`/`.opencode` de la PR ; seule la config de
+  confiance `$XDG_CONFIG_HOME/opencode/opencode.json` s'applique. Puis
+  `timeout --kill-after=30s 30m opencode run --standalone --agent reviewer
+  --archived --auto --file pr.diff "<prompt>" > review.md`, verdict via la
+  copie de confiance et commentaire PR (ignoré si `review.md` n'existe pas,
+  par exemple après l'échec d'une étape antérieure). Le prompt limite la revue
+  aux bugs de la feature introduits par le diff (logique, régression,
+  référence/configuration cassée, build/éval), avec lectures limitées au diff
+  et à leurs dépendances directes (pas de recherche globale, ni `docs/`,
+  `.agents/`, `secrets/`, `AGENTS.md`) ; l'architecture, la sécurité, les choix
+  de conception, la dérive doc/spec/plan, le style et les problèmes préexistants
+  sont hors périmètre et ne donnent pas `FIX`. Un comportement de dépendance
+  externe au dépôt non vérifiable dans le diff ou le checkout ne doit pas être
+  présenté comme certain ni classé bloquant ou important (garde
+  anti-faux-positif). Il impose un verdict en dernière ligne unique :
+  `VERDICT: OK` si aucun constat bloquant ou important (les mineurs seuls
+  donnent `OK`), sinon `VERDICT: FIX`. Si `opencode run` échoue (auth, modèle,
+  timeout à 30 min), l'étape capture
   l'erreur (code 124 pour le timeout) et rédige un `review.md` d'avertissement
   avec le journal tronqué, le verdict devient `UNKNOWN`, le commentaire est
   posté puis le job échoue : ni correction ni merge automatique. Verdict absent ou ambigu → `UNKNOWN` :
@@ -196,8 +209,10 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
   (fallback bootstrap), télécharge les artefacts et écrit ses logs dans
   `$RUNNER_TEMP` (jamais dans le workspace), empreinte `.git/config`, `.git/HEAD`,
   `.git/info/exclude` et `.git/hooks` avant de lancer l'agent `fixer` (sans
-  `GH_TOKEN` dans son environnement et sans permission shell : il ne peut
-  qu'éditer le workspace, donc ni exécuter de code de la PR ni atteindre les
+  `GH_TOKEN` dans son environnement, avec `OPENCODE_DISABLE_PROJECT_CONFIG=1`
+  pour ignorer `AGENTS.md` et tout `opencode.json`/`.opencode` de la PR, et
+  sans permission shell : il ne peut qu'éditer le workspace, donc ni exécuter
+  du code de la PR ni atteindre les
   helpers/empreintes de `$RUNNER_TEMP`), puis applique le garde-fou de
   confiance :
   - métadonnées `.git` modifiées par le fixer → commentaire et arrêt sans push ;
@@ -219,7 +234,8 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
   `actions: write`) : déclenché si `internal` + `eligible`, `check` `success` et
   verdict `OK`. Re-vérifie `state/isDraft/isCrossRepository/labels/headRefOid`
   via `gh pr view` (annule sans merger si label retiré, draft, fermée, fork ou
-  head différent de celui relu), puis `gh pr merge --squash --delete-branch`,
+  head différent de celui relu), puis `gh pr merge --squash --delete-branch
+  --match-head-commit "$EXPECTED_HEAD"`,
   vérification de l'état `MERGED`, puis `gh workflow run deploy.yml --ref main`
   (un merge fait avec `GITHUB_TOKEN` ne déclenche pas `push main` ; un merge
   humain sur GitHub déclenche lui le `push main` normal, sans double deploy).
@@ -298,7 +314,8 @@ curl -fsS -H "Authorization: Bearer <PAT>" \
   `git clean*` restent en `ask`, et les commandes disque destructrices en
   `deny`.
 - `reviewer` est en lecture seule (`shell`, `edit`, `webfetch`, `websearch`,
-  `subagent`, `question`, `external_directory` refusés) ; `fixer` (nouveau)
+  `subagent`, `question`, `external_directory` refusés), en variante `high`
+  avec `steps = 16` (plafond d'itérations de la revue CI) ; `fixer` (nouveau)
   peut seulement éditer dans le workspace (`shell`, `external_directory`,
   `webfetch`, `websearch`, `subagent`, `question` refusés) : il n'exécute
   aucune commande, et le job `check` suivant vérifie `nix fmt` et
@@ -411,7 +428,8 @@ Pour valider la pipeline (ticket T-0026) :
 | Runner absent de GitHub | `systemctl status github-runner-hyper github-runner-hyper-pr`, token invalide/expiré, `journalctl -u github-runner-hyper-pr` ; après rotation du PAT admin, redémarrer les unités (elles ne sont pas redémarrées par un switch). |
 | Job `check` ne trouve pas `nix`/`git`/`gh` | Vérifier le `path` du module (bash, git, tar/gzip, coreutils) et `extraPackages` du runner `hyper-pr` (`nix`, `gh`, `opencode`, `jq`, `gawk`, grep/sed/findutils) ; `git` vient du `path`, `nix` et `gh` d'`extraPackages`. |
 | Job `review` en échec ou sans commentaire | Regarder le log du job ; vérifier `/etc/github-pr/opencode/opencode.json`, que `/run/agenix/opencode-auth` est lisible par `github-pr` (`sudo -u github-pr test -r`), que la base SQLite contient bien les credentials (`sudo -u github-pr env HOME=/var/lib/github-pr XDG_CONFIG_HOME=/etc/github-pr opencode auth list`) et que `/var/lib/github-pr` est inscriptible (`ReadWritePaths`). Un `preStart` en échec empêche le runner de démarrer : lire `journalctl -u github-runner-hyper-pr`. Un crash de `opencode` poste un commentaire `UNKNOWN` puis fait échouer le job. |
-| `review` rend `UNKNOWN` | Le modèle n'a pas terminé par une ligne unique `VERDICT: OK`/`VERDICT: FIX` : relire le commentaire, relancer la PR ou corriger le prompt ; ni fix ni merge automatique. |
+| `review` rend `UNKNOWN` | Le modèle n'a pas terminé par une ligne unique `VERDICT: OK`/`VERDICT: FIX` : relire le commentaire, relancer la PR ou corriger le prompt ; ni fix ni merge automatique. Un diff vide après filtrage rend `OK` sans appel modèle. |
+| `review` conclut trop vite ou rate un bug | Le diff est filtré (`docs/`, `.agents/`, `secrets/`, `AGENTS.md`, template PR exclus) et les lectures sont limitées au diff et à ses dépendances directes ; `reviewer` est plafonné à `steps = 16` et 30 min. Ajuster le prompt ou les exclusions si un fichier utile a disparu du diff. |
 | `fix` ne pousse rien | Voir le commentaire PR : plafond de 3 tours, diff vide, chemin interdit (`.github/**`, `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `flake.nix`, `modules/hosts/*/{configuration,home}.nix`, `modules/features/security/**`, `modules/features/dev/{github-runner,_opencode-settings,opencode-remote,opencode,github-token,github}.nix`) ou PR devenue non éligible (label retiré/draft/head modifié) ; corriger à la main. |
 | `merge` n'a pas déclenché le deploy | Vérifier le job `merge` (dispatch `deploy.yml` sur `main`), et que le label `automerge` était présent ainsi que `check` vert + verdict `OK`. |
 | `deploy` en échec avant activation | Garde-fou backups/drills actif depuis plus de 30 min, ou `homelab-deploy`/`nix flake check` en échec : lire le log du run et le ntfy d'échec ; les timers sont réarmés par le trap du script. |
