@@ -67,12 +67,14 @@ post_event() {
   echo
 }
 
+# Le jeton passe par la config lue sur stdin (jamais en argument de curl).
 api_get() {
-  curl -fsS --max-time 30 \
-    -H "Authorization: Bearer ${GITHUB_TOKEN:?GITHUB_TOKEN manquant}" \
-    -H "Accept: application/vnd.github+json" \
-    -H "X-GitHub-Api-Version: 2022-11-28" \
-    "${api_url}/repos/${GITHUB_REPOSITORY:?GITHUB_REPOSITORY manquant}$1"
+  curl -fsS --max-time 30 --config - \
+    "${api_url}/repos/${GITHUB_REPOSITORY:?GITHUB_REPOSITORY manquant}$1" <<EOF
+header = "Authorization: Bearer ${GITHUB_TOKEN}"
+header = "Accept: application/vnd.github+json"
+header = "X-GitHub-Api-Version: 2022-11-28"
+EOF
 }
 
 inject_installation() {
@@ -98,6 +100,10 @@ case "$mode" in
     run_id="${2:-${RELAY_RUN_ID:-}}"
     if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
       echo "kaneo-relay: identifiant de run invalide" >&2
+      exit 1
+    fi
+    if [[ ! "${GITHUB_TOKEN:-}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+      echo "kaneo-relay: GITHUB_TOKEN manquant ou invalide" >&2
       exit 1
     fi
     api_get "/actions/runs/${run_id}" > "$tmpdir/run.json"

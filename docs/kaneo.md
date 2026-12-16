@@ -97,7 +97,8 @@ compte GitHub exigée au moment de connecter un dépôt.
   Dans les deux cas `kaneo-relay` (`modules/features/dev/kaneo-relay.sh`,
   installé par `kaneo.nix`) injecte `installation.id` (absent du payload
   Actions), calcule le HMAC-SHA256 sans jamais passer le secret en argument
-  (Python lit le fichier), signe en `X-Hub-Signature-256` et poste sur
+  (Python lit le fichier), envoie le jeton GitHub via la config `curl` sur
+  stdin (jamais en argv), signe en `X-Hub-Signature-256` et poste sur
   `http://127.0.0.1:5173/api/github-integration/webhook`, les POST locaux
   sérialisés par un verrou `flock`. Le relais est propre à ce dépôt (dupliquer
   les workflows pour un autre) ; un événement arrivé pendant un déploiement est
