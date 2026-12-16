@@ -52,7 +52,10 @@ Kaneo expose deux serveurs MCP : l'endpoint HTTP intégré `/api/mcp` (OAuth
   permission `kaneo_<outil>` : les suppressions (`kaneo_delete_task`,
   `kaneo_delete_task_comment`, `kaneo_delete_label`,
   `kaneo_delete_task_relation`) demandent confirmation (`ask`), le reste suit
-  la politique par défaut.
+  la politique par défaut. Les profils en lecture seule (`editor`, `reviewer`,
+  `fixer`, `synth`, `explore`, `scout`) refusent toutes les actions `kaneo_*`
+  (`deny`, non contournable par `--auto`) ; seul `ops`/`build` peut modifier le
+  board.
 - **Environnement** : `kaneo-mcp` exporte `KANEO_API_KEY` dans les shells fish
   et Nushell depuis `/run/agenix/kaneo-api-key` ; `opencode-remote` la reçoit
   par `LoadCredential` (variable injectée dans le processus serveur).

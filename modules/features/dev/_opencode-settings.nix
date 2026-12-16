@@ -389,6 +389,11 @@
           resource = "*";
           effect = "deny";
         }
+        {
+          action = "kaneo_*";
+          resource = "*";
+          effect = "deny";
+        }
       ];
     };
 
@@ -436,6 +441,11 @@
         }
         {
           action = "external_directory";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "kaneo_*";
           resource = "*";
           effect = "deny";
         }
@@ -499,6 +509,11 @@
           resource = "*";
           effect = "deny";
         }
+        {
+          action = "kaneo_*";
+          resource = "*";
+          effect = "deny";
+        }
       ];
     };
 
@@ -518,6 +533,11 @@
           resource = "*";
           effect = "deny";
         }
+        {
+          action = "kaneo_*";
+          resource = "*";
+          effect = "deny";
+        }
       ];
     };
 
@@ -525,6 +545,13 @@
     explore = {
       model = "opencode-go/mimo-v2.6-flash";
       variant = "low";
+      permissions = [
+        {
+          action = "kaneo_*";
+          resource = "*";
+          effect = "deny";
+        }
+      ];
     };
 
     # SCOUT : sous-agent de recherche / lecture de code, sans édition.
@@ -537,6 +564,11 @@
       permissions = [
         {
           action = "edit";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "kaneo_*";
           resource = "*";
           effect = "deny";
         }
