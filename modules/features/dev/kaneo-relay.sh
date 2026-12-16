@@ -17,7 +17,9 @@
 secret_file="${KANEO_GITHUB_WEBHOOK_SECRET_FILE:-/run/agenix/kaneo-github-webhook-secret}"
 endpoint="${KANEO_WEBHOOK_URL:-http://127.0.0.1:5173/api/github-integration/webhook}"
 api_url="${KANEO_GITHUB_API_URL:-https://api.github.com}"
-lock_file="${KANEO_RELAY_LOCK:-/tmp/kaneo-relay.lock}"
+umask 077
+lock_file="${KANEO_RELAY_LOCK:-/var/lib/kaneo-relay/kaneo-relay.lock}"
+poll_lock="${KANEO_RELAY_POLL_LOCK:-/var/lib/kaneo-relay/poll.lock}"
 state_file="${KANEO_RELAY_STATE:-/var/lib/kaneo-relay/state.json}"
 failure_file="${KANEO_RELAY_FAILURES:-${state_file}.failures.json}"
 max_attempts="${KANEO_RELAY_MAX_ATTEMPTS:-3}"
@@ -42,7 +44,7 @@ mode="${1:-direct}"
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 mkdir -p "$(dirname "$lock_file")"
-exec 9>"$lock_file"
+exec 9>>"$lock_file"
 
 # Le secret n'est jamais passé en argument (visible dans /proc/<pid>/cmdline) :
 # Python lit le fichier et le payload directement.
@@ -63,16 +65,21 @@ PY
 }
 
 post_event() {
-  local event_name="$1" payload_file="$2" delivery_id="$3" signature
+  local event_name="$1" payload_file="$2" delivery_id="$3" signature rc=0
   signature="$(sign_payload "$payload_file")" || return 1
-  # Sérialise les POST locaux (plusieurs runs peuvent finir en parallèle).
+  # Sérialise les POST locaux (plusieurs runs peuvent finir en parallèle),
+  # puis relâche immédiatement le verrou (y compris en cas d'échec).
   flock 9 || return 1
   curl -fsS --max-time 15 -X POST "$endpoint" \
     -H "Content-Type: application/json" \
     -H "X-GitHub-Event: $event_name" \
     -H "X-GitHub-Delivery: $delivery_id" \
     -H "X-Hub-Signature-256: sha256=$signature" \
-    --data-binary @"$payload_file" || return 1
+    --data-binary @"$payload_file" || rc=$?
+  flock -u 9 || true
+  if ((rc != 0)); then
+    return "$rc"
+  fi
   echo
 }
 
@@ -136,6 +143,8 @@ process_event() {
   if [[ "$event_repo" != "$GITHUB_REPOSITORY" ]]; then
     return 0
   fi
+  # Jamais le payload d'événement en argument de jq (argv visible) : fichier.
+  printf '%s\n' "$event" > "$tmpdir/event.json" || return 1
 
   case "$type" in
     PullRequestEvent)
@@ -159,7 +168,7 @@ process_event() {
       jq -n \
         --argjson inst "$installation_id" \
         --arg action "$action" \
-        --argjson ev "$event" \
+        --slurpfile ev "$tmpdir/event.json" \
         --slurpfile repo "$tmpdir/repo.json" \
         --slurpfile pr "$tmpdir/pr.json" '
         {
@@ -198,8 +207,8 @@ process_event() {
             owner: { login: .owner.login }
           }),
           sender: (
-            if $ev.actor != null
-            then { login: $ev.actor.login, avatar_url: $ev.actor.avatar_url }
+            if $ev[0].actor != null
+            then { login: $ev[0].actor.login, avatar_url: $ev[0].actor.avatar_url }
             else null
             end
           ),
@@ -229,7 +238,7 @@ process_event() {
       api_get "/commits/${head}" > "$tmpdir/commit.json" || return 1
       jq -n \
         --argjson inst "$installation_id" \
-        --argjson ev "$event" \
+        --slurpfile ev "$tmpdir/event.json" \
         --arg ref "$ref" \
         --arg head "$head" \
         --slurpfile repo "$tmpdir/repo.json" \
@@ -251,8 +260,8 @@ process_event() {
             owner: { login: .owner.login }
           }),
           sender: (
-            if $ev.actor != null
-            then { login: $ev.actor.login, avatar_url: $ev.actor.avatar_url }
+            if $ev[0].actor != null
+            then { login: $ev[0].actor.login, avatar_url: $ev[0].actor.avatar_url }
             else null
             end
           ),
@@ -287,9 +296,8 @@ case "$mode" in
     fi
     state_dir="$(dirname "$state_file")"
     mkdir -p "$state_dir"
-    poll_lock="${KANEO_RELAY_POLL_LOCK:-/tmp/kaneo-relay-poll.lock}"
     mkdir -p "$(dirname "$poll_lock")"
-    exec 8>"$poll_lock"
+    exec 8>>"$poll_lock"
     flock 8
 
     api_get "" > "$tmpdir/repo.json"

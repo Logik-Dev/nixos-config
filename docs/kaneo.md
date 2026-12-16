@@ -108,8 +108,11 @@ compte GitHub exigée au moment de connecter un dépôt.
   Actions), calcule le HMAC-SHA256 sans jamais passer le secret en argument
   (Python lit le fichier), envoie le jeton GitHub via la config `curl` sur
   stdin (jamais en argv), signe en `X-Hub-Signature-256` et poste sur
-  `http://127.0.0.1:5173/api/github-integration/webhook`, les POST locaux
-  sérialisés par un verrou `flock`. Le relais est propre à ce dépôt (dupliquer
+  `http://127.0.0.1:5173/api/github-integration/webhook`. Les verrous
+  (`flock`, relâchés juste après chaque POST) et le curseur vivent dans
+  `/var/lib/kaneo-relay` (`0750 logikdev:root`), jamais dans `/tmp` partagé ;
+  le payload d'événement passe par un fichier temporaire, pas en argument de
+  `jq`. Le relais est propre à ce dépôt (dupliquer
   le workflow pour un autre) ; un événement arrivé pendant un déploiement est
   ignoré tant que le binaire n'est pas installé (le polling rattrape les
   PR/push au passage suivant).
