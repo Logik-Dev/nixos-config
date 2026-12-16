@@ -23,6 +23,14 @@ let
       owner = "logikdev";
       mode = "0400";
     };
+
+    # PAT fine-grained d'exécution (sans Administration) : `gh pr create` /
+    # commentaires et lecture du dépôt. Exposé sous GH_TOKEN par le module
+    # home-manager `github-token` (lu depuis /run/agenix au démarrage).
+    age.secrets."github-agent-token" = {
+      owner = "logikdev";
+      mode = "0400";
+    };
   };
 
 in

@@ -75,6 +75,51 @@ Rotation : régénérer la paire, remplacer le `.age` (`agenix edit`), `agenix
 rekey`, puis remplacer la clé publique dans GitHub (deploy key et/ou signing
 key). Révoquer l'ancienne.
 
+## Pipeline PR, `gh` et agents
+
+- **`gh`** est installé via le module home-manager `github` (importé par
+  `dev`, donc partout). Git reste sur les clés SSH ci-dessus (`gh` sans
+  credential helper HTTPS, `git_protocol = ssh`).
+- **`GH_TOKEN`** vient du PAT d'exécution `github-agent-token` (fine-grained
+  `Logik-Dev/nixos-config` : `Pull requests: read/write`, `Contents: read`,
+  **sans** `Administration` ; jamais dans le store). Exposé au service
+  `opencode-remote` sur hyper par `LoadCredential`, et aux shells de m4/hyper
+  uniquement par le module `github-token` (`programs.fish.shellInit` pour fish
+  et `programs.nushell.extraConfig` pour Nushell, lisant
+  `/run/agenix/github-agent-token` ; pas sur sonicmaster). Le PAT admin
+  `github-homelab-token` est réservé au wizard et à l'enregistrement des runners
+  (`tokenFile`).
+- **Permissions OpenCode** (`modules/features/dev/_opencode-settings.nix`,
+  schéma V2 `permissions`/`agents`, partagé avec le runner CI `github-pr`) :
+  `git commit*`, `git push*` et `gh pr create*` sont en `ask` globalement et
+  autorisés pour le seul agent `ops` ; `gh pr merge*`, `git reset --hard*`,
+  `git clean*`, `sudo`, `nh`, `nixos-rebuild`, `homelab-deploy`, `systemctl`,
+  `rm` en `ask` ; les commandes disque destructrices restent en `deny`.
+  `reviewer` est en lecture seule (`shell`, `edit`, `webfetch`, `websearch`,
+  `subagent`, `question`, `external_directory` refusés) et `fixer` (CI) peut seulement éditer le
+  workspace (`shell` refusé) ; les chemins interdits (`.github/**`,
+  `secrets/**`, `scripts/ci-*`, `scripts/github-bootstrap.sh`, `flake.nix`,
+  `modules/hosts/*/{configuration,home}.nix`, `modules/features/security/**`,
+  `modules/features/dev/{github-runner,_opencode-settings,opencode-remote,opencode,github-token,github}.nix`)
+  sont listés dans [`ci-github-actions.md`](ci-github-actions.md).
+- **Prompt `ops`** : clone principal sur `main` propre ; worktree
+  `.worktrees/<slug>` sur `feat/<slug>`, commit, `nix flake check`, push de la
+  branche et `gh pr create` (titre = message final, corps = template de PR). Il
+  ne pose pas le label `automerge` lui-même et ne merge pas manuellement : la CI
+  merge en squash quand `check` est vert, le verdict reviewer est `OK` et le
+  label `automerge` est posé par l'humain (sinon merge humain sur GitHub).
+  Après merge, `git fetch` + `git pull --ff-only` sur `main`, suppression du
+  worktree et de la branche.
+- **Agent `ops` unique** : `ops` porte tout le flux git/PR. Le `reviewer`
+  local reste pour les plans ; la revue du diff d'une PR est le job CI
+  `review` (verdict `OK`/`FIX`/`UNKNOWN`), suivi de la boucle `fix` bornée à
+  3 tours et du `merge` sur label `automerge` — détail dans
+  [`ci-github-actions.md`](ci-github-actions.md).
+- **Protection de `main`** : PR obligatoire, status check `check` requis,
+  historique linéaire, squash-only, push direct interdit. Bootstrap humain :
+  `scripts/github-bootstrap.sh` (deux PAT, auth OpenCode, secrets agenix,
+  protection/labels). Doc complète : [`ci-github-actions.md`](ci-github-actions.md).
+
 ## Synchronisation du clone
 
 Chaque hôte a son clone (`/home/logikdev/Homelab/Nixos`) ; plus de Syncthing sur

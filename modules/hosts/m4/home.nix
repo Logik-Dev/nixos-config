@@ -9,6 +9,7 @@ let
       desktop
       dev
       dev-rust
+      github-token
       dictation
       gmail-cleanup
       musique

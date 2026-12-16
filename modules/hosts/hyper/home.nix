@@ -5,6 +5,7 @@ let
     modules =
       (with inputs.self.modules.homeManager; [
         dev
+        github-token
       ])
       ++ [
         # hyper n'utilise pas les paquets système pour home-manager

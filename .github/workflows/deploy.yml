@@ -1,0 +1,57 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Le déploiement a son propre groupe : un deploy en attente n'est jamais
+# évincé par une PR, et un deploy en cours n'est jamais annulé.
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: deploy
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, linux, x64, hyper]
+    timeout-minutes: 75
+    env:
+      NH_OS_FLAKE: ${{ github.workspace }}
+      NH_FLAKE: ${{ github.workspace }}
+      PATH: /run/wrappers/bin:/home/logikdev/.nix-profile/bin:/run/current-system/sw/bin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Un switch pendant un job restic/pgBackRest ou un drill annule les jobs
+      # de démarrage des services applicatifs (cf. AGENTS.md). Le script arrête
+      # les timers, attend les unités en cours (borne 30 min) et réarme les
+      # timers en sortie, même en cas d'échec ou de timeout.
+      - name: Garde-fou sauvegardes/drills et déploiement
+        run: bash scripts/ci-deploy-hyper.sh
+
+      - name: Notification ntfy (succès/échec)
+        if: always()
+        run: |
+          set -eu
+          url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [ "${{ job.status }}" = "success" ]; then
+            title="✅ CI hyper — deploy OK"
+            tags="white_check_mark"
+            priority="default"
+            body="Déploiement de ${GITHUB_REPOSITORY}@${GITHUB_SHA} sur hyper : OK. Run : ${url}"
+          else
+            title="❌ CI hyper — deploy ÉCHEC"
+            tags="rotating_light"
+            priority="high"
+            body="Déploiement de ${GITHUB_REPOSITORY}@${GITHUB_SHA} sur hyper : ÉCHEC (job ${GITHUB_JOB}). Run : ${url}"
+          fi
+          export NTFY_CLICK="$url"
+          printf '%s\n' "$body" | homelab-tools ntfy publish \
+            --topic homelab-alerts --title "$title" --tags "$tags" --priority "$priority"

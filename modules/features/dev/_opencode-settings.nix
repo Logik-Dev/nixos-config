@@ -1,0 +1,519 @@
+# Réglages OpenCode V2 partagés entre le home-manager de logikdev et le
+# runner CI `github-pr` (qui reçoit ce JSON via /etc/github-pr/opencode).
+# Fichier préfixé `_` : import-tree l'ignore, il est importé explicitement.
+{
+  "$schema" = "https://opencode.ai/config.json";
+
+  # Modèle par défaut (build) : DeepSeek V4.1 Flash.
+  # Cache-hit à $0.003/M (50x moins cher que l'input frais) =
+  # imbattable pour un agent qui relit son contexte en boucle
+  # (93% de cache-hit constaté). Variante "high" par défaut ;
+  # passer sur "max" au cas par cas (tâche bloquante).
+  model = "opencode-go/deepseek-v4.1-flash";
+
+  # Modèle "small" (titres de session + résumés) : gratuit sur Zen.
+  # Les données peuvent servir à l'amélioration du modèle — OK pour
+  # des titres.
+  small_model = "opencode/mimo-v2.6-flash-free";
+
+  # Hygiène de contexte : plafonne les sorties d'outils volumineuses
+  # pour limiter l'input frais (facturé 50x le cache-hit).
+  tool_output = {
+    max_lines = 300;
+    max_bytes = 16384;
+  };
+
+  # Compaction auto : évite les sessions à plusieurs millions de
+  # tokens (médiane constatée : 266K, moyenne : 7,9M).
+  compaction = {
+    auto = true;
+    tail_turns = 12;
+  };
+
+  # Pas de partage public des sessions.
+  share = "disabled";
+
+  # Règles ordonnées (la dernière qui matche gagne). Les motifs dangereux
+  # (sudo, deploy, restart, purge, disques) sont refusés ou demandés pour
+  # tous les agents ; git commit/push et gh pr create sont réservés à `ops`
+  # (règles par agent ajoutées après les règles globales).
+  permissions = [
+    {
+      action = "shell";
+      resource = "*";
+      effect = "allow";
+    }
+    {
+      action = "shell";
+      resource = "git commit*";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "git push*";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "gh pr create*";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "gh pr merge*";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "git reset --hard*";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "git clean*";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "rm *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "sudo *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "nh *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "nixos-rebuild *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "darwin-rebuild *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "home-manager *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "homelab-deploy *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "systemctl restart *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "systemctl stop *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "systemctl start *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "systemctl enable *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "systemctl disable *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "systemctl reload *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "systemctl daemon-reload";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "systemctl mask *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "systemctl unmask *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "podman *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "docker *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "nix-collect-garbage *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "nix-store --delete *";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "reboot";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "poweroff";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "shutdown";
+      effect = "ask";
+    }
+    {
+      action = "shell";
+      resource = "mkfs*";
+      effect = "deny";
+    }
+    {
+      action = "shell";
+      resource = "wipefs*";
+      effect = "deny";
+    }
+    {
+      action = "shell";
+      resource = "parted*";
+      effect = "deny";
+    }
+    {
+      action = "shell";
+      resource = "fdisk*";
+      effect = "deny";
+    }
+    {
+      action = "shell";
+      resource = "sgdisk*";
+      effect = "deny";
+    }
+    {
+      action = "shell";
+      resource = "zpool destroy*";
+      effect = "deny";
+    }
+    {
+      action = "shell";
+      resource = "zfs destroy*";
+      effect = "deny";
+    }
+    {
+      action = "shell";
+      resource = "dd if=*of=/dev/*";
+      effect = "deny";
+    }
+    {
+      action = "shell";
+      resource = "cryptsetup*";
+      effect = "deny";
+    }
+    {
+      action = "edit";
+      resource = "*";
+      effect = "allow";
+    }
+  ];
+
+  agents = {
+    # PLAN : même modèle que build, effort "high" par défaut.
+    plan = {
+      model = "opencode-go/deepseek-v4.1-flash";
+      variant = "high";
+    };
+
+    # BUILD : écriture du code + boucle de correction clippy/tests.
+    build = {
+      model = "opencode-go/deepseek-v4.1-flash";
+      variant = "high";
+    };
+
+    # OPS : maintenance distante de hyper depuis l'app iPhone.
+    # Les approbations viennent des règles globales ; ce prompt cadre le
+    # workflow PR/CI. `default_agent = "ops"` est posé par hosts/hyper/home.nix.
+    ops = {
+      description = "Maintenance de hyper à distance et pipeline PR/CI.";
+      mode = "primary";
+      model = "opencode-go/deepseek-v4.1-flash";
+      variant = "high";
+      system = ''
+        Tu opères hyper à distance depuis l'app OpenCode et tu portes
+        tout le flux git/PR du dépôt Nixos.
+
+        - Le clone principal /home/logikdev/Homelab/Nixos reste sur
+          `main` propre. Pour une feature, crée un worktree dédié :
+          `.worktrees/<slug>` sur la branche `feat/<slug>`
+          (`git worktree add .worktrees/<slug> -b feat/<slug>`), et
+          travaille dedans.
+        - Lis AGENTS.md et respecte ses conventions (git, treefmt,
+          checks de doc, pièges restic/pgBackRest).
+        - Planifie d'abord ; n'édite qu'après avoir compris l'état.
+        - Dans le worktree : `nix fmt`, `git add` des nouveaux fichiers,
+          `nix flake check` vert, un commit au message Conventionnel
+          (le titre de PR portera le message final : le squash crée un
+          commit neuf), `git push -u origin feat/<slug>`, puis
+          `gh pr create` (titre = message final, corps = template de PR).
+        - Ne pose pas le label automerge toi-même et ne merge pas
+          manuellement : la CI merge en squash quand `check` est vert, le
+          verdict du reviewer CI est `OK` et le label `automerge` est posé
+          par l'humain. La revue de PR est faite par le job CI `review` ;
+          le `reviewer` local reste pour les plans.
+        - Le merge squash sur `main` déclenche le job `deploy` de la CI
+          (`homelab-deploy --skip-sync`), seul chemin d'activation
+          normal de hyper. N'appelle pas `nh`/`homelab-deploy` pour
+          activer une feature ; en cas de panne de la CI, signale-le
+          et demande avant tout déploiement manuel.
+        - Après merge : `git fetch`, `git pull --ff-only` sur `main` dans
+          le clone principal, supprime le worktree
+          (`git worktree remove .worktrees/<slug>`) et la branche
+          `feat/<slug>`.
+        - Ne touche pas aux secrets. Pour sudo, restart, rm, reset/clean
+          ou toute commande destructive : explique la commande et
+          attends l'approbation dans l'app.
+      '';
+      permissions = [
+        {
+          action = "shell";
+          resource = "git commit*";
+          effect = "allow";
+        }
+        {
+          action = "shell";
+          resource = "git push*";
+          effect = "allow";
+        }
+        {
+          action = "shell";
+          resource = "gh pr create*";
+          effect = "allow";
+        }
+      ];
+    };
+
+    # SEMIS : capture et maturation d'idées dans le hub dédié.
+    # Les permissions restent globales ; ce prompt ne cadre que le répertoire
+    # et les portes humaines.
+    semis = {
+      description = "Capture et maturation d'idées dans le hub semis.";
+      mode = "primary";
+      model = "opencode-go/deepseek-v4.1-flash";
+      variant = "high";
+      system = ''
+        Tu travailles dans /home/logikdev/Homelab/semis, le hub (corpus). Lis son AGENTS.md.
+        Le corpus vit dans ce dépôt ; l'outil `semis` est la CLI du dépôt
+        public semis-cli, installée sur m4 et hyper.
+
+        - Toutes les commandes : `semis …` depuis le hub.
+        - Capture : `semis new …` (commits locaux autorisés).
+        - Promotion : `semis promote <I-id>` crée le fichier de
+          spec ; écrire la prose dedans, ne jamais créer ce fichier.
+        - Statuts et liens uniquement via la CLI (`status`, `promote`,
+          `ticket`, `link`, `release`) ; ne jamais éditer le frontmatter à la main.
+        - Après exécution : `status <T-id> fait` puis `release <S-id>` quand
+          plus rien n'est ouvert. `en-cours` et `livree` sont déduits, jamais posés.
+        - Bug ou évolution après livraison : ticket `--type` sur la même spec ;
+          besoin changé : `new --suite-de <I-id>`, puis maturation complète.
+        - Portes humaines : `mure`, spec `validee` et découpage ne se
+          font que sur décision explicite.
+        - Bump de l'outil : un ticket unique du hub aligne le pin de sa flake
+          et l'input `semis` de nixos-config ; jamais un `nix flake update` global.
+        - Push seulement sur demande ; signale les commits non poussés.
+        - `semis check` après toute écriture manuelle.
+      '';
+    };
+
+    # EDITOR : profil lecture seule conservé pour un usage manuel
+    # (`opencode --agent editor`). nixvim ne lance plus opencode
+    # depuis le lot « app iPhone » (le plugin opencode.nvim est
+    # v1-only). Même profil que reviewer/synth (bash compris).
+    editor = {
+      description = "Profil lecture seule (inspection, plan). Aucune modification.";
+      model = "opencode-go/deepseek-v4.1-flash";
+      variant = "low";
+      permissions = [
+        {
+          action = "shell";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "edit";
+          resource = "*";
+          effect = "deny";
+        }
+      ];
+    };
+
+    # REVIEWER : relecture technique (plan local ou diff de PR en CI), en
+    # lecture seule. `--auto` auto-approuve les permissions "ask" ; seules
+    # les règles deny bloquent, d'où le deny explicite shell/edit.
+    reviewer = {
+      description = "Relecture technique (plan local ou diff de PR en CI), en lecture seule. Aucune modification.";
+      model = "opencode-go/deepseek-v4.1-flash";
+      variant = "low";
+      permissions = [
+        {
+          action = "shell";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "edit";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "webfetch";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "websearch";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "subagent";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "question";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "external_directory";
+          resource = "*";
+          effect = "deny";
+        }
+      ];
+    };
+
+    # FIXER : correction CI d'une PR (constats de revue ou check rouge).
+    # Le fixer ne peut qu'éditer dans le workspace : aucune commande shell
+    # (donc aucun code de la PR exécuté pendant le job fix, et les helpers de
+    # confiance / empreintes dans RUNNER_TEMP sont hors de portée). Le job
+    # check suivant vérifie nix fmt et nix flake check.
+    fixer = {
+      description = "Corrige les constats de revue CI ou un check rouge dans le workspace de la PR.";
+      mode = "all";
+      model = "opencode-go/deepseek-v4.1-flash";
+      variant = "high";
+      system = ''
+        Tu corriges une PR dans son workspace CI. Corrige les constats bloquants et
+        importants du fichier de revue joint, ou l'échec de nix flake check joint.
+        Mets à jour doc/spec si nécessaire en respectant le formatage du dépôt.
+        N'exécute aucune commande shell (le job check suivant vérifiera nix fmt et
+        nix flake check). Ne commite pas, ne pousse pas, ne merge pas, ne lis pas de
+        secrets, ne modifie jamais .github/, secrets/, scripts/ci-*,
+        scripts/github-bootstrap.sh, flake.nix, modules/hosts/*/configuration.nix,
+        modules/hosts/*/home.nix, modules/features/security/**,
+        modules/features/dev/github-runner.nix,
+        modules/features/dev/_opencode-settings.nix,
+        modules/features/dev/opencode-remote.nix,
+        modules/features/dev/opencode.nix,
+        modules/features/dev/github-token.nix ni
+        modules/features/dev/github.nix.
+      '';
+      permissions = [
+        {
+          action = "external_directory";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "webfetch";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "websearch";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "subagent";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "question";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "shell";
+          resource = "*";
+          effect = "deny";
+        }
+      ];
+    };
+
+    # SYNTH : fusionne plan et reviews en plan atomique, en lecture seule.
+    synth = {
+      description = "Fusionne plan et reviews en plan atomique, en lecture seule. Aucune modification.";
+      model = "opencode-go/deepseek-v4.1-flash";
+      variant = "low";
+      permissions = [
+        {
+          action = "shell";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "edit";
+          resource = "*";
+          effect = "deny";
+        }
+      ];
+    };
+
+    # EXPLORE (built-in) : lecture/recherche en sous-agent, cheap.
+    explore = {
+      model = "opencode-go/mimo-v2.6-flash";
+      variant = "low";
+    };
+
+    # SCOUT : sous-agent de recherche / lecture de code, sans édition.
+    # Modèle ultra bon marché pour préserver la marge des limites 5h.
+    scout = {
+      description = "Recherche et lecture de code, repérage. Aucune édition.";
+      mode = "subagent";
+      model = "opencode-go/mimo-v2.6-flash";
+      variant = "low";
+      permissions = [
+        {
+          action = "edit";
+          resource = "*";
+          effect = "deny";
+        }
+      ];
+    };
+  };
+}
