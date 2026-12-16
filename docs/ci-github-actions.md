@@ -184,17 +184,21 @@ boucle précédente de la même PR). Permissions par défaut : `contents: read`,
   --archived --auto --file pr.diff "<prompt>" > review.md`, verdict via la
   copie de confiance et commentaire PR (ignoré si `review.md` n'existe pas,
   par exemple après l'échec d'une étape antérieure). Le prompt limite la revue
-  aux bugs de la feature introduits par le diff (logique, régression,
-  référence/configuration cassée, build/éval), avec lectures limitées au diff
-  et à leurs dépendances directes (pas de recherche globale, ni `docs/`,
-  `.agents/`, `secrets/`, `AGENTS.md`) ; l'architecture, la sécurité, les choix
-  de conception, la dérive doc/spec/plan, le style et les problèmes préexistants
-  sont hors périmètre et ne donnent pas `FIX`. Un comportement de dépendance
-  externe au dépôt non vérifiable dans le diff ou le checkout ne doit pas être
-  présenté comme certain ni classé bloquant ou important (garde
-  anti-faux-positif). Il impose un verdict en dernière ligne unique :
-  `VERDICT: OK` si aucun constat bloquant ou important (les mineurs seuls
-  donnent `OK`), sinon `VERDICT: FIX`. Si `opencode run` échoue (auth, modèle,
+  aux bugs et régressions introduits par le diff (logique,
+  référence/configuration cassée, build/éval) et aux **régressions de sécurité
+  concrètes introduites par le diff** (exposition réseau/route sans contrôle
+  d'accès, secret en clair/argument, permissions ou umask trop larges, code de
+  PR privilégié, écriture/effacement dangereux, injection shell), étayées par
+  une conséquence ou un scénario concret ; les lectures restent limitées au
+  diff et à leurs dépendances directes (pas de recherche globale, ni `docs/`,
+  `.agents/`, `secrets/`, `AGENTS.md`). L'architecture, l'audit général de
+  sécurité (CVE, durcissement préexistant), les choix de conception, la dérive
+  doc/spec/plan, le style et les problèmes préexistants sont hors périmètre et
+  ne donnent pas `FIX`. Un comportement de dépendance externe au dépôt non
+  vérifiable dans le diff ou le checkout ne doit pas être présenté comme
+  certain ni classé bloquant ou important (garde anti-faux-positif). Il impose un verdict en dernière ligne
+  unique : `VERDICT: OK` si aucun constat bloquant ou important (les mineurs
+  seuls donnent `OK`), sinon `VERDICT: FIX`. Si `opencode run` échoue (auth, modèle,
   timeout à 30 min), l'étape capture
   l'erreur (code 124 pour le timeout) et rédige un `review.md` d'avertissement
   avec le journal tronqué, le verdict devient `UNKNOWN`, le commentaire est
