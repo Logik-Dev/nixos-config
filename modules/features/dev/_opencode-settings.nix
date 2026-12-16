@@ -238,6 +238,29 @@
       resource = "*";
       effect = "allow";
     }
+    # MCP Kaneo (configuré sur hyper/m4 par `kaneo-mcp.nix`) : les tâches et
+    # commentaires se gèrent librement (politique par défaut), mais toute
+    # suppression demande une confirmation.
+    {
+      action = "kaneo_delete_task";
+      resource = "*";
+      effect = "ask";
+    }
+    {
+      action = "kaneo_delete_task_comment";
+      resource = "*";
+      effect = "ask";
+    }
+    {
+      action = "kaneo_delete_label";
+      resource = "*";
+      effect = "ask";
+    }
+    {
+      action = "kaneo_delete_task_relation";
+      resource = "*";
+      effect = "ask";
+    }
   ];
 
   agents = {
@@ -366,6 +389,11 @@
           resource = "*";
           effect = "deny";
         }
+        {
+          action = "kaneo_*";
+          resource = "*";
+          effect = "deny";
+        }
       ];
     };
 
@@ -413,6 +441,11 @@
         }
         {
           action = "external_directory";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "kaneo_*";
           resource = "*";
           effect = "deny";
         }
@@ -476,6 +509,11 @@
           resource = "*";
           effect = "deny";
         }
+        {
+          action = "kaneo_*";
+          resource = "*";
+          effect = "deny";
+        }
       ];
     };
 
@@ -495,6 +533,11 @@
           resource = "*";
           effect = "deny";
         }
+        {
+          action = "kaneo_*";
+          resource = "*";
+          effect = "deny";
+        }
       ];
     };
 
@@ -502,6 +545,13 @@
     explore = {
       model = "opencode-go/mimo-v2.6-flash";
       variant = "low";
+      permissions = [
+        {
+          action = "kaneo_*";
+          resource = "*";
+          effect = "deny";
+        }
+      ];
     };
 
     # SCOUT : sous-agent de recherche / lecture de code, sans édition.
@@ -514,6 +564,11 @@
       permissions = [
         {
           action = "edit";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "kaneo_*";
           resource = "*";
           effect = "deny";
         }
