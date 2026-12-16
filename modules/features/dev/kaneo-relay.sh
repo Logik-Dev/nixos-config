@@ -10,13 +10,15 @@
 # Deux modes :
 # - `direct` (défaut) : relaie le payload authentique fourni par GitHub dans
 #   GITHUB_EVENT_PATH (événements issues/issue_comment, workflow de main).
-# - `workflow-run <run-id>` : reconstruit l'événement pull_request/push depuis
-#   l'API GitHub à partir du run de l'émetteur (workflow sandboxé hyper-pr),
-#   sans jamais faire confiance au contenu produit par la branche de la PR.
+# - `poll` : rattrape périodiquement les événements PR/push via l'API GitHub
+#   (GET /repos/{repo}/events) et reconstruit les payloads depuis l'API
+#   (PR/commit relus, forks écartés) — aucun workflow déclenché par une
+#   branche n'exécute de code sur le runner hyper.
 secret_file="${KANEO_GITHUB_WEBHOOK_SECRET_FILE:-/run/agenix/kaneo-github-webhook-secret}"
 endpoint="${KANEO_WEBHOOK_URL:-http://127.0.0.1:5173/api/github-integration/webhook}"
 api_url="${KANEO_GITHUB_API_URL:-https://api.github.com}"
 lock_file="${KANEO_RELAY_LOCK:-/tmp/kaneo-relay.lock}"
+state_file="${KANEO_RELAY_STATE:-/var/lib/kaneo-relay/state.json}"
 
 if [[ ! -r "$secret_file" ]]; then
   echo "kaneo-relay: secret illisible : $secret_file" >&2
@@ -83,6 +85,13 @@ inject_installation() {
   ' "$1" > "$2"
 }
 
+mark_seen() {
+  local id="$1" tmp_state
+  tmp_state="$(mktemp "${state_file}.XXXXXX")"
+  jq --arg id "$id" '([$id] + .) | unique | .[:500]' "$state_file" > "$tmp_state"
+  mv "$tmp_state" "$state_file"
+}
+
 case "$mode" in
   direct)
     event_name="${GITHUB_EVENT_NAME:-}"
@@ -96,110 +105,85 @@ case "$mode" in
     post_event "$event_name" "$tmpdir/payload.json" "$delivery_id"
     ;;
 
-  workflow-run)
-    run_id="${2:-${RELAY_RUN_ID:-}}"
-    if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
-      echo "kaneo-relay: identifiant de run invalide" >&2
-      exit 1
-    fi
+  poll)
     if [[ ! "${GITHUB_TOKEN:-}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
       echo "kaneo-relay: GITHUB_TOKEN manquant ou invalide" >&2
       exit 1
     fi
-    api_get "/actions/runs/${run_id}" > "$tmpdir/run.json"
+    state_dir="$(dirname "$state_file")"
+    mkdir -p "$state_dir"
+    poll_lock="${KANEO_RELAY_POLL_LOCK:-/tmp/kaneo-relay-poll.lock}"
+    mkdir -p "$(dirname "$poll_lock")"
+    exec 8>"$poll_lock"
+    flock 8
+
     api_get "" > "$tmpdir/repo.json"
+    : > "$tmpdir/events.jsonl"
+    page=1
+    while ((page <= 3)); do
+      api_get "/events?per_page=100&page=${page}" > "$tmpdir/page.json"
+      jq -c '.[]' "$tmpdir/page.json" >> "$tmpdir/events.jsonl"
+      count="$(jq 'length' "$tmpdir/page.json")"
+      if ((count < 100)); then
+        break
+      fi
+      page=$((page + 1))
+    done
+    jq -s '.' "$tmpdir/events.jsonl" > "$tmpdir/events.json"
 
-    run_path="$(jq -r '.path // ""' "$tmpdir/run.json")"
-    run_event="$(jq -r '.event // ""' "$tmpdir/run.json")"
-    run_repo="$(jq -r '.head_repository.full_name // ""' "$tmpdir/run.json")"
-    run_sha="$(jq -r '.head_sha // ""' "$tmpdir/run.json")"
-    run_branch="$(jq -r '.head_branch // ""' "$tmpdir/run.json")"
-
-    if [[ "$run_path" != ".github/workflows/kaneo-relay-emit.yml" ]]; then
-      echo "kaneo-relay: run ${run_id} hors émetteur attendu (${run_path}) — ignoré" >&2
+    if [[ ! -f "$state_file" ]]; then
+      # Premier passage : mémorise le curseur sans rejouer l'historique.
+      jq '[.[].id] | unique | .[:500]' "$tmpdir/events.json" > "$tmpdir/state.init"
+      mv "$tmpdir/state.init" "$state_file"
+      echo "kaneo-relay: état initialisé ($(jq 'length' "$state_file") événements)"
       exit 0
     fi
-    if [[ "$run_repo" != "$GITHUB_REPOSITORY" ]]; then
-      echo "kaneo-relay: run ${run_id} d'un autre dépôt (${run_repo}) — ignoré" >&2
-      exit 0
-    fi
-    if [[ ! "$run_sha" =~ ^[0-9a-f]{40}$ ]]; then
-      echo "kaneo-relay: SHA du run ${run_id} invalide — ignoré" >&2
-      exit 0
+    if ! jq -e 'type == "array"' "$state_file" >/dev/null; then
+      echo "kaneo-relay: état corrompu : $state_file" >&2
+      exit 1
     fi
 
-    case "$run_event" in
-      push)
-        if [[ "$run_branch" == "main" || "$run_branch" == "master" || -z "$run_branch" ]]; then
-          echo "kaneo-relay: push sur branche protégée (${run_branch}) — ignoré" >&2
-          exit 0
-        fi
-        api_get "/commits/${run_sha}" > "$tmpdir/commit.json"
-        jq -n \
-          --argjson inst "$installation_id" \
-          --arg branch "$run_branch" \
-          --arg sha "$run_sha" \
-          --slurpfile run "$tmpdir/run.json" \
-          --slurpfile repo "$tmpdir/repo.json" \
-          --slurpfile commit "$tmpdir/commit.json" '
-          {
-            ref: ("refs/heads/" + $branch),
-            after: $sha,
-            head_commit: {
-              id: $sha,
-              message: $commit[0].commit.message,
-              author: { name: $commit[0].commit.author.name },
-              timestamp: $commit[0].commit.author.date
-            },
-            repository: {
-              id: $repo[0].id,
-              name: $repo[0].name,
-              full_name: $repo[0].full_name,
-              html_url: $repo[0].html_url,
-              owner: { login: $repo[0].owner.login }
-            },
-            sender: (
-              if $run[0].actor != null
-              then { login: $run[0].actor.login, avatar_url: $run[0].actor.avatar_url }
-              else null
-              end
-            ),
-            installation: { id: $inst }
-          }' > "$tmpdir/payload.json"
-        post_event "push" "$tmpdir/payload.json" "relay-${run_id}"
-        ;;
+    jq --slurpfile state "$state_file" '
+      [.[] | . as $e | select(($state[0] | index($e.id)) == null)] | reverse
+    ' "$tmpdir/events.json" > "$tmpdir/new.json"
 
-      pull_request)
-        pr_number="$(jq -r '.pull_requests[0].number // empty' "$tmpdir/run.json")"
-        if [[ -z "$pr_number" ]]; then
-          api_get "/commits/${run_sha}/pulls" > "$tmpdir/pulls.json"
-          pr_number="$(jq -r --arg repo "$GITHUB_REPOSITORY" '
-            [.[] | select(.head.repo.full_name == $repo)][0].number // empty
-          ' "$tmpdir/pulls.json")"
-        fi
-        if [[ ! "$pr_number" =~ ^[0-9]+$ ]]; then
-          echo "kaneo-relay: PR introuvable pour le run ${run_id} — ignoré" >&2
-          exit 0
-        fi
-        api_get "/pulls/${pr_number}" > "$tmpdir/pr.json"
-        pr_repo="$(jq -r '.head.repo.full_name // ""' "$tmpdir/pr.json")"
-        if [[ "$pr_repo" != "$GITHUB_REPOSITORY" ]]; then
-          echo "kaneo-relay: PR #${pr_number} d'un fork (${pr_repo}) — ignorée" >&2
-          exit 0
-        fi
-        jq -n \
-          --argjson inst "$installation_id" \
-          --slurpfile run "$tmpdir/run.json" \
-          --slurpfile repo "$tmpdir/repo.json" \
-          --slurpfile pr "$tmpdir/pr.json" '
-          def dist($a; $b): if $a >= $b then $a - $b else $b - $a end;
-          ($run[0].created_at | fromdateiso8601) as $run_ts
-          | ($pr[0].created_at | fromdateiso8601) as $opened_ts
-          | (if $pr[0].closed_at != null then ($pr[0].closed_at | fromdateiso8601) else null end) as $closed_ts
-          | (if $closed_ts == null or
-                dist($run_ts; $opened_ts) <= dist($run_ts; $closed_ts)
-             then "opened" else "closed" end) as $action
-          | {
+    while IFS= read -r event; do
+      id="$(jq -r '.id' <<<"$event")"
+      type="$(jq -r '.type // ""' <<<"$event")"
+      event_repo="$(jq -r '.repo.name // ""' <<<"$event")"
+      if [[ "$event_repo" != "$GITHUB_REPOSITORY" ]]; then
+        mark_seen "$id"
+        continue
+      fi
+      case "$type" in
+        PullRequestEvent)
+          action="$(jq -r '.payload.action // ""' <<<"$event")"
+          if [[ "$action" == "merged" ]]; then
+            action="closed"
+          fi
+          if [[ "$action" != "opened" && "$action" != "closed" ]]; then
+            mark_seen "$id"
+            continue
+          fi
+          pr_number="$(jq -r '.payload.number // .payload.pull_request.number // empty' <<<"$event")"
+          if [[ ! "$pr_number" =~ ^[0-9]+$ ]]; then
+            mark_seen "$id"
+            continue
+          fi
+          api_get "/pulls/${pr_number}" > "$tmpdir/pr.json"
+          pr_repo="$(jq -r '.head.repo.full_name // ""' "$tmpdir/pr.json")"
+          if [[ "$pr_repo" != "$GITHUB_REPOSITORY" ]]; then
+            echo "kaneo-relay: PR #${pr_number} d'un fork (${pr_repo}) — ignorée" >&2
+            mark_seen "$id"
+            continue
+          fi
+          jq -n \
+            --argjson inst "$installation_id" \
+            --arg action "$action" \
+            --argjson ev "$event" \
+            --slurpfile repo "$tmpdir/repo.json" \
+            --slurpfile pr "$tmpdir/pr.json" '
+            {
               action: $action,
               number: $pr[0].number,
               pull_request: {
@@ -227,33 +211,91 @@ case "$mode" in
                   end
                 )
               },
-              repository: {
-                id: $repo[0].id,
-                name: $repo[0].name,
-                full_name: $repo[0].full_name,
-                html_url: $repo[0].html_url,
-                owner: { login: $repo[0].owner.login }
-              },
+              repository: ($repo[0] | {
+                id,
+                name,
+                full_name,
+                html_url,
+                owner: { login: .owner.login }
+              }),
               sender: (
-                if $run[0].actor != null
-                then { login: $run[0].actor.login, avatar_url: $run[0].actor.avatar_url }
+                if $ev.actor != null
+                then { login: $ev.actor.login, avatar_url: $ev.actor.avatar_url }
                 else null
                 end
               ),
               installation: { id: $inst }
             }' > "$tmpdir/payload.json"
-        post_event "pull_request" "$tmpdir/payload.json" "relay-${run_id}"
-        ;;
+          post_event "pull_request" "$tmpdir/payload.json" "event-${id}"
+          mark_seen "$id"
+          ;;
 
-      *)
-        echo "kaneo-relay: événement ${run_event} non relayé — ignoré" >&2
-        exit 0
-        ;;
-    esac
+        PushEvent)
+          ref="$(jq -r '.payload.ref // ""' <<<"$event")"
+          head="$(jq -r '.payload.head // ""' <<<"$event")"
+          case "$ref" in
+            refs/heads/*) ;;
+            *)
+              mark_seen "$id"
+              continue
+              ;;
+          esac
+          branch="${ref#refs/heads/}"
+          case "$branch" in
+            main | master | develop | staging | production)
+              mark_seen "$id"
+              continue
+              ;;
+          esac
+          if [[ ! "$head" =~ ^[0-9a-f]{40}$ || "$head" =~ ^0+$ ]]; then
+            mark_seen "$id"
+            continue
+          fi
+          api_get "/commits/${head}" > "$tmpdir/commit.json"
+          jq -n \
+            --argjson inst "$installation_id" \
+            --argjson ev "$event" \
+            --arg ref "$ref" \
+            --arg head "$head" \
+            --slurpfile repo "$tmpdir/repo.json" \
+            --slurpfile commit "$tmpdir/commit.json" '
+            {
+              ref: $ref,
+              after: $head,
+              head_commit: {
+                id: $head,
+                message: $commit[0].commit.message,
+                author: { name: $commit[0].commit.author.name },
+                timestamp: $commit[0].commit.author.date
+              },
+              repository: ($repo[0] | {
+                id,
+                name,
+                full_name,
+                html_url,
+                owner: { login: .owner.login }
+              }),
+              sender: (
+                if $ev.actor != null
+                then { login: $ev.actor.login, avatar_url: $ev.actor.avatar_url }
+                else null
+                end
+              ),
+              installation: { id: $inst }
+            }' > "$tmpdir/payload.json"
+          post_event "push" "$tmpdir/payload.json" "event-${id}"
+          mark_seen "$id"
+          ;;
+
+        *)
+          mark_seen "$id"
+          ;;
+      esac
+    done < <(jq -c '.[]' "$tmpdir/new.json")
     ;;
 
   *)
-    echo "usage: kaneo-relay [direct | workflow-run <run-id>]" >&2
+    echo "usage: kaneo-relay [direct | poll]" >&2
     exit 2
     ;;
 esac

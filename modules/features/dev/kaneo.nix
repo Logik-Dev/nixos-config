@@ -73,6 +73,12 @@ _: {
       # événements signés sur le webhook local de Kaneo.
       environment.systemPackages = [ kaneoRelay ];
 
+      # Curseur des événements GitHub déjà relayés par `kaneo-relay poll`
+      # (écrit par le runner hyper, utilisateur logikdev).
+      systemd.tmpfiles.rules = [
+        "d /var/lib/kaneo-relay 0750 logikdev root -"
+      ];
+
       # Kaneo stores everything in Postgres. The host cluster already gives
       # PITR (pgBackRest) and the offsite pg_dumpall, so no restic source is
       # needed (there is no host-side state besides the DB).
@@ -142,8 +148,9 @@ _: {
           POSTGRES_PASSWORD_FILE = "/run/secrets/kaneo-db-password";
           AUTH_SECRET_FILE = "/run/secrets/kaneo-auth-secret";
           # GitHub App (webhook « Active » désactivé côté GitHub : le relais
-          # Actions signe et poste les événements localement) + OAuth App
-          # pour la liaison du compte GitHub exigée pour connecter un dépôt.
+          # du workflow de main signe et poste les événements localement) +
+          # OAuth App pour la liaison du compte GitHub exigée pour connecter
+          # un dépôt.
           GITHUB_APP_ID = githubAppId;
           GITHUB_APP_NAME = githubAppName;
           GITHUB_PRIVATE_KEY_FILE = "/run/secrets/kaneo-github-private-key";

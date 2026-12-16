@@ -1,28 +1,22 @@
 name: Kaneo relay
 
 # Relais GitHub -> Kaneo sans exposition entrante (ports du routeur fermés).
-# Ce workflow doit rester exécuté depuis la branche par défaut sur le runner
-# non sandboxé `hyper` : il ne se déclenche que sur des événements dont le
-# fichier workflow vient de main (issues/issue_comment) ou sur workflow_run.
-# Les événements PR/push sont signalés par kaneo-relay-emit.yml sur le runner
-# sandboxé `hyper-pr` puis reconstruits depuis l'API GitHub (aucune confiance
-# dans le contenu exécuté par la branche).
+# Ce workflow tourne sur le runner self-hosted hyper depuis la branche par
+# défaut uniquement : aucun fichier workflow contrôlé par une branche de PR
+# n'est déclenché. issues/issue_comment sont relayés en temps réel (payload
+# authentique), pull_request/push sont rattrapés toutes les 5 min via l'API
+# GitHub (GET /repos/{repo}/events) puis reconstruits depuis l'API.
 on:
   issues:
     types: [opened, edited, closed, reopened, labeled, unlabeled]
   issue_comment:
     types: [created]
-  workflow_run:
-    workflows: [Kaneo emit]
-    types: [completed]
-
-# Pas de groupe de concurrence : GitHub ne conserve qu'un seul run en attente
-# par groupe (le précédent serait annulé). Les événements sont traités
-# indépendamment et les POST locaux sérialisés par un verrou dans kaneo-relay.
+  schedule:
+    - cron: "*/5 * * * *"
 
 permissions:
   contents: read
-  actions: read
+  issues: read
   pull-requests: read
 
 jobs:
@@ -43,30 +37,24 @@ jobs:
             echo "kaneo-relay absent (déploiement en cours) — événement ignoré" >&2
             exit 0
           fi
-          /run/current-system/sw/bin/kaneo-relay
+          /run/current-system/sw/bin/kaneo-relay direct
 
-  from-emitter:
-    name: relay PR/push
-    if: |
-      github.repository == 'Logik-Dev/nixos-config' &&
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'push')
+  poll:
+    name: relayer PR/push (rattrapage API)
+    if: github.repository == 'Logik-Dev/nixos-config' && github.event_name == 'schedule'
     runs-on: [self-hosted, linux, x64, hyper]
     timeout-minutes: 5
     env:
       KANEO_GITHUB_INSTALLATION_ID: "193819527"
     steps:
-      - name: Reconstruire et relayer l'événement via l'API GitHub
+      - name: Relayer les événements PR/push depuis l'API GitHub
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          RELAY_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
           if [ ! -x /run/current-system/sw/bin/kaneo-relay ]; then
-            echo "kaneo-relay absent (déploiement en cours) — événement ignoré" >&2
+            echo "kaneo-relay absent (déploiement en cours) — événements ignorés" >&2
             exit 0
           fi
-          /run/current-system/sw/bin/kaneo-relay workflow-run "$RELAY_RUN_ID"
+          /run/current-system/sw/bin/kaneo-relay poll
