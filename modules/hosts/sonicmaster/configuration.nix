@@ -10,7 +10,6 @@ let
       common
       gnome
       kvm-intel
-      lab-facts
       logikdev
       neovim-lite
       network

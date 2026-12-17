@@ -121,16 +121,10 @@
             # "archive-push failed at least once in the last hour".
             # Firing and resolved now have distinct bodies, and the recovery
             # text only states what the webhook actually carries
-            # (docs/notifications-plan.md §2.3).
+            # (~/Homelab/corpus/archive/notifications-plan.md §2.3).
             templates = {
               title = ''{{ if eq .Status "resolved" }}✅ Rétabli : {{ else if eq (index .Labels "severity") "critical" }}🚨 {{ else }}⚠️ {{ end }}{{ index .Annotations "summary" }}'';
               description = ''{{ if eq .Status "resolved" }}Alerte rétablie : {{ index .Labels "alertname" }}{{ with index .Labels "instance" }} ({{ . }}){{ end }}.{{ else }}{{ index .Annotations "description" }}{{ end }}'';
-              # Clic de la notification : la page de runbook lab-doc
-              # (`runbook_url` est posé sur chaque règle par
-              # prometheus-alerts.nix) — boucle alerte → runbook fermée.
-              headers = {
-                X-Click = ''{{ index .Annotations "runbook_url" }}'';
-              };
             };
           };
         };

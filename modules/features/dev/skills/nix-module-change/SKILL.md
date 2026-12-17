@@ -54,5 +54,5 @@ nix flake check                     # treefmt + checks d'éval de l'hôte couran
 nix flake check --all-systems --no-build   # évaluer tous les hôtes
 ```
 
-`nix flake check` inclut `treefmt-check`, `docs-coverage`, `nu-check`,
-`checks.homelab-tools` : une erreur de formatage ou de doc est bloquante.
+`nix flake check` inclut `treefmt-check`, `config-coverage`, `nu-check`,
+`checks.homelab-tools` : une erreur de formatage ou d'invariant de config est bloquante.

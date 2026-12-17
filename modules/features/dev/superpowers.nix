@@ -16,9 +16,9 @@
       };
 
       # Un patch, volontairement bruyant en cas de dérive upstream :
-      # `docs/superpowers` casse `checks.docs-coverage` (tout .md sous docs/ doit
-      # figurer dans SUMMARY.md). On redirige vers `.agents/` : specs versionnées
-      # et plans d'exécution, hors doc publiée.
+      # en amont les skills vivent sous `docs/superpowers` ; on les redirige
+      # vers `.agents/` (specs versionnées et plans d'exécution) pour ne plus
+      # avoir de markdown de skills sous `docs/`.
       patched = pkgs.runCommand "superpowers-${version}" { } ''
         mkdir -p $out
         cp -r ${src}/. $out

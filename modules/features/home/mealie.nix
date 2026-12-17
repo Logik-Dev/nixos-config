@@ -9,13 +9,6 @@ in
       enableAuthelia = true;
       category = "Maison";
       icon = "di:mealie";
-      doc = {
-        path = "services.md";
-        anchor = "services-exposes";
-      };
-      health = {
-        unit = "mealie.service";
-      };
     };
     notify.services = [ "mealie" ];
     services.mealie = {

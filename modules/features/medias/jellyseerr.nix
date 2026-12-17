@@ -6,13 +6,6 @@ _: {
       category = "Médias";
       icon = "di:jellyseerr";
       title = "Jellyseerr";
-      doc = {
-        path = "services.md";
-        anchor = "services-exposes";
-      };
-      health = {
-        unit = "seerr.service";
-      };
     };
 
     services.seerr.enable = true;

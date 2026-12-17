@@ -4,13 +4,13 @@
 
 ## Documentation
 
-- [ ] `docs/` mis à jour et la page ajoutée/modifiée figure dans `docs/SUMMARY.md`
-- [ ] `AGENTS.md` / `docs/opencode-skills.md` mis à jour si le workflow, les commandes ou les agents changent
-- [ ] Aucun `docs/` hors `SUMMARY.md` (sinon `checks.docs-coverage` casse le check CI)
+- [ ] Documentation mise à jour dans `~/Homelab/corpus` si nécessaire (la doc Nixos n'est plus dans ce dépôt)
+- [ ] `AGENTS.md` ou la fiche/les skills du corpus mis à jour si le workflow, les commandes ou les agents changent
+- [ ] Aucun secret en clair, uniquement des références par nom
 
-## Semis
+## Corpus / Kaneo
 
-<!-- Lien vers la spec/ticket du hub semis (ex. S-0005 / T-0021), ou « sans objet ». -->
+<!-- Lien vers la spec du corpus (ex. S-0005) et la tâche Kaneo associée, ou « sans objet ». -->
 
 ## Checklist
 

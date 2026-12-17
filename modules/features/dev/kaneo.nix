@@ -7,11 +7,11 @@ _: {
     }:
     let
       # Release pinned: the image runs DB migrations on startup, so upgrades
-      # must be deliberate (see docs/kaneo.md).
+      # must be deliberate (see ~/Homelab/corpus/docs/projects/nixos-config/kaneo.md).
       image = "ghcr.io/usekaneo/kaneo:2.53.0";
       url = "https://kaneo.${config.networking.hostName}.${config.constants.domain}";
 
-      # Identifiants publics des apps GitHub (non secrets) — voir docs/kaneo.md.
+      # Identifiants publics des apps GitHub (non secrets) — voir ~/Homelab/corpus/docs/projects/nixos-config/kaneo.md.
       githubAppId = "6256104";
       githubAppName = "kaneo-homelab-logikdev";
       githubOauthClientId = "Ov23liduR4HooZC8v9hZ";
@@ -231,15 +231,10 @@ _: {
         port = 5173;
         # Kaneo has its own auth: native clients and MCP OAuth cannot follow
         # an Authelia forward-auth. Access is LAN/tailnet only (no WAN port
-        # forward), so the route is not publicly exposed (docs/security.md).
+        # forward), so the route is not publicly exposed (~/Homelab/corpus/docs/projects/nixos-config/security.md).
         enableAuthelia = false;
         category = "Automatisation";
         title = "Kaneo";
-        doc = {
-          path = "kaneo.md";
-          anchor = "kaneo";
-        };
-        health.unit = "podman-kaneo.service";
       };
 
       notify.services = [

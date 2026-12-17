@@ -13,20 +13,7 @@ _: {
         # alert cannot see a metric that was never written.
         expectedResticMetrics = 2 * (lib.length (lib.attrNames config.backups.sources));
 
-        # Chaque règle pointe vers sa page `lab-doc` (clic ntfy) : l'URL est
-        # dérivée du nom, donc impossible d'ajouter une alerte sans runbook
-        # (cf. phase 5 de docs/lab-doc-plan.md). `docs-coverage` vérifie que
-        # toute règle sérialisée porte bien un `runbook_url` du bon préfixe.
-        labBase = "https://lab.${config.networking.hostName}.${config.constants.domain}";
         docsBase = "https://docs.${config.networking.hostName}.${config.constants.domain}";
-        withRunbook =
-          rule:
-          rule
-          // {
-            annotations = (rule.annotations or { }) // {
-              runbook_url = "${labBase}/alerts/${rule.alert}";
-            };
-          };
       in
       {
         services.prometheus.rules = [
@@ -34,7 +21,7 @@ _: {
             groups = [
               {
                 name = "homelab";
-                rules = map withRunbook [
+                rules = [
                   {
                     alert = "ServiceDown";
                     expr = "up == 0";
@@ -121,7 +108,7 @@ _: {
                     };
                   }
                   {
-                    # Resource-control tripwire (docs/resource-control-plan.md, C5).
+                    # Resource-control tripwire (~/Homelab/corpus/archive/resource-control-plan.md, C5).
                     # hyper has no cgroup limits at all: the kernel OOM killer is
                     # the only backstop and it does not distinguish Postgres from
                     # a restic job. Baseline measured over 7 days: exactly zero
@@ -133,7 +120,7 @@ _: {
                     labels.severity = "critical";
                     annotations = {
                       summary = "Kernel OOM killer fired on {{ $labels.instance }}";
-                      description = "The kernel killed at least one process for memory in the last 15 minutes. Nothing on this host protects critical services from the global OOM killer — identify the victim with `journalctl -k --grep oom` and see docs/resource-control-plan.md annexe A.";
+                      description = "The kernel killed at least one process for memory in the last 15 minutes. Nothing on this host protects critical services from the global OOM killer — identify the victim with `journalctl -k --grep oom` and see ~/Homelab/corpus/archive/resource-control-plan.md annexe A.";
                     };
                   }
                   {
@@ -165,7 +152,7 @@ _: {
                     labels.severity = "warning";
                     annotations = {
                       summary = "Sustained IO stalls on {{ $labels.instance }}";
-                      description = "Tasks have been stalling on IO for 30 minutes (PSI some/avg > 40%). Expected sources are the restic window and snapraid-sync; a plateau means one is not yielding. See docs/resource-control-plan.md C3.";
+                      description = "Tasks have been stalling on IO for 30 minutes (PSI some/avg > 40%). Expected sources are the restic window and snapraid-sync; a plateau means one is not yielding. See ~/Homelab/corpus/archive/resource-control-plan.md C3.";
                     };
                   }
                   {
@@ -271,7 +258,7 @@ _: {
                     # pending after 15 minutes means notifications are being
                     # held, i.e. a real failure may have gone unseen — which is
                     # exactly what happened on 2026-09-28 (cf-ddns, lost without
-                    # a trace, docs/notifications-plan.md §2.1).
+                    # a trace, ~/Homelab/corpus/archive/notifications-plan.md §2.1).
                     #
                     # This is deliberately routed through a *different* publisher
                     # (Prometheus -> Alertmanager -> alertmanager-ntfy) than the
@@ -318,7 +305,7 @@ _: {
                   # `node_hwmon_temp_celsius > 75` across every sensor was, on its
                   # own, 100 % of the Alertmanager notification volume: all 34
                   # messages in the 12-hour ntfy cache were TemperatureHigh. Two
-                  # independent defects (docs/notifications-plan.md §0.5):
+                  # independent defects (~/Homelab/corpus/archive/notifications-plan.md §0.5):
                   #
                   #  - PER SENSOR. coretemp exposes 9 series (package + cores);
                   #    each crossed and re-crossed 75 °C on its own, so one
@@ -638,7 +625,7 @@ _: {
                     labels.severity = "warning";
                     annotations = {
                       summary = "Routeur EdgeOS absent du tailnet";
-                      description = "hyper's tailscaled reports the `router` peer offline (router_tailscale_online=0). Le WebUI LAN peut rester joignable sur https://192.168.20.1 ou https://192.168.10.1 : vérifier tailscaled sur le routeur et l'expiration de clé. Runbook : ${docsBase}/edgerouter.html#depannage";
+                      description = "hyper's tailscaled reports the `router` peer offline (router_tailscale_online=0). Le WebUI LAN peut rester joignable sur https://192.168.20.1 ou https://192.168.10.1 : vérifier tailscaled sur le routeur et l'expiration de clé. Runbook : ${docsBase}/projects/nixos-config/edgerouter/#depannage";
                     };
                   }
                   {
@@ -714,7 +701,7 @@ _: {
                     labels.severity = "warning";
                     annotations = {
                       summary = "gmail-cleanup : mutations bloquées par la gate d'évaluation";
-                      description = "apply/purge sont refusés depuis plus de 6 h (évaluation absente, critère non tenu ou digest d'un modèle modifié). Le scan/classify continuent ; relancer `sample` puis `eval` sur la DB d'hyper et accepter le résultat, sinon la quarantaine s'accumule sans purge. Voir docs/gmail-cleanup-plan.md § 4.";
+                      description = "apply/purge sont refusés depuis plus de 6 h (évaluation absente, critère non tenu ou digest d'un modèle modifié). Le scan/classify continuent ; relancer `sample` puis `eval` sur la DB d'hyper et accepter le résultat, sinon la quarantaine s'accumule sans purge. Voir ~/Homelab/corpus/docs/projects/nixos-config/gmail-cleanup-plan.md § 4.";
                     };
                   }
                 ];

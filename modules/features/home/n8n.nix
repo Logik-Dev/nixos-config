@@ -12,7 +12,7 @@ _: {
       # Workflows versionnés : un `*.json` par workflow (nom de fichier = id,
       # clé d'idempotence de l'import), exportés par
       # `n8n export:workflow --backup` puis commités. Capture :
-      # docs/n8n-workflows-plan.md § 4.
+      # ~/Homelab/corpus/archive/n8n-workflows-plan.md § 4.
       workflowsDir = ./n8n/workflows;
 
       # Source de vérité de la publication (n8n 2.x : `publish:workflow --id`,
@@ -65,7 +65,7 @@ _: {
 
           # Clé de chiffrement des credentials : agenix, exposée via
           # LoadCredential (le module transforme les `*_FILE`). Indissociable
-          # de la base pour tout restore — cf. docs/n8n-workflows-plan.md § 6.
+          # de la base pour tout restore — cf. ~/Homelab/corpus/archive/n8n-workflows-plan.md § 6.
           N8N_ENCRYPTION_KEY_FILE = config.age.secrets."n8n-encryption-key".path;
 
           # La base vit dans les backups Postgres : borner l'historique.
@@ -112,13 +112,6 @@ _: {
         enableAuthelia = true;
         category = "Automatisation";
         icon = "di:n8n";
-        doc = {
-          path = "services.md";
-          anchor = "services-exposes";
-        };
-        health = {
-          unit = "n8n.service";
-        };
       };
 
       notify.services = [
@@ -128,7 +121,7 @@ _: {
 
       # Base Postgres de n8n. Décision (2026-10-02) : le tri/suppression des
       # mails ne passe PAS par n8n — `gmail-cleanup` (modules/features/mail/,
-      # docs/gmail-cleanup-plan.md) a remplacé l'étage initialement prévu ici ;
+      # ~/Homelab/corpus/docs/projects/nixos-config/gmail-cleanup-plan.md) a remplacé l'étage initialement prévu ici ;
       # la table `mail_meta` qui en restait est morte (à dropper). Depuis le
       # 2026-10-09 elle héberge le store n8n lui-même (DB_TYPE=postgresdb).
       # Connexion en peer via la socket Unix : le service tourne en DynamicUser

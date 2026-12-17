@@ -7,7 +7,7 @@ _: {
     # IOSchedulingPriority=7 that the nixpkgs snapraid module already sets and
     # that has therefore never done anything.
     #
-    # Measured motivation (docs/resource-control-plan.md §2.4): IO pressure
+    # Measured motivation (~/Homelab/corpus/archive/resource-control-plan.md §2.4): IO pressure
     # peaks at 51% over 7 days, in bursts at 02h (restic window) and 10h
     # (snapraid-sync, 340 GB read / 352 GB written). Memory pressure over the
     # same period peaked at 1.4% — IO is the contention that actually exists.

@@ -12,14 +12,14 @@
 # nftables-only and hyper runs the iptables backend. Flipping the host to
 # nftables *and* the FORWARD policy to drop would also take down Tailscale
 # subnet routing, netavark (immich) and the vpn netns veth until explicit rules
-# are written for each — a separate piece of work, see docs/security.md. This is
+# are written for each — a separate piece of work, see ~/Homelab/corpus/docs/projects/nixos-config/security.md. This is
 # the targeted half, and it is deliberately narrow.
 #
 # Scope, stated honestly:
 #   - covered: IoT -> LAN, IoT -> podman network, IoT -> the vpn netns veth.
 #   - NOT covered: IoT -> tailnet. The jump is appended, so ts-forward runs
 #     first and it accepts everything leaving via tailscale0. That path is
-#     governed by the Tailscale ACLs instead (docs/tailscale-acl.md, SEC-11).
+#     governed by the Tailscale ACLs instead (~/Homelab/corpus/docs/projects/nixos-config/tailscale-acl.md, SEC-11).
 #     Do not "fix" this by inserting the jump at position 1: netavark and
 #     tailscale both re-insert their own jumps at the head on restart, so the
 #     ordering would not hold anyway.

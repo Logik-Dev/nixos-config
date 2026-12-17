@@ -10,6 +10,7 @@ let
       audio
       common
       cross-seed
+      corpus-cli
       disableNetworkManager
       ddns
       docs
@@ -24,9 +25,6 @@ let
       io-scheduler
       kaneo
       kvm-intel
-      lab-actions
-      lab-doc
-      lab-facts
       logikdev
       blackbox
       alertmanager
@@ -58,8 +56,6 @@ let
       restoreDrill
       router-tailscale
       seedbox
-      semis
-      semis-cli
       slskd
       smartd
       syncthing
@@ -104,7 +100,7 @@ let
           owner = "logikdev";
           mode = "0400";
         };
-        age.secrets."github-semis-deploy-key" = {
+        age.secrets."github-corpus-deploy-key" = {
           owner = "logikdev";
           mode = "0400";
         };
@@ -131,21 +127,16 @@ let
               owner = "logikdev";
               mode = "0400";
             };
-        # Le clone d'hyper se met à jour tout seul (lab-doc lit docs/ par
-        # chemin). Fetch toutes les 10 min ; rebase seulement si la working
-        # copy est vide, pour ne pas concurrencer une session opencode.
+        # Le clone d'hyper se met à jour tout seul. Fetch toutes les 10 min ;
+        # rebase seulement si la working copy est vide, pour ne pas
+        # concurrencer une session opencode.
         homelab.repoSync.enable = true;
         homelab.repoSync.extraRepos = [
           {
-            name = "semis";
-            path = "/home/logikdev/Homelab/semis";
-          }
-          {
-            name = "semis_cli";
-            path = "/home/logikdev/Homelab/semis-cli";
+            name = "corpus";
+            path = "/home/logikdev/Homelab/corpus";
           }
         ];
-        homelab.semis.enable = true;
       }
       # Serveur OpenCode distant pour l'app iPhone. Le mot de passe vient du
       # secret agenix `opencode-server-password` (LoadCredential) ; Tailscale
@@ -162,7 +153,7 @@ let
       # gmail-cleanup : timers suspendus le 2026-11-02, le temps de le remplacer
       # par n8n. Les unités et le CLI restent définis (runs manuels et lecture
       # seule m4), mais aucun scan/purge automatique. Réactiver l'option suffit
-      # à reprendre — le runbook reste docs/gmail-cleanup-plan.md.
+      # à reprendre — le runbook reste ~/Homelab/corpus/docs/projects/nixos-config/gmail-cleanup-plan.md.
       { gmail-cleanup.timers.enable = false; }
       # AirVPN WireGuard for torrenting
       (

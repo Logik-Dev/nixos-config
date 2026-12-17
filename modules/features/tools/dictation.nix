@@ -12,7 +12,7 @@
   # presse-papier, lancer au login. Custom Words (mêmes termes que le hook,
   # pour que le modèle les entende mieux) : opencode, Claude Code, NixOS,
   # nix-darwin, home-manager, flake-parts, qBittorrent, pgBackRest, Lidarr,
-  # Navidrome, Traefik, Authelia, Tailscale, Syncthing, lab-doc, lab-facts,
+  # Navidrome, Traefik, Authelia, Tailscale, Syncthing, MkDocs,
   # homelab-tools, sonicmaster.
   flake.modules.homeManager.dictation =
     { pkgs, ... }:

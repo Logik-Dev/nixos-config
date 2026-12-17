@@ -51,24 +51,11 @@ Rekeyed outputs committed to `secrets/rekeyed/` for target hosts.
 
 ## Modules
 
-Feature modules live under `modules/features/<category>/<name>.nix`, host config under `modules/hosts/<hostname>/`. La plupart des modules **assignent directement** `flake.modules.<classe>.<nom> = { … }` (les autres déclarent `.imports` pour composer) ; auto-découverte par `import-tree`, aucun `default.nix` à maintenir. Détails : [docs/modules-pattern.md](docs/modules-pattern.md).
+Feature modules live under `modules/features/<category>/<name>.nix`, host config under `modules/hosts/<hostname>/`. La plupart des modules **assignent directement** `flake.modules.<classe>.<nom> = { … }` (les autres déclarent `.imports` pour composer) ; auto-découverte par `import-tree`, aucun `default.nix` à maintenir. Détails : [documentation du corpus](https://docs.hyper.logikdev.fr/projects/nixos-config/modules-pattern/).
 
 ## Documentation
 
-| Doc | Contenu |
-|---|---|
-| [docs/audit-2026-09.md](docs/audit-2026-09.md) | Audit complet + feuille de route (IDs P0/SEC/MON/BAK/CLN/FAC/ADD/DOC) |
-| [docs/security.md](docs/security.md) | Authelia, surface réseau, sudo, secrets, MQTT/ntfy, chiffrement |
-| [docs/networking.md](docs/networking.md) | Traefik, AdGuard, Tailscale, VPN, MQTT, UniFi, DDNS, ports |
-| [docs/backups.md](docs/backups.md) | Stratégie restic/pgBackRest, sources sauvegardées ou non |
-| [docs/restore-drill.md](docs/restore-drill.md) | Vérifications auto + procédures de restauration |
-| [docs/monitoring.md](docs/monitoring.md) | Prometheus/Grafana/Alertmanager, exporters, alertes |
-| [docs/services.md](docs/services.md) | Stack applicative : services, URLs, dépendances, GPU |
-| [docs/torrent-vpn.md](docs/torrent-vpn.md) | Stack torrent qBittorrent + AirVPN |
-| [docs/music-home.md](docs/music-home.md) | Musique/voix (Spotify Family, Alexa, Sonos, Music Assistant) |
-| [docs/tailscale-acl.md](docs/tailscale-acl.md) | ACL Tailscale (JSON + procédure) |
-| [docs/modules-pattern.md](docs/modules-pattern.md) | Pattern dendritic, factories |
-| [docs/add-host.md](docs/add-host.md) | Ajouter un hôte (facter, hostKeys, secrets) |
+La documentation du homelab vit dans le dépôt privé `Logik-Dev/corpus` (`~/Homelab/corpus`), rendue par MkDocs Material sur https://docs.hyper.logikdev.fr. Utiliser `corpus context --here` depuis ce dépôt pour obtenir le contexte et les références du projet `nixos-config`.
 
 ## VCS
 

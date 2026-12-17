@@ -10,7 +10,7 @@
       # `rev` DOIT être un sha de commit, jamais une branche : avec `rev = "main"`
       # le hash de contenu casse à chaque push amont, et tout le rebuild de m4
       # échoue en `hash mismatch` sur une dérivation fixed-output (vécu le
-      # 2026-12-13). Bumper rev + hash explicitement (cf. docs/opencode-skills.md).
+      # 2026-12-13). Bumper rev + hash explicitement (cf. ~/Homelab/corpus/docs/projects/nixos-config/opencode-skills.md).
       matt = pkgs.fetchFromGitHub {
         owner = "mattpocock";
         repo = "skills";

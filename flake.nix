@@ -59,9 +59,9 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # CLI du hub semis (dépôt public): installée comme un outil, sans secret.
-    semis = {
-      url = "github:Logik-Dev/semis-cli";
+    # CLI et serveur MCP du corpus (dépôt public), installés comme outil sans secret.
+    corpus-cli = {
+      url = "github:Logik-Dev/corpus-cli";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };

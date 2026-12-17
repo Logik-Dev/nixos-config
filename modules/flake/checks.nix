@@ -29,7 +29,7 @@
 
       # Les `.nu` ne sont pas compilés par le build : sans ce check, une faute
       # de syntaxe n'échouait qu'à l'exécution dans une unité systemd sur
-      # hyper (cf. `docs/nixvim-sur-m4-plan.md` §05). Le script de métriques
+      # hyper (cf. contexte corpus du projet). Le script de métriques
       # est en plus testé sur son contrat (golden `.prom`, échec restic → 0).
       nuCheck =
         pkgs.runCommand "nu-check"
@@ -109,7 +109,7 @@
       # démarrage par le preStart) : intégrité JSON (ids uniques, cibles des
       # `wires` existantes, `jsCode` compilable) + contrat du script de sync
       # (garde sans owner, import/publication, capture, échec d'import fatal)
-      # vérifié avec des stubs `n8n`/`psql`. Doc : docs/n8n-workflows-plan.md.
+      # vérifié avec des stubs `n8n`/`psql` (doc via corpus).
       # Tests Python du socle d'audit sécurité (validation, empreinte,
       # dédup, parseurs gitleaks/zizmor/osv).
       auditFindingsTests =
@@ -258,146 +258,11 @@
             touch $out
           '';
 
-      # --- docs-coverage ---------------------------------------------------
-      # La dérive devient une erreur de build (phase 3 de docs/lab-doc-plan.md).
-      # Pur eval : lit les configs hôtes et l'arbre docs/ (jamais un toplevel),
-      # et vit dans les deux systèmes (checks.x86_64-linux *et*
-      # checks.aarch64-darwin) car `nix flake check` sur m4 n'évalue que m4.
-      docsDir = ../../docs;
-      docsPrefix = toString docsDir;
-
-      mdFiles = lib.filter (lib.hasSuffix ".md") (lib.filesystem.listFilesRecursive docsDir);
-      mdRel = map (f: lib.removePrefix "${docsPrefix}/" (toString f)) mdFiles;
-      readDoc = rel: builtins.readFile (docsDir + "/${rel}");
-      docsTexts = lib.genAttrs mdRel readDoc;
-
-      stripAnchor = t: builtins.head (lib.splitString "#" t);
-
-      # `builtins.split` ne digère pas les échappements `]`/`(` en ERE :
-      # extraction par découpage sur `](`.
-      linkTargets =
-        text:
-        builtins.filter (t: t != "") (
-          map (chunk: builtins.head (lib.splitString ")" chunk)) (lib.tail (lib.splitString "](" text))
-        );
-
-      summaryTargets = map stripAnchor (linkTargets (readDoc "SUMMARY.md"));
-      summaryMissing = builtins.filter (t: !(builtins.pathExists (docsDir + "/${t}"))) summaryTargets;
-      summaryUnlisted = builtins.filter (
-        rel: rel != "SUMMARY.md" && !(lib.elem rel summaryTargets)
-      ) mdRel;
-
-      resolveLink =
-        from: target:
-        let
-          parts = lib.splitString "/" "${builtins.dirOf from}/${target}";
-          step =
-            acc: p:
-            if p == "" || p == "." then
-              acc
-            else if p == ".." then
-              (if acc == [ ] then [ ".." ] else lib.init acc)
-            else
-              acc ++ [ p ];
-        in
-        builtins.concatStringsSep "/" (lib.foldl' step [ ] parts);
-
-      relativeLinks =
-        text:
-        map stripAnchor (
-          builtins.filter (
-            t:
-            !(lib.hasPrefix "#" t)
-            && !(lib.hasPrefix "http://" t)
-            && !(lib.hasPrefix "https://" t)
-            && !(lib.hasPrefix "mailto:" t)
-          ) (linkTargets text)
-        );
-
-      brokenLinks = lib.concatMap (
-        rel:
-        map (t: "${rel} -> ${t}") (
-          builtins.filter (t: !(builtins.pathExists (docsDir + "/${resolveLink rel t}"))) (
-            relativeLinks docsTexts.${rel}
-          )
-        )
-      ) mdRel;
-
+      # --- config-coverage -------------------------------------------------
+      # Invariants de configuration NixOS (ports et descriptions d'options) :
+      # pur eval, sans dépendance à la documentation publiée.
       hyperConfig = inputs.self.nixosConfigurations.hyper.config;
       services = hyperConfig.traefik.services;
-
-      # Endgame du grep : chaque service déclare explicitement sa doc
-      # (`traefik.services.<x>.doc`), et le chemin + l'ancre `{#id}` doivent
-      # exister réellement dans docs/.
-      serviceNames = builtins.attrNames services;
-      servicesWithoutDoc = builtins.filter (k: services.${k}.doc == null) serviceNames;
-      servicesWithBadDoc = lib.concatMap (
-        k:
-        let
-          doc = services.${k}.doc;
-        in
-        if doc == null then
-          [ ]
-        else
-          lib.optional (
-            !(builtins.pathExists (docsDir + "/${doc.path}"))
-          ) "traefik.services.${k} : doc.path '${doc.path}' introuvable dans docs/"
-          ++ lib.optional (
-            builtins.pathExists (docsDir + "/${doc.path}")
-            && !(lib.hasInfix "{#${doc.anchor}}" (readDoc doc.path))
-          ) "traefik.services.${k} : ancre '{#${doc.anchor}}' absente de docs/${doc.path}"
-      ) serviceNames;
-
-      # Phase 4 : chaque service déclare l'unité qui le porte, et l'unité
-      # doit exister dans le système (les faits la portent pour lab-doc).
-      servicesWithoutHealth = builtins.filter (k: services.${k}.health == null) serviceNames;
-      servicesWithBadHealth = lib.concatMap (
-        k:
-        let
-          health = services.${k}.health;
-        in
-        if health == null then
-          [ ]
-        else
-          lib.optional (
-            !(lib.hasAttr (lib.removeSuffix ".service" health.unit) hyperConfig.systemd.services)
-          ) "traefik.services.${k} : health.unit '${health.unit}' ne correspond à aucune unité systemd"
-      ) serviceNames;
-
-      # Phase 6 : `lab.actions` est le pouvoir de l'UI lab-doc. Le check
-      # garantit que chaque entrée pointe une unité réelle et démarrable
-      # manuellement — ni unité inexistante, ni unité que systemd refuse de
-      # démarrer (`RefuseManualStart`), sur laquelle l'UI ne pourrait rien.
-      labActions = hyperConfig.lab.actions;
-      actionGaps = lib.concatMap (
-        name:
-        let
-          action = labActions.${name};
-          serviceName = lib.removeSuffix ".service" action.unit;
-          isService = lib.hasSuffix ".service" action.unit;
-          hasService = lib.hasAttr serviceName hyperConfig.systemd.services;
-          refusesManualStart =
-            lib.attrByPath [ serviceName "unitConfig" "RefuseManualStart" ] false hyperConfig.systemd.services
-            || lib.attrByPath [
-              serviceName
-              "serviceConfig"
-              "RefuseManualStart"
-            ] false hyperConfig.systemd.services;
-        in
-        lib.optional (
-          builtins.match "[A-Za-z0-9_-]+" name == null
-        ) "lab.actions.${name} : nom invalide (attendu [A-Za-z0-9_-]+)"
-        ++ lib.optional (
-          !isService
-        ) "lab.actions.${name} : l'unité '${action.unit}' doit être un service (suffixe .service)"
-        ++ lib.optional (
-          isService && !hasService
-        ) "lab.actions.${name} : unité '${action.unit}' absente de config.systemd.services"
-        ++ lib.optional (
-          action.description == ""
-        ) "lab.actions.${name} : description vide (affichée dans l'UI)"
-        ++ lib.optional refusesManualStart "lab.actions.${name} : '${action.unit}' porte RefuseManualStart (démarrage manuel refusé)"
-      ) (builtins.attrNames labActions);
 
       servicePorts = builtins.filter (x: x.port != null) (
         lib.mapAttrsToList (k: v: {
@@ -412,14 +277,13 @@
         lib.filterAttrs (_: names: lib.length names > 1) portsToNames
       );
 
-      # Registre des ports réservés (documentation-plan + glance/grafana) :
-      # tout changement doit être conscient.
+      # Registre des ports réservés (glance/grafana/docs) : tout changement
+      # doit être conscient.
       reservedPorts = {
-        dns = 3000; # mdBook local m4
+        dns = 3000;
         grafana = 3002;
         home = 3004; # glance
-        docs = 3005; # mdBook hyper
-        lab = 3010; # lab-doc (phase 2)
+        docs = 3005; # MkDocs hyper
       };
       reservedPortGaps =
         lib.concatMap (
@@ -445,28 +309,6 @@
           ) services
         );
 
-      # L'inventaire des secrets est désormais **dérivé** (page /secrets de
-      # lab-doc : chemin, owner, mode, consommateurs, rekey) : la règle
-      # « mentionné dans docs/ » de la phase 3 n'a plus d'objet (même bascule
-      # que le `doc` explicite pour les services).
-
-      parsedRules = lib.concatMap (
-        chunk:
-        let
-          doc = builtins.fromJSON chunk;
-        in
-        lib.concatMap (g: g.rules or [ ]) (doc.groups or [ ])
-      ) hyperConfig.services.prometheus.rules;
-      # Chaque règle doit porter le runbook lab-doc dérivé de son nom
-      # (`prometheus-alerts.nix` le pose automatiquement ; ce check attrape
-      # une règle ajoutée hors de ce chemin).
-      labAlertsBase = "https://lab.${hyperConfig.networking.hostName}.${hyperConfig.constants.domain}/alerts/";
-      rulesWithoutRunbook = lib.unique (
-        map (r: r.alert) (
-          builtins.filter (r: !(lib.hasPrefix labAlertsBase (r.annotations.runbook_url or ""))) parsedRules
-        )
-      );
-
       optionNamespaces = [
         "traefik"
         "musique"
@@ -474,7 +316,6 @@
         "backups"
         "notify"
         "vpn"
-        "lab"
       ];
       walkOptions =
         path: v:
@@ -488,63 +329,25 @@
         ns: walkOptions [ ns ] inputs.self.nixosConfigurations.hyper.options.${ns}
       ) optionNamespaces;
 
-      docsGaps = {
-        summary =
-          map (t: "SUMMARY.md référence un fichier absent : ${t}") summaryMissing
-          ++ map (r: "fichier absent du SUMMARY.md : docs/${r}") summaryUnlisted;
-        links = map (l: "lien cassé : ${l}") brokenLinks;
-        services =
-          map (s: "traefik.services.${s} sans doc (option doc absente)") servicesWithoutDoc
-          ++ servicesWithBadDoc
-          ++ map (s: "traefik.services.${s} sans health.unit") servicesWithoutHealth
-          ++ servicesWithBadHealth;
-        ports = map (p: "port dupliqué : ${p}") duplicatePorts ++ reservedPortGaps;
-        options = map (o: "option maison sans description : ${o}") emptyOptionDescriptions;
-        runbooks = map (a: "règle Prometheus sans runbook lab-doc : ${a}") rulesWithoutRunbook;
-        actions = actionGaps;
-      };
+      configGapLines =
+        map (p: "port dupliqué : ${p}") duplicatePorts
+        ++ reservedPortGaps
+        ++ map (o: "option maison sans description : ${o}") emptyOptionDescriptions;
 
-      strictCategories = [
-        "summary"
-        "links"
-        "services"
-        "ports"
-        "options"
-        "runbooks"
-        "actions"
-      ];
-      warnCategories = [ ];
-      mkGapLines = cats: lib.concatMap (c: map (g: "[${c}] ${g}") docsGaps.${c}) cats;
-      strictGaps = mkGapLines strictCategories;
-      warnGaps = mkGapLines warnCategories;
-
-      docsCoverage =
-        pkgs.runCommand "docs-coverage"
+      configCoverage =
+        pkgs.runCommand "config-coverage"
           {
-            passAsFile = [
-              "strictGapLines"
-              "warnGapLines"
-            ];
-            strictGapLines = lib.concatStringsSep "\n" strictGaps;
-            warnGapLines = lib.concatStringsSep "\n" warnGaps;
+            passAsFile = [ "gapLines" ];
+            gapLines = lib.concatStringsSep "\n" configGapLines;
           }
           ''
-            {
-              echo "docs-coverage — ${toString (lib.length strictGaps)} écart(s) bloquant(s), ${toString (lib.length warnGaps)} avertissement(s) connu(s)"
-              echo
-              echo "== Bloquants"
-              cat "$strictGapLinesPath"
-              echo
-              echo "== Avertissements (mode permissif, cf. docs/lab-doc-plan.md phase 3)"
-              cat "$warnGapLinesPath"
-            } | tee $out
-            if [ -s "$strictGapLinesPath" ]; then
-              echo "docs-coverage: écart(s) bloquant(s) — la doc dérive du config" >&2
+            echo "config-coverage — ${toString (lib.length configGapLines)} écart(s) bloquant(s)"
+            cat "$gapLinesPath"
+            if [ -s "$gapLinesPath" ]; then
+              echo "config-coverage: écart(s) bloquant(s) — invariant de configuration cassé" >&2
               exit 1
             fi
-            if [ -s "$warnGapLinesPath" ]; then
-              echo "docs-coverage: avertissements ci-dessus (non bloquants pour l'instant)" >&2
-            fi
+            touch $out
           '';
     in
     {
@@ -556,7 +359,7 @@
           restic-metrics-golden = resticMetricsGoldenCheck;
           audit-findings-tests = auditFindingsTests;
           n8n-workflows = n8nWorkflowsCheck;
-          docs-coverage = docsCoverage;
+          config-coverage = configCoverage;
         };
     };
 }

@@ -1,4 +1,4 @@
-# Home Assistant natif — voir docs/home-assistant-nix-plan.md.
+# Home Assistant natif — voir ~/Homelab/corpus/archive/home-assistant-nix-plan.md.
 #
 # Décision du 2026-09-29 : on **repart de zéro**. Rien de ce que porte la VM
 # HAOS n'est jugé essentiel, donc aucun `/config` n'est repris — ni `.storage`,
@@ -140,20 +140,13 @@
 
       # Nom d'hôte distinct de `hass`, qui reste sur la VM. Pas d'Authelia :
       # HA a son authentification propre, comme les autres clients natifs
-      # (docs/security.md § Services hors Authelia).
+      # (~/Homelab/corpus/docs/projects/nixos-config/security.md § Services hors Authelia).
       traefik.services.ha = {
         port = 8123;
         host = "127.0.0.1";
         category = "Maison";
         icon = "di:home-assistant";
         title = "Home Assistant (natif)";
-        doc = {
-          path = "home-assistant-nix-plan.md";
-          anchor = "ha";
-        };
-        health = {
-          unit = "home-assistant.service";
-        };
       };
 
       # Le module nixpkgs ne crée pas les fichiers que l'UI écrit, et un

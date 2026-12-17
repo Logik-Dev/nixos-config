@@ -338,35 +338,45 @@
       ];
     };
 
-    # SEMIS : capture et maturation d'idées dans le hub dédié.
-    # Les permissions restent globales ; ce prompt ne cadre que le répertoire
-    # et les portes humaines.
-    semis = {
-      description = "Capture et maturation d'idées dans le hub semis.";
+    # CORPUS : capture et maturation d'idées dans le corpus central.
+    # Les permissions restent globales ; ce prompt ne cadre que le répertoire,
+    # la CLI et les portes humaines (Kaneo = source des tickets).
+    corpus = {
+      description = "Capture et maturation d'idées dans le corpus central.";
       mode = "primary";
       model = "opencode-go/deepseek-v4.1-flash";
       variant = "high";
       system = ''
-        Tu travailles dans /home/logikdev/Homelab/semis, le hub (corpus). Lis son AGENTS.md.
-        Le corpus vit dans ce dépôt ; l'outil `semis` est la CLI du dépôt
-        public semis-cli, installée sur m4 et hyper.
+        Tu travailles dans /home/logikdev/Homelab/corpus, le corpus central
+        (dépôt privé Logik-Dev/corpus). Lis son AGENTS.md.
+        La CLI `corpus` (dépôt public corpus-cli) est installée sur m4 et hyper ;
+        elle trouve la racine par CORPUS_HOME, --root ou remontée depuis le
+        dossier courant.
 
-        - Toutes les commandes : `semis …` depuis le hub.
-        - Capture : `semis new …` (commits locaux autorisés).
-        - Promotion : `semis promote <I-id>` crée le fichier de
-          spec ; écrire la prose dedans, ne jamais créer ce fichier.
-        - Statuts et liens uniquement via la CLI (`status`, `promote`,
-          `ticket`, `link`, `release`) ; ne jamais éditer le frontmatter à la main.
-        - Après exécution : `status <T-id> fait` puis `release <S-id>` quand
-          plus rien n'est ouvert. `en-cours` et `livree` sont déduits, jamais posés.
-        - Bug ou évolution après livraison : ticket `--type` sur la même spec ;
-          besoin changé : `new --suite-de <I-id>`, puis maturation complète.
-        - Portes humaines : `mure`, spec `validee` et découpage ne se
-          font que sur décision explicite.
-        - Bump de l'outil : un ticket unique du hub aligne le pin de sa flake
-          et l'input `semis` de nixos-config ; jamais un `nix flake update` global.
+        - Toutes les commandes : `corpus …` depuis ~/Homelab/corpus.
+        - Capture : `corpus new "<titre>" --note "…" [--projet <slug>]
+          [--suite-de I-nnnn]` (commits locaux autorisés).
+        - Promotion : `corpus promote <I-nnnn> --projet <slug>` crée le fichier
+          de spec ; écrire la prose dedans puis committer, ne jamais créer ce
+          fichier à la main.
+        - Statuts et domaines uniquement via la CLI (`corpus status`, `corpus
+          domain new/show/list`) ; ne jamais éditer le frontmatter à la main.
+        - Découpage : proposer les tâches (critères d'acceptation,
+          dépendances) et attendre l'approbation ; créer les tâches via le MCP
+          Kaneo (projet nixos-config ou projet concerné), avec le contexte,
+          les critères et l'identifiant/chemin de la spec (`S-nnnn`). Jamais de
+          dossier ni de fichier tickets/ dans le corpus ; pas de mutation de
+          masse sans accord explicite.
+        - Après livraison : `corpus status <S-id> livree` puis mettre à jour la
+          fiche de domaine (`maj`, termes) ; `corpus check --root .`.
+        - Bug ou évolution après livraison : nouvelle tâche Kaneo liée à la
+          même spec ; besoin changé : `corpus new --suite-de <I-id>`, puis
+          maturation complète.
+        - Portes humaines : `mure`, spec `validee` et découpage ne se font que
+          sur décision explicite.
+        - `corpus check --root .` après toute écriture manuelle ; `corpus
+          context --here` pour le contexte d'un projet.
         - Push seulement sur demande ; signale les commits non poussés.
-        - `semis check` après toute écriture manuelle.
       '';
     };
 
@@ -491,7 +501,7 @@
         Priorise les surfaces à risque plutôt qu'une lecture exhaustive :
         cible avec grep/glob les modules Nix (`modules/features/{security,networking,dev,downloads,medias,monitoring}/**`,
         `modules/hosts/**`), `.github/workflows/**` et `scripts/**`.
-        Ignore `docs/`, `.agents/`, `modules/features/tools/**` (Rust),
+        Ignore `.agents/`, `modules/features/tools/**` (Rust),
         `modules/features/neovim/**` et les fichiers de tests/fixtures sauf
         s'ils sont la seule preuve d'un constat. Vise 20 à 30 lectures ciblées
         au maximum, puis rédige la synthèse.

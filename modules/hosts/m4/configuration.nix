@@ -6,13 +6,12 @@ let
   flake.modules.darwin.m4 = {
     imports = with inputs.self.modules.darwin; [
       common
+      corpus-cli
       gmail-cleanup
       hetznerStoragebox
-      lab-facts
       logikdev
       neovim-full
       ollama
-      semis-cli
       tailscale
     ];
 
