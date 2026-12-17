@@ -1,47 +1,46 @@
 ---
-name: Domaines (DDD léger)
+name: Domains (lightweight DDD)
 description: Use when starting or coding an application or a feature, or planning one - read and maintain the domain vocabulary in ~/Homelab/corpus/projects/<projet>/domains before writing code
 ---
 
-# Domaines — DDD léger
+# Domains — lightweight DDD
 
-Le vocabulaire fait autorité **dans le corpus**, pas dans le dépôt applicatif :
-`~/Homelab/corpus/projects/<projet>/domains/<app>.md` (clones m4 et hyper).
-Source unique : ne jamais en copier une version dans le code.
+The vocabulary is authoritative **in the corpus**, not in the application repo:
+`~/Homelab/corpus/projects/<projet>/domains/<app>.md` (clones on m4 and hyper).
+Single source: never copy a version of it into code.
 
-## Quand
+## When
 
-Toute tâche qui touche le comportement d'une application (nouveau projet,
-fonctionnalité, correction d'une règle métier). Pas pour un changement
-purement mécanique (format, bump, doc).
+Any task that touches an application's behavior (new project, feature, fix to a
+business rule). Not for a purely mechanical change (formatting, bump, docs).
 
-## Avant d'écrire du code
+## Before writing code
 
-1. Identifier l'application (`corpus`, `homelab-tools`, `nixos-config`, …) et
-   lire sa fiche : `corpus domain show <app>` depuis `~/Homelab/corpus` (ou
-   `corpus domain list` pour l'index).
-2. Si la tâche vient d'une spec ou d'une tâche Kaneo, lire aussi le `## Domaine`
-   de sa spec : le vocabulaire de la tâche doit être celui de la fiche.
-3. Si la fiche n'existe pas, ne pas improviser : la créer pendant la
-   conception (`corpus domain new <app> --projet <projet>`), remplir les termes
-   avec l'humain, puis seulement proposer le code.
+1. Identify the application (`corpus`, `homelab-tools`, `nixos-config`, …) and
+   read its sheet: `corpus domain show <app>` from `~/Homelab/corpus` (or
+   `corpus domain list` for the index).
+2. If the task comes from a spec or a Kaneo task, also read the `## Domaine`
+   of its spec: the task's vocabulary must match the sheet's.
+3. If the sheet does not exist, do not improvise: create it during design
+   (`corpus domain new <app> --projet <projet>`), fill in the terms with the
+   human, then only propose code.
 
-## Pendant
+## During
 
-- Types, fonctions, modules, commandes et tests prennent leurs noms dans le
-  glossaire. Un synonyme est interdit : le terme du glossaire, ou une mise à
-  jour du glossaire décidée avec l'humain.
-- Un module par contexte délimité ; un contexte ne manipule pas les termes
-  d'un autre sans passer par son interface.
-- Chaque invariant a le test qui le fige, nommé d'après la règle de la fiche.
+- Types, functions, modules, commands and tests take their names from the
+  glossary. A synonym is forbidden: the glossary term, or an update to the
+  glossary decided with the human.
+- One module per bounded context; a context does not manipulate another
+  context's terms without going through its interface.
+- Every invariant has the test that pins it, named after the sheet's rule.
 
-## Après
+## After
 
-- Mettre la fiche à jour dans le même travail : `maj`, termes ajoutés ou
-  redéfinis ; commit dans le corpus (`~/Homelab/corpus`), `corpus check` vert.
-- Signaler dans le compte rendu les changements de vocabulaire.
+- Update the sheet in the same work: `maj`, added or redefined terms; commit in
+  the corpus (`~/Homelab/corpus`), `corpus check` green.
+- Report vocabulary changes in the summary.
 
-## Non-objectifs
+## Non-goals
 
-Agrégats, événements, repositories, couches : seulement si le domaine les
-justifie. Pas de détection automatique de dérive code ↔ glossaire.
+Aggregates, events, repositories, layers: only if the domain justifies them. No
+automatic code ↔ glossary drift detection.

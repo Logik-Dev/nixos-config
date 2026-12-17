@@ -1,23 +1,24 @@
 ---
-name: Capturer et mûrir des idées dans le corpus
+name: Capture and mature ideas in the corpus
 description: Use when capturing an idea, maturing an idea, promoting it to a spec, splitting a spec into Kaneo tickets, or asking where an idea stands - works in the corpus hub with the corpus CLI and Kaneo MCP
 ---
 
-# Corpus — idées, specs et tickets Kaneo
+# Corpus — ideas, specs and Kaneo tickets
 
-Le **corpus** vit dans `~/Homelab/corpus` (dépôt privé `Logik-Dev/corpus`,
-clones m4 et hyper). C'est un dépôt de fiches Markdown, sans code exécutable.
-S'il manque, s'arrêter et le dire ; ne pas recréer de structure ailleurs.
+The **corpus** lives in `~/Homelab/corpus` (private repo `Logik-Dev/corpus`,
+clones on m4 and hyper). It is a repository of Markdown sheets, with no
+executable code. If it is missing, stop and say so; do not recreate a structure
+elsewhere.
 
-La CLI `corpus` (dépôt public `corpus-cli`) est installée sur m4 et hyper.
-Elle trouve la racine par `CORPUS_HOME`, `--root`, ou en remontant depuis le
-dossier courant ; les commandes ci-dessous se lancent depuis `~/Homelab/corpus`.
-**Kaneo est la seule source de vérité des tickets** : aucun dossier ni fichier
-`tickets/` dans le corpus.
+The `corpus` CLI (public repo `corpus-cli`) is installed on m4 and hyper.
+It finds the root via `CORPUS_HOME`, `--root`, or by walking up from the current
+directory; the commands below are run from `~/Homelab/corpus`.
+**Kaneo is the single source of truth for tickets**: no `tickets/` directory or
+file in the corpus.
 
 ## Capture
 
-Quand l'utilisateur dit « note une idée : … » :
+When the user says "note an idea: …":
 
 ```bash
 cd ~/Homelab/corpus
@@ -25,29 +26,28 @@ corpus new "<titre court>" --note "<phrase verbatim>" \
   [--projet <slug>] [--tag <tag>] [--suite-de I-nnnn]
 ```
 
-Aucune question, aucun tri. La CLI écrit et committe localement `I-nnnn` et
-affiche `I-nnnn<TAB>chemin`. Pour un besoin qui change de sens, utiliser
-`--suite-de I-nnnn` (nouvelle idée liée à l'ancienne).
+No questions, no triage. The CLI writes and commits `I-nnnn` locally and
+prints `I-nnnn<TAB>path`. For a need that changes meaning, use
+`--suite-de I-nnnn` (new idea linked to the old one).
 
 ## Maturation
 
-« on travaille l'idée I-0012 » : lire `corpus show I-0012`, mener une passe de
-questions (skill `brainstorming`), ajouter une section `## <date> — maturation`
-au journal, mettre à jour les questions ouvertes et committer. Le statut
-`mure` seulement sur décision explicite :
+"let's work on idea I-0012": read `corpus show I-0012`, run a question pass
+(skill `brainstorming`), add a `## <date> — maturation` section to the log,
+update the open questions and commit. Status `mure` only on explicit decision:
 
 ```bash
 corpus status I-0012 mure
 ```
 
-La passe couvre aussi le vocabulaire du domaine (termes, voisins, frontières,
-invariants) : brouillon sous `## Domaine` de la future spec, puis fiche
+The pass also covers the domain vocabulary (terms, neighbors, boundaries,
+invariants): draft under `## Domaine` of the future spec, then the sheet
 `projects/<projet>/domains/<app>.md` (skill `ddd`).
 
 ## Promotion
 
-« fais la spec » : dérouler `brainstorming` (approches → doc → approbation).
-**`corpus promote` crée le fichier — ne jamais le créer à la main** :
+"make the spec": run `brainstorming` (approaches → doc → approval).
+**`corpus promote` creates the file — never create it by hand**:
 
 ```bash
 corpus promote I-0012 --projet nixos-config
@@ -56,38 +56,38 @@ git add projects/nixos-config/specs/<fichier>.md && git commit -m "spec(S-nnnn):
 corpus status S-nnnn validee   # seulement après approbation
 ```
 
-À la validation, matérialiser le vocabulaire : `corpus domain new <app> --projet
-<slug>` si la fiche n'existe pas, y déplacer le brouillon `## Domaine`, lier la
-spec (`domaines` dans le frontmatter), laisser le lien dans la spec. La fiche
-fait ensuite autorité (skill `ddd`).
+At validation, materialize the vocabulary: `corpus domain new <app> --projet
+<slug>` if the sheet does not exist, move the `## Domaine` draft there, link the
+spec (`domaines` in the frontmatter), leave the link in the spec. The sheet then
+becomes authoritative (skill `ddd`).
 
-## Découpage et exécution (Kaneo)
+## Splitting and execution (Kaneo)
 
-« découpe » : proposer les tâches (titre, critère d'acceptation, dépendances),
-attendre l'approbation, puis **créer les tâches dans Kaneo via le MCP Kaneo**
-(projet `nixos-config` ou projet concerné). Chaque description contient le
-contexte, les critères d'acceptation et l'identifiant/chemin de la spec
-(`projects/<projet>/specs/<fichier>.md` ou `S-nnnn`). Ne jamais créer de fichier
-de ticket dans le corpus. **Pas de mutation de masse sans accord explicite** ;
-les suppressions Kaneo restent en permission `ask`.
+"split": propose the tasks (title, acceptance criterion, dependencies),
+wait for approval, then **create the tasks in Kaneo via the Kaneo MCP**
+(`nixos-config` project or the relevant project). Each description contains the
+context, acceptance criteria and the spec identifier/path
+(`projects/<projet>/specs/<fichier>.md` or `S-nnnn`). Never create a ticket file
+in the corpus. **No bulk mutation without explicit agreement**;
+Kaneo deletions remain under `ask` permission.
 
-Après la livraison :
+After delivery:
 
-- `corpus status <S-id> livree` (les statuts passent par la CLI, jamais par une
-  édition manuelle du frontmatter) ;
-- mettre à jour la fiche de domaine dans le même travail (`maj` et termes) ;
-- un **bug** ou une **évolution** constatés → nouvelle tâche Kaneo liée à la
-  même spec, jamais une nouvelle spec ;
-- un **besoin qui change de sens** → `corpus new "<titre>" --suite-de I-nnnn`,
-  puis maturation complète ; l'ancienne spec reste livrée, jamais réécrite.
+- `corpus status <S-id> livree` (statuses go through the CLI, never through a
+  manual frontmatter edit);
+- update the domain sheet in the same work (`maj` and terms);
+- a **bug** or an **evolution** observed → new Kaneo task linked to the same
+  spec, never a new spec;
+- a **need that changes meaning** → `corpus new "<titre>" --suite-de I-nnnn`,
+  then full maturation; the old spec stays delivered, never rewritten.
 
-## Règles
+## Rules
 
-- Ne jamais éditer `statut`, `spec`, `idee`, `domaines`, `maj` ni le frontmatter
-  à la main : utiliser `corpus status`, `corpus promote`, `corpus domain …`.
-- Les commandes mutantes exigent une working copy propre : committer le travail
-  en cours avant (ou `--allow-dirty` en connaissance de cause).
-- `corpus check --root .` après toute écriture manuelle ; `corpus context --here`
-  pour le contexte d'un projet.
-- **Push seulement sur demande explicite** ; signaler les commits locaux non
-  poussés en fin de session.
+- Never edit `statut`, `spec`, `idee`, `domaines`, `maj` or the frontmatter
+  by hand: use `corpus status`, `corpus promote`, `corpus domain …`.
+- Mutating commands require a clean working copy: commit work in progress
+  first (or `--allow-dirty` knowingly).
+- `corpus check --root .` after any manual write; `corpus context --here`
+  for a project's context.
+- **Push only on explicit request**; report unpushed local commits at the end
+  of the session.
