@@ -64,6 +64,5 @@
       url = "github:Logik-Dev/corpus-cli";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Hub semis retiré : le corpus centralisé et sa CLI remplacent l'ancien hub.
   };
 }

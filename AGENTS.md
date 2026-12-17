@@ -4,7 +4,7 @@
 
 - Dépôt NixOS/nix-darwin du homelab (flake-parts + import-tree, pattern dendritic) : `hyper` (x86_64-linux, prod), `sonicmaster` (x86_64-linux, media), `m4` (aarch64-darwin, laptop).
 - Le savoir et la documentation vivent dans `~/Homelab/corpus` (dépôt privé `Logik-Dev/corpus`, site MkDocs `docs.hyper.logikdev.fr`). Avant une tâche : `corpus context --here` (ou MCP `corpus`). Idées/specs/domaines via `corpus` ; tickets via Kaneo (MCP `kaneo`), jamais de fichiers `tickets/`.
-- Skills maison dans `modules/features/dev/skills/` + Superpowers 7.1.0 : charger la skill adaptée (`homelab-deploy`, `systemd-forensics`, `nix-module-change`, `git-sync`, `ddd`, etc.). Les plans sont hors `docs/`.
+- Skills maison dans `modules/features/dev/skills/` + Superpowers 7.1.0 : charger la skill adaptée (`homelab-deploy`, `systemd-forensics`, `nix-module-change`, `git-sync`, `ddd`, etc.). Les plans sont hors de la documentation publiée (`.agents/` ou corpus).
 
 ## Commandes
 
