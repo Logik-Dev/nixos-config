@@ -41,6 +41,14 @@ let
             identitiesOnly = true;
             StrictHostKeyChecking = "accept-new";
           };
+          # Deploy key repo-scoped du corpus (lecture seule pour repo-sync).
+          programs.ssh.settings."github-corpus" = {
+            hostname = "github.com";
+            user = "git";
+            identityFile = "/run/agenix/github-corpus-deploy-key";
+            identitiesOnly = true;
+            StrictHostKeyChecking = "accept-new";
+          };
           programs.git.settings.url."git@github-nixos:Logik-Dev/nixos-config".insteadOf =
             "git@github.com:Logik-Dev/nixos-config";
         }

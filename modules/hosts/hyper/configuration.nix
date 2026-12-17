@@ -108,6 +108,10 @@ let
           owner = "logikdev";
           mode = "0400";
         };
+        age.secrets."github-corpus-deploy-key" = {
+          owner = "logikdev";
+          mode = "0400";
+        };
         # PAT admin fine-grained : réservé à l'enregistrement des runners
         # self-hosted et au wizard de bootstrap (jamais exposé aux shells ni
         # aux agents). Owner root : seuls les ExecStartPre root des runners
@@ -136,6 +140,10 @@ let
         # copy est vide, pour ne pas concurrencer une session opencode.
         homelab.repoSync.enable = true;
         homelab.repoSync.extraRepos = [
+          {
+            name = "corpus";
+            path = "/home/logikdev/Homelab/corpus";
+          }
           {
             name = "semis";
             path = "/home/logikdev/Homelab/semis";
