@@ -66,7 +66,7 @@ leave the link in the spec. The sheet then becomes authoritative (skill
   spec in `domaines`, bump `maj`, update terms), then run
   `corpus check --root .`.
 - Mutating commands require a clean working copy: commit work in progress
-  first (or `--allow-dirty` knowingly).
+  first; `corpus status` and `corpus promote` reject `--allow-dirty`.
 - Run `corpus check --root .` after any manual write; `corpus context --here`
   for a project's context.
 - Push only on explicit request; report unpushed commits at the end.

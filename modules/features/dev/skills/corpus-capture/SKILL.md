@@ -15,6 +15,9 @@ Run every command from the corpus directory:
 cd ~/Homelab/corpus && …
 ```
 
+The corpus working copy must be clean: if `git status --short` is non-empty
+before capture, report the dirt and stop — never commit unrelated changes.
+
 ## Capture
 
 From the user's sentence, draft:
@@ -36,9 +39,6 @@ The CLI writes and commits `I-nnnn` locally and prints `I-nnnn<TAB>path`.
 Report the id and path.
 
 ## Publish
-
-The corpus working copy must be clean: if `git status --short` is non-empty
-before capture, report the dirt and stop — never commit unrelated changes.
 
 After `corpus new`, push:
 

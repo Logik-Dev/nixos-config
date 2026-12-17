@@ -50,5 +50,5 @@ the context, acceptance criteria and the spec identifier/path
   spec in `domaines`, bump `maj`, update terms), then run
   `corpus check --root .`.
 - Mutating commands require a clean working copy: commit work in progress
-  first (or `--allow-dirty` knowingly).
+  first; `corpus status` rejects `--allow-dirty`.
 - Push only on explicit request; report unpushed commits at the end.
