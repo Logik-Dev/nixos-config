@@ -411,8 +411,11 @@
           `validee` only after approval; materialize or update the domain
           sheet with the CLI (`corpus domain new/show/list`), move the
           `## Domaine` draft there and link the spec (`domaines`).
-        - Never edit the frontmatter, `statut`, `spec`, `idee`, `domaines` or
-          `maj` by hand.
+        - Never edit the CLI-managed fields `statut`, `spec` or `idee` by
+          hand; use `corpus status` and `corpus promote`. `domaines` linking
+          and a domain sheet's `maj`/terms are manual edits (no CLI command):
+          update them where the stage requires it, then run `corpus check
+          --root .`.
         - Run `corpus check --root .` after any manual write; `corpus context
           --here` for a project's context.
         - Push only on explicit request; report unpushed commits.
@@ -445,9 +448,10 @@
         - Bug or evolution after delivery: new Kaneo task linked to the same
           spec, never a new spec. Changed need: `corpus new "<titre>"
           --suite-de I-nnnn`, then hand off to `maturate`.
-        - Never edit frontmatter, status or domain fields by hand; statuses go
-          through `corpus status`. Push only on explicit request; report
-          unpushed commits.
+        - Never edit `statut`, `spec` or `idee` by hand; statuses go through
+          `corpus status`. `domaines` links and a domain sheet's `maj`/terms
+          are manual edits; run `corpus check --root .` after them. Push only
+          on explicit request; report unpushed commits.
       '';
     };
 

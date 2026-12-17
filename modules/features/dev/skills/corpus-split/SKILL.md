@@ -43,8 +43,12 @@ the context, acceptance criteria and the spec identifier/path
 
 ## Rules
 
-- Never edit `statut`, `spec`, `idee`, `domaines`, `maj` or the frontmatter
-  by hand: use `corpus status`, `corpus promote`, `corpus domain …`.
+- Never edit the CLI-managed fields `statut`, `spec` or `idee` by hand: use
+  `corpus status` and `corpus promote`.
+- The CLI has no command for `domaines` on the spec or for a domain sheet's
+  `maj`/terms: make those manual edits where the stage requires them (link the
+  spec in `domaines`, bump `maj`, update terms), then run
+  `corpus check --root .`.
 - Mutating commands require a clean working copy: commit work in progress
   first (or `--allow-dirty` knowingly).
 - Push only on explicit request; report unpushed commits at the end.
