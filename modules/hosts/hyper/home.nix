@@ -33,7 +33,8 @@ let
             # tourne sans TTY.
             StrictHostKeyChecking = "accept-new";
           };
-          # Deploy key repo-scoped du corpus (lecture seule pour repo-sync).
+          # Deploy key repo-scoped du corpus (écriture : repo-sync + pushes
+          # des agents depuis hyper/iPhone via l'alias `github-corpus`).
           programs.ssh.settings."github-corpus" = {
             hostname = "github.com";
             user = "git";
