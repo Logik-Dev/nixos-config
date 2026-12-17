@@ -56,7 +56,9 @@ def parse_gitleaks(report):
                 "category": "secrets",
                 "severity": "high",
                 "confidence": "high",
-                "title": "Secret potentiel détecté dans %s" % path,
+                # Pas de chemin ici : gitleaks renvoie parfois un chemin
+                # absolu (workspace du runner) avant normalisation.
+                "title": "Secret potentiel détecté (%s)" % rule_id,
                 "file": path,
                 "anchor": anchor,
                 "evidence": "Motif `%s` détecté (valeur non recopiée dans le rapport)."
