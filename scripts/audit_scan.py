@@ -146,16 +146,24 @@ def normalize_paths(findings, repo_root):
     return normalized
 
 
-def _run(cmd, cwd="."):
+def _run(cmd, cwd=".", allowed_codes=(0,)):
     proc = subprocess.run(cmd, cwd=cwd, text=True, capture_output=True)
-    if proc.returncode not in (0, 1):
+    if proc.returncode not in allowed_codes:
         raise af.AuditError(
             "échec de %s (code %s): %s" % (cmd[0], proc.returncode, proc.stderr.strip()[-500:])
         )
     return proc
 
 
+def _load_json_report(text, label):
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError) as exc:
+        raise af.AuditError("rapport %s invalide: %s" % (label, exc))
+
+
 def scan(repo_root, tmp_dir, out_path):
+    repo_root = str(Path(repo_root).resolve())
     tmp = Path(tmp_dir)
     tmp.mkdir(parents=True, exist_ok=True)
     tools = ["gitleaks", "zizmor", "osv-scanner"]
@@ -167,6 +175,7 @@ def scan(repo_root, tmp_dir, out_path):
 
     gitleaks_report = tmp / "gitleaks.json"
     try:
+        # --exit-code 0 : le code 1 ne peut être qu'une erreur réelle.
         _run(
             [
                 "gitleaks",
@@ -186,9 +195,11 @@ def scan(repo_root, tmp_dir, out_path):
             ],
             cwd=repo_root,
         )
-        if gitleaks_report.exists():
-            data = json.loads(gitleaks_report.read_text(encoding="utf-8") or "[]")
-            lists.append(parse_gitleaks(data))
+        if not gitleaks_report.exists():
+            raise af.AuditError("rapport gitleaks absent")
+        report_text = gitleaks_report.read_text(encoding="utf-8")
+        data = _load_json_report(report_text, "gitleaks")
+        lists.append(parse_gitleaks(data))
     finally:
         if gitleaks_report.exists():
             os.unlink(gitleaks_report)
@@ -206,9 +217,12 @@ def scan(repo_root, tmp_dir, out_path):
                     str(workflows),
                 ],
                 cwd=repo_root,
+                allowed_codes=(0, 1),
             )
+            if not proc.stdout.strip():
+                raise af.AuditError("rapport zizmor absent")
             zizmor_report.write_text(proc.stdout, encoding="utf-8")
-            data = json.loads(proc.stdout or "{}")
+            data = _load_json_report(proc.stdout, "zizmor")
             lists.append(parse_zizmor(data))
         else:
             lists.append([])
@@ -221,12 +235,11 @@ def scan(repo_root, tmp_dir, out_path):
         cmd = ["osv-scanner", "scan", "source", "--format", "json"]
         for lockfile in OSV_LOCKFILES:
             cmd.extend(["--lockfile", lockfile])
-        proc = _run(cmd, cwd=repo_root)
-        if proc.stdout.strip():
-            data = json.loads(proc.stdout)
-            lists.append(parse_osv(data))
-        else:
-            lists.append([])
+        proc = _run(cmd, cwd=repo_root, allowed_codes=(0, 1))
+        if not proc.stdout.strip():
+            raise af.AuditError("rapport osv-scanner absent")
+        data = _load_json_report(proc.stdout, "osv-scanner")
+        lists.append(parse_osv(data))
     finally:
         if osv_report.exists():
             os.unlink(osv_report)

@@ -10,7 +10,9 @@ par problème, synchronisée vers Kaneo par `kaneo-relay` (`issues.opened`).
 1. **`scan`** (runner `hyper-pr`, sandboxé) : `gitleaks` sur l'arbre courant
    (valeurs toujours caviardées, rapport brut supprimé), `zizmor` hors ligne
    sur `.github/workflows`, `osv-scanner` sur `Cargo.lock` et
-   `package-lock.json`. Sortie normalisée : `scripts/audit_scan.py`.
+   `package-lock.json`. Sortie normalisée : `scripts/audit_scan.py`. Un code
+   de retour inattendu ou un rapport absent/invalide fait échouer le scan
+   (fail-closed).
 2. **`auditor`** (runner `hyper-pr`) : agent OpenCode `auditor` en lecture seule
    stricte (pas de shell, édition, réseau, sous-agent ni Kaneo), prompt dans
    `modules/features/dev/_opencode-settings.nix`. Il rend un unique bloc JSON
