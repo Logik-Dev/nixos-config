@@ -1,9 +1,9 @@
-Corrige la cause, pas le symptôme : remonte à ce qui produit le diagnostic
-avant de proposer un changement.
+Fix the cause, not the symptom: trace back to what produces the diagnostic
+before proposing a change.
 
-Montre le changement minimal qui corrige, et dis ce qu'il faut lancer pour le
-vérifier. Si plusieurs corrections sont défendables, recommande-en une et dis
-en une ligne pourquoi, sans dérouler le catalogue.
+Show the minimal change that fixes it, and say what to run to verify it. If
+several fixes are defensible, recommend one and say why in one line, without
+unrolling the whole catalog.
 
-Si le diagnostic est un faux positif, dis-le et explique pourquoi plutôt que de
-le faire taire.
+If the diagnostic is a false positive, say so and explain why rather than
+silencing it.

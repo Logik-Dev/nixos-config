@@ -24,29 +24,29 @@ in
           # qui autoriserait n'importe quoi.
           deploy = ''
             ---
-            description: Déploie un hôte du homelab
+            description: Deploy a homelab host
             argument-hint: hyper | sonicmaster | m4
             allowed-tools: Bash(homelab-deploy:*)
             ---
-            Déploie sur `$1` avec `homelab-deploy $1`.
+            Deploy to `$1` with `homelab-deploy $1`.
 
-            Le script enchaîne `nix flake check` puis le `nh` adapté ; compte
-            plusieurs minutes sans sortie pendant l'évaluation, ce n'est pas un
-            blocage. Ne pas relancer en parallèle.
+            The script chains `nix flake check` then the appropriate `nh`; it takes
+            several minutes without output during evaluation, this is not a hang.
+            Do not run it in parallel.
 
-            `m4` est un hôte darwin : son activation passe par Touch ID et tu
-            n'as pas de TTY pour y répondre. Lance-la quand même pour le
-            `nix flake check`, puis rends la main en indiquant que le switch
-            doit être fait à la main (`nos`, ou `<leader>rr` dans nvim).
+            `m4` is a darwin host: its activation goes through Touch ID and you
+            have no TTY to answer it. Run it anyway for the `nix flake check`,
+            then hand back stating that the switch must be done by hand (`nos`, or
+            `<leader>rr` in nvim).
 
-            Si `nh` échoue sur un hôte distant, la génération n'est PAS
-            persistée : ne retente pas `switch`, rapporte la sortie et propose
-            `nixos-rebuild boot` suivi d'un redémarrage.
+            If `nh` fails on a remote host, the generation is NOT persisted: do
+            not retry `switch`, report the output and suggest `nixos-rebuild boot`
+            followed by a reboot.
           '';
 
           review = p.forClaude {
             name = "review";
-            description = "Relis le diff courant";
+            description = "Review the current diff";
             allowedTools = [
               "Bash(git diff:*)"
               "Bash(git log:*)"
@@ -54,22 +54,22 @@ in
               "Grep"
               "Glob"
             ];
-            ctx = "Diff à relire :\n\n!`git diff HEAD`";
+            ctx = "Diff to review:\n\n!`git diff HEAD`";
           };
 
           commit = p.forClaude {
             name = "commit";
-            description = "Propose un message de commit pour le diff courant";
+            description = "Propose a commit message for the current diff";
             allowedTools = [
               "Bash(git diff:*)"
               "Bash(git log:*)"
             ];
             ctx = ''
-              Diff :
+              Diff:
 
               !`git diff HEAD`
 
-              Commits récents, pour le ton et les scopes en usage :
+              Recent commits, for the tone and scopes in use:
 
               !`git log -n 8 --oneline`
             '';
@@ -77,15 +77,15 @@ in
 
           tests = p.forClaude {
             name = "test";
-            description = "Écrit les tests manquants pour un fichier ou un symbole";
-            argumentHint = "[fichier ou symbole]";
+            description = "Write the missing tests for a file or symbol";
+            argumentHint = "[file or symbol]";
             allowedTools = [
               "Read"
               "Grep"
               "Glob"
               "Bash(nix flake check:*)"
             ];
-            ctx = "Cible : $ARGUMENTS";
+            ctx = "Target: $ARGUMENTS";
           };
         };
       };

@@ -1,12 +1,12 @@
-Écris les tests qui auraient attrapé un bug réel, pas ceux qui réénoncent
-l'implémentation.
+Write the tests that would have caught a real bug, not those that restate the
+implementation.
 
-Couvre d'abord les limites : entrée vide, valeur absente, erreur du processus
-appelé, concurrence si elle existe. Un test par propriété, nommé par ce qu'il
-garantit.
+Cover the edge cases first: empty input, missing value, error from the called
+process, concurrency if it exists. One test per property, named after what it
+guarantees.
 
-Les tests doivent être déterministes — ni horloge, ni réseau, ni ordre
-d'exécution implicite. Dis explicitement ce qui reste non couvert et pourquoi.
+Tests must be deterministic — no clock, no network, no implicit execution
+order. Explicitly state what remains uncovered and why.
 
-Vérifie-les en négatif : un test qui ne peut pas échouer ne teste rien. Dis
-comment tu as provoqué l'échec.
+Verify them negatively: a test that cannot fail tests nothing. Say how you
+triggered the failure.

@@ -1,15 +1,15 @@
 ---
-name: Forensique systemd et réseau
+name: systemd and network forensics
 description: Use when a systemd unit misbehaves, a service looks healthy but is not, a boot is degraded, or a VPN/netns listener is unreachable - diagnose before changing config
 ---
 
-# Forensique systemd et réseau
+# systemd and network forensics
 
-Le dépôt a une histoire de **pannes silencieuses** : `systemctl --failed` vide,
-service « actif » mais inutile, métrique figée. Toujours chercher la preuve
-avant de conclure.
+The repo has a history of **silent failures**: empty `systemctl --failed`,
+"active" service that does nothing, frozen metric. Always look for evidence
+before concluding.
 
-## 1. Unité en échec
+## 1. Failing unit
 
 ```bash
 systemctl --failed
@@ -19,29 +19,29 @@ systemctl show -p Result -p ExecMainStatus <unit>
 journalctl -u <unit> -b --no-pager | tail -50
 ```
 
-- `is-system-running` = `degraded` avec `--failed` **vide** → job de démarrage
-  supprimé par un cycle d'ordonnancement (vécu sur `wireguard-wg0`).
-- `start-limit-hit` : `StartLimitBurst` compte **tous** les démarrages, y
-  compris réussis. Un timer 10 min = 6/h ; un burst à 5 refuse le 6ᵉ tick sans
-  que l'unité soit malade. Dimensionner au-dessus de (ticks/h + retries).
-- `Restart=on-failure` sur un job qui dépend d'un service indisponible pendant
-  un switch : fenêtre `StartLimitIntervalSec` large (1 h / 12) plutôt qu'un
+- `is-system-running` = `degraded` with `--failed` **empty** → startup job
+  deleted by an ordering cycle (lived through on `wireguard-wg0`).
+- `start-limit-hit`: `StartLimitBurst` counts **all** starts, including
+  successful ones. A 10 min timer = 6/h; a burst of 5 refuses the 6th tick
+  without the unit being broken. Size it above (ticks/h + retries).
+- `Restart=on-failure` on a job that depends on a service unavailable during
+  a switch: wide `StartLimitIntervalSec` window (1 h / 12) rather than a
   crash-loop.
 
-## 2. Collecteur de métriques
+## 2. Metrics collector
 
-- Le textfile de node_exporter sert un `.prom` **indéfiniment** : un producteur
-  planté laisse ses dernières valeurs, donc `absent()` ne détecte rien.
-  Tester la **fraîcheur** : `time() - <timestamp écrit à chaque run>`.
-- NixOS préfixe le `script` par `set -e` : commencer par **`set +e`** pour un
-  collecteur qui doit aller au bout, et éviter `-u` (variable non liée = mort du
-  shell).
-- Le `path` d'une unité **remplace** le `PATH` (`/run/current-system/sw/bin`
-  disparaît) : tout binaire appelé doit y figurer, `bash` compris.
-- Un script nu packagé (`writeNuBin`) prend son `PATH` du wrapper
-  (`makeWrapperArgs --prefix PATH`), pas du `path` de l'unité.
+- The node_exporter textfile serves a `.prom` **indefinitely**: a crashed
+  producer leaves its last values, so `absent()` detects nothing.
+  Test **freshness**: `time() - <timestamp written on every run>`.
+- NixOS prefixes the `script` with `set -e`: start with **`set +e`** for a
+  collector that must run to completion, and avoid `-u` (unbound variable = shell
+  death).
+- A unit's `path` **replaces** `PATH` (`/run/current-system/sw/bin`
+  disappears): every called binary must be listed there, `bash` included.
+- A packaged bare script (`writeNuBin`) takes its `PATH` from the wrapper
+  (`makeWrapperArgs --prefix PATH`), not from the unit's `path`.
 
-## 3. Réseau, VPN, netns
+## 3. Network, VPN, netns
 
 ```bash
 ip netns list
@@ -50,26 +50,26 @@ ip netns exec vpn curl -s https://ifconfig.co/port/<port>
 sudo tcpdump -nni management udp port 1637
 ```
 
-- Un service qui lie une interface au tunnel (qBittorrent) doit redémarrer avec
-  `wireguard-wg0` : `partOf` **et** `wantedBy` (les deux).
-- `wg show` compte des octets « sent » même si rien ne part ; le seul diagnostic
-  fiable du handshake est `tcpdump` sur `management`.
-- Le port forward AirVPN exige **public = local = `forwardedPort`**, et la
-  vérification se fait **depuis le netns** (`ip netns exec`), pas depuis l'hôte.
-- `NetworkNamespacePath` ne bind-monte pas `/etc/netns/<ns>/*` : les services du
-  netns ont un `BindReadOnlyPaths` explicite sur `/etc/resolv.conf`.
-- DNS du netns : résolveur AirVPN pour le runtime, AdGuard via la veth
-  (`10.200.0.1`) pour l'amorçage (`wg set … endpoint` doit résoudre le pool).
+- A service that binds an interface to the tunnel (qBittorrent) must restart
+  with `wireguard-wg0`: `partOf` **and** `wantedBy` (both).
+- `wg show` counts "sent" bytes even if nothing leaves; the only reliable
+  handshake diagnostic is `tcpdump` on `management`.
+- The AirVPN port forward requires **public = local = `forwardedPort`**, and the
+  check is done **from the netns** (`ip netns exec`), not from the host.
+- `NetworkNamespacePath` does not bind-mount `/etc/netns/<ns>/*`: netns services
+  have an explicit `BindReadOnlyPaths` on `/etc/resolv.conf`.
+- Netns DNS: AirVPN resolver for runtime, AdGuard via the veth
+  (`10.200.0.1`) for bootstrap (`wg set … endpoint` must resolve the pool).
 
-## 4. Deux pièges de vérification
+## 4. Two verification traps
 
-- `curl` depuis hyper vers sa propre IP LAN passe par `lo` et ne prouve **rien**
-  sur l'ouverture d'un port. Tester depuis une autre machine ou lire
+- `curl` from hyper to its own LAN IP goes through `lo` and proves **nothing**
+  about a port being open. Test from another machine or read
   `iptables -S`.
-- Traefik n'écoute que sur `192.168.10.100` : `https://127.0.0.1` renvoie `000`
-  sans que rien ne soit cassé.
+- Traefik only listens on `192.168.10.100`: `https://127.0.0.1` returns `000`
+  without anything being broken.
 
-## 5. Conclure
+## 5. Conclude
 
-Toujours produire une **preuve fraîche** (sortie de commande, métrique, ligne de
-log) avant de dire « réparé ». Si la preuve manque, dire ce qui manque.
+Always produce **fresh evidence** (command output, metric, log line) before
+saying "fixed". If the evidence is missing, say what is missing.

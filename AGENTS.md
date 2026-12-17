@@ -1,49 +1,49 @@
 # AGENTS.md
 
-## Contexte et sources
+## Context and sources
 
-- Dépôt NixOS/nix-darwin du homelab (flake-parts + import-tree, pattern dendritic) : `hyper` (x86_64-linux, prod), `sonicmaster` (x86_64-linux, media), `m4` (aarch64-darwin, laptop).
-- Le savoir et la documentation vivent dans `~/Homelab/corpus` (dépôt privé `Logik-Dev/corpus`, site MkDocs `docs.hyper.logikdev.fr`). Avant une tâche : `corpus context --here` (ou MCP `corpus`). Idées/specs/domaines via `corpus` ; tickets via Kaneo (MCP `kaneo`), jamais de fichiers `tickets/`.
-- Skills maison dans `modules/features/dev/skills/` + Superpowers 7.1.0 : charger la skill adaptée (`homelab-deploy`, `systemd-forensics`, `nix-module-change`, `git-sync`, `ddd`, etc.). Les plans sont hors de la documentation publiée (`.agents/` ou corpus).
+- NixOS/nix-darwin homelab repository (flake-parts + import-tree, dendritic pattern): `hyper` (x86_64-linux, prod), `sonicmaster` (x86_64-linux, media), `m4` (aarch64-darwin, laptop).
+- Knowledge and documentation live in `~/Homelab/corpus` (private repository `Logik-Dev/corpus`, MkDocs site `docs.hyper.logikdev.fr`). Before a task: `corpus context --here` (or the `corpus` MCP). Ideas/specs/domains via `corpus`; tickets via Kaneo (`kaneo` MCP), never `tickets/` files.
+- House skills in `modules/features/dev/skills/` plus Superpowers 7.1.0: load the relevant skill (`homelab-deploy`, `systemd-forensics`, `nix-module-change`, `git-sync`, `ddd`, etc.). Plans live outside the published documentation (`.agents/` or corpus).
 
-## Commandes
+## Commands
 
-- Évaluer/formater : `nix fmt` puis `nix flake check` (ou `nix flake check --all-systems --no-build`).
-- Devshell : `nix develop` ; secrets : `agenix rekey` depuis m4 (identité YubiKey + fallback `~/.config/age/keys.txt`).
-- Déployer : `homelab-deploy hyper` (depuis m4), `sudo darwin-rebuild switch --flake .#m4`, `nh os switch --hostname sonicmaster` (local). Sur hyper en local : `NH_FLAKE=$PWD PATH=/run/wrappers/bin:$PATH homelab-deploy --skip-sync`.
-- Rollback : `sudo darwin-rebuild --rollback` / `sudo nixos-rebuild switch --rollback` (urgence ; ne corrige pas git).
-- Unités : `systemctl status <unité>` ; logs `journalctl -u <unité>`.
+- Evaluate/format: `nix fmt` then `nix flake check` (or `nix flake check --all-systems --no-build`).
+- Devshell: `nix develop`; secrets: `agenix rekey` from m4 (YubiKey identity + fallback `~/.config/age/keys.txt`).
+- Deploy: `homelab-deploy hyper` (from m4), `sudo darwin-rebuild switch --flake .#m4`, `nh os switch --hostname sonicmaster` (local). On hyper locally: `NH_FLAKE=$PWD PATH=/run/wrappers/bin:$PATH homelab-deploy --skip-sync`.
+- Rollback: `sudo darwin-rebuild --rollback` / `sudo nixos-rebuild switch --rollback` (emergency; does not fix git).
+- Units: `systemctl status <unit>`; logs `journalctl -u <unit>`.
 
-## Modules Nix
+## Nix modules
 
-- Modules sous `modules/features/<cat>/<nom>.nix`, hôtes sous `modules/hosts/<hôte>/`. Auto-découverte par import-tree : un `.nix` nouveau doit être `git add` avant `nix eval`/`nix flake check` ; préfixe `_` = helper ignoré.
-- Assigner `flake.modules.<nixos|darwin|homeManager|generic>.<nom>` ; constantes dans `modules/features/system/constants.nix`.
-- `traefik.services.<nom>` pour les routes (Traefik + Authelia) ; `notify.services` exige une unité réelle ; `home-manager.useGlobalPkgs = true` sur darwin/sonicmaster ; stateVersion 25.05 (darwin 5).
-- Formatage : `nix fmt` avant chaque commit (`checks.treefmt-check` bloque sinon) ; après un `.nu` nouveau relancer `nix fmt -- --no-cache` (nufmt en 2 passes).
+- Modules under `modules/features/<cat>/<nom>.nix`, hosts under `modules/hosts/<host>/`. Auto-discovered by import-tree: a new `.nix` file must be `git add`ed before `nix eval`/`nix flake check`; `_` prefix = ignored helper.
+- Assign `flake.modules.<nixos|darwin|homeManager|generic>.<nom>`; constants in `modules/features/system/constants.nix`.
+- `traefik.services.<nom>` for routes (Traefik + Authelia); `notify.services` requires a real unit; `home-manager.useGlobalPkgs = true` on darwin/sonicmaster; stateVersion 25.05 (darwin 5).
+- Formatting: `nix fmt` before every commit (`checks.treefmt-check` blocks otherwise); after a new `.nu` file re-run `nix fmt -- --no-cache` (nufmt takes 2 passes).
 
-## Git, PR et CI
+## Git, PR and CI
 
-- Une feature = worktree `.worktrees/<slug>` sur `feat/<slug>` depuis `origin/main` ; commits atomiques Conventional Commits ; ne pas committer/pousser sans demande explicite.
-- `main` est protégée : PR obligatoire, squash, historique linéaire. Ouvrir la PR (`gh pr create`) puis merge humain ou CI avec label `automerge` ; le job `deploy` active hyper après merge.
-- `ci.yml` : `check` (`nix flake check`), `review` (agent `reviewer`), `fix` (max 3, seulement label `automerge`), `merge` (squash si `check` vert + verdict `OK` + `automerge`). Un push/merge via `GITHUB_TOKEN` ne déclenche pas `push`/`pull_request` : `fix`/`merge` relancent via `workflow_dispatch`.
-- Après merge : `git fetch origin main && git pull --ff-only`, puis retirer worktree et branche.
-- Ne jamais mettre une valeur de secret dans un fichier, un message ou le store ; une référence par nom seulement.
+- A feature = worktree `.worktrees/<slug>` on `feat/<slug>` from `origin/main`; atomic Conventional Commits; do not commit/push without an explicit request.
+- `main` is protected: PR required, squash, linear history. Open the PR (`gh pr create`) then merge by human or CI with the `automerge` label; the `deploy` job activates hyper after merge.
+- `ci.yml`: `check` (`nix flake check`), `review` (agent `reviewer`), `fix` (max 3, only with the `automerge` label), `merge` (squash if `check` green + verdict `OK` + `automerge`). A push/merge via `GITHUB_TOKEN` does not trigger `push`/`pull_request`: `fix`/`merge` re-run via `workflow_dispatch`.
+- After merge: `git fetch origin main && git pull --ff-only`, then remove the worktree and branch.
+- Never put a secret value in a file, a message or the store; reference by name only.
 
 ## Secrets
 
-- agenix + agenix-rekey, `storageMode = "local"` ; fichiers chiffrés `secrets/hosts/<hôte>/<nom>.age` (auto-découverts par `modules/features/security/secrets.nix`, rekeyés dans `secrets/rekeyed/<hôte>/`). Ajouter : créer/éditer `...age` via `agenix edit`, `git add`, puis `agenix rekey -a` ; jamais `cp` d'un clair vers `.age`.
-- Au runtime : `/run/agenix/<nom>` (pas `/run/agenix.d`). `github-signing-key` sur les deux hôtes ; deploy keys repo-scoped (`github-deploy-key`, `github-corpus-deploy-key`) sur hyper seulement ; m4 utilise sa clé de compte. `github-homelab-token` owner root (runners), `github-agent-token` et `kaneo-api-key` owner `logikdev`.
-- Après un GC, si `nix flake check` casse sur `secrets/rekeyed/<hôte>` : `nix-store --add secrets/rekeyed/<hôte>` (ou rekey).
-- Ne jamais exposer un secret dans un log, argv ou une commande shell.
+- agenix + agenix-rekey, `storageMode = "local"`; encrypted files `secrets/hosts/<host>/<name>.age` (auto-discovered by `modules/features/security/secrets.nix`, rekeyed into `secrets/rekeyed/<host>/`). To add: create/edit `...age` via `agenix edit`, `git add`, then `agenix rekey -a`; never `cp` a plaintext file to `.age`.
+- At runtime: `/run/agenix/<name>` (not `/run/agenix.d`). `github-signing-key` on both hosts; repo-scoped deploy keys (`github-deploy-key`, `github-corpus-deploy-key`) on hyper only; m4 uses its account key. `github-homelab-token` owner root (runners), `github-agent-token` and `kaneo-api-key` owner `logikdev`.
+- After a GC, if `nix flake check` breaks on `secrets/rekeyed/<host>`: `nix-store --add secrets/rekeyed/<host>` (or rekey).
+- Never expose a secret in a log, argv or a shell command.
 
-## Pièges connus
+## Known pitfalls
 
-- Backups restic : fenêtre 02:05 + jitter 5 h ; un switch pendant la fenêtre annule les jobs de démarrage applicatifs → vérifier `systemctl --failed` et relancer les backups échoués. Un drill `restic-verify` (6 h) bloque l'activation.
-- `systemctl --failed` vide ne prouve pas un boot sain : vérifier `systemctl is-system-running` et `journalctl -b | grep -i 'ordering cycle'`.
-- qBittorrent/tunnel VPN : netns dédié `vpn` (wg0), port forward 47594 (public=local) ; `wg show` n'est pas fiable, vérifier `ip netns exec vpn ss -tlnp | grep wg0`.
-- Un service qui lie le tunnel doit redémarrer avec `wireguard-wg0` (`partOf` + `wantedBy`) ; qBittorrent fixé sur `wg0`.
-- `/etc/resolv.conf` du netns VPN : bind depuis `/etc/netns/vpn/resolv.conf` (ne pas se fier à `NetworkNamespacePath` seul).
-- `nix-direnv` ne surveille que `flake.nix`/`flake.lock`/`devshell.toml` : forcer `.direnv/bin/nix-direnv-reload` si le devshell semble périmé.
-- `nix flake check` sur m4 n'évalue que m4 ; utiliser `--all-systems --no-build` pour hyper/sonicmaster. `git add` les nouveaux `.nix`/`.nu`/`.md` : le flake lit l'arbre git.
-- Les tests Rust du workspace `modules/features/tools/` tournent via `nix flake check`/`nix build .#checks.<sys>.homelab-tools` (dérivations isolées par stubs `_workspace.nix`).
-- Les `AGENTS.md` et docs de détail sont dans `corpus` ; en cas de doute, lire la doc du projet via `corpus context`.
+- restic backups: window 02:05 + 5 h jitter; a switch during the window cancels application startup jobs → check `systemctl --failed` and re-run failed backups. A `restic-verify` drill (6 h) blocks activation.
+- An empty `systemctl --failed` does not prove a healthy boot: check `systemctl is-system-running` and `journalctl -b | grep -i 'ordering cycle'`.
+- qBittorrent/VPN tunnel: dedicated netns `vpn` (wg0), port forward 47594 (public=local); `wg show` is unreliable, check `ip netns exec vpn ss -tlnp | grep wg0`.
+- A service that binds the tunnel must restart with `wireguard-wg0` (`partOf` + `wantedBy`); qBittorrent pinned to `wg0`.
+- VPN netns `/etc/resolv.conf`: bind-mounted from `/etc/netns/vpn/resolv.conf` (do not rely on `NetworkNamespacePath` alone).
+- `nix-direnv` only watches `flake.nix`/`flake.lock`/`devshell.toml`: force `.direnv/bin/nix-direnv-reload` if the devshell seems stale.
+- `nix flake check` on m4 only evaluates m4; use `--all-systems --no-build` for hyper/sonicmaster. `git add` new `.nix`/`.nu`/`.md` files: the flake reads the git tree.
+- Rust tests of the `modules/features/tools/` workspace run via `nix flake check`/`nix build .#checks.<sys>.homelab-tools` (isolated derivations via `_workspace.nix` stubs).
+- `AGENTS.md` files and detailed docs live in `corpus`; when in doubt, read the project docs via `corpus context`.

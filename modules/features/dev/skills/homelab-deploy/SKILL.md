@@ -1,39 +1,39 @@
 ---
-name: Déploiement homelab
+name: Homelab deployment
 description: Use when deploying m4, hyper or sonicmaster (nh, darwin-rebuild, nixos-rebuild) or when a switch/rollback is involved - preflight, deploy, post-checks
 ---
 
-# Déploiement homelab
+# Homelab deployment
 
-## Préflight (obligatoire)
+## Preflight (mandatory)
 
-1. **Nouveaux fichiers** : tout `.nix`/`.nu`/`.md` nouveau doit être `git add`-é
-   (le flake lit le tree git, import-tree et les checks ignorent les non-trackés).
-2. **Formatage** : `nix fmt`. Après création d'un `.nu`, relancer
-   `nix fmt -- --no-cache` : nufmt n'atteint son point fixe qu'à la 2ᵉ passe et
-   le cache de treefmt peut la sauter.
-3. **Check** : `nix flake check` (ajouter `--all-systems --no-build` pour tout
-   évaluer).
-4. **Cible saine** : `systemctl --failed` sur l'hôte. Un `--failed` vide ne
-   prouve rien (cf. skill `systemd-forensics`) : regarder aussi
+1. **New files**: every new `.nix`/`.nu`/`.md` must be `git add`ed
+   (the flake reads the git tree; import-tree and checks ignore untracked files).
+2. **Formatting**: `nix fmt`. After creating a `.nu` file, re-run
+   `nix fmt -- --no-cache`: nufmt only reaches its fixed point on the 2nd pass
+   and the treefmt cache may skip it.
+3. **Check**: `nix flake check` (add `--all-systems --no-build` to evaluate
+   everything).
+4. **Healthy target**: `systemctl --failed` on the host. An empty `--failed`
+   proves nothing (see the `systemd-forensics` skill): also look at
    `systemctl is-system-running`.
-5. **Fenêtre backups** : restic démarre à 02:05 + jusqu'à 5 h de jitter,
-   pgBackRest archive en continu. Un switch dans cette fenêtre annule les jobs de
-   démarrage des services applicatifs (`Job for <svc> canceled`) → backups en
-   échec. Vérifier les timers avant.
-6. **Drill en cours** : `restic-verify` (jusqu'à 6 h) bloque l'activation.
-   `sudo systemctl stop restic-verify` avant si le switch traîne.
+5. **Backup window**: restic starts at 02:05 + up to 5 h of jitter,
+   pgBackRest archives continuously. A switch in this window cancels the
+   application service startup jobs (`Job for <svc> canceled`) → failed backups.
+   Check the timers beforehand.
+6. **Drill in progress**: `restic-verify` (up to 6 h) blocks activation.
+   Run `sudo systemctl stop restic-verify` beforehand if the switch drags on.
 
-## Déployer
+## Deploy
 
-| Hôte | Depuis | Commande |
+| Host | From | Command |
 |---|---|---|
-| hyper | m4 | `homelab-deploy hyper` (fait `nix flake check`, puis `nh` en `-e passwordless`) |
+| hyper | m4 | `homelab-deploy hyper` (runs `nix flake check`, then `nh` in `-e passwordless`) |
 | m4 | m4 | `sudo darwin-rebuild switch --flake .#m4` |
 | sonicmaster | sonicmaster | `homelab-deploy` (local) |
 
-Ne pas appeler `nixos-rebuild` directement : `homelab-deploy` porte le
-préflight et la protection contre un build distant déjà en cours.
+Do not call `nixos-rebuild` directly: `homelab-deploy` carries the preflight
+and the protection against a remote build already in progress.
 
 ## Post-checks
 
@@ -45,16 +45,16 @@ ip netns exec vpn ss -tlnp | grep wg0              # qBittorrent sur le tunnel
 sudo systemctl start restic-backups-<source>.service  # si annulé par le switch
 ```
 
-- `systemctl --failed` vide **et** `is-system-running` à `degraded` : chercher un
-  cycle d'ordonnancement supprimé (le cas `wireguard-wg0`).
-- Un service qui lie une interface au tunnel (qBittorrent) doit redémarrer avec
-  `wireguard-wg0` (`partOf` + `wantedBy`) : sinon le port forwardé est fermé et
-  le ratio tombe à 0 sans unité en échec.
-- Notifier les échecs via `homelab-tools ntfy publish` (jamais un `echo`).
+- `systemctl --failed` empty **and** `is-system-running` at `degraded`: look for
+  a canceled ordering cycle (the `wireguard-wg0` case).
+- A service that binds an interface to the tunnel (qBittorrent) must restart
+  with `wireguard-wg0` (`partOf` + `wantedBy`): otherwise the forwarded port is
+  closed and the ratio drops to 0 with no failed unit.
+- Notify failures via `homelab-tools ntfy publish` (never an `echo`).
 
 ## Rollback
 
-- NixOS : `sudo nixos-rebuild switch --rollback` ou la génération précédente.
-- macOS : `sudo darwin-rebuild --rollback`.
-- Un rollback ne défait **pas** les migrations de données (DB, répertoires) :
-  vérifier la compatibilité avant.
+- NixOS: `sudo nixos-rebuild switch --rollback` or the previous generation.
+- macOS: `sudo darwin-rebuild --rollback`.
+- A rollback does **not** undo data migrations (DB, directories): check
+  compatibility first.
