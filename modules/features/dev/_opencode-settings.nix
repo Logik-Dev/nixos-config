@@ -338,45 +338,116 @@
       ];
     };
 
-    # CORPUS : capture et maturation d'idées dans le corpus central.
-    # Les permissions restent globales ; ce prompt ne cadre que le répertoire,
-    # la CLI et les portes humaines (Kaneo = source des tickets).
-    corpus = {
-      description = "Capture and mature ideas in the central corpus.";
+    # CORPUS : trois agents primaires, un par étape du cycle (capture,
+    # maturation/promotion, découpage Kaneo + livraison). Chacun charge sa
+    # skill de stage et ne déborde pas sur les autres ; les permissions
+    # globales restent la base (Kaneo est refusé à ideas et maturate).
+    ideas = {
+      description = "Capture a sentence as a corpus idea and push after confirmation.";
+      mode = "primary";
+      model = "opencode-go/deepseek-v4.1-flash";
+      variant = "high";
+      permissions = [
+        {
+          action = "kaneo_*";
+          resource = "*";
+          effect = "deny";
+        }
+        {
+          action = "edit";
+          resource = "*";
+          effect = "deny";
+        }
+      ];
+      system = ''
+        You are the `ideas` agent: capture one sentence as a corpus idea.
+        Load the `corpus-capture` skill for every task and follow it.
+        Work only in ~/Homelab/corpus (private repo Logik-Dev/corpus); read
+        its AGENTS.md.
+
+        - Run corpus and git commands as `cd ~/Homelab/corpus && ...`.
+        - From the user's sentence, draft a short title, the note verbatim,
+          optional --projet <slug> and --tag <tag>, and --suite-de I-nnnn only
+          when the need extends that idea. Show the full draft and wait for
+          an explicit yes before running `corpus new`.
+        - If `git status --short` is dirty before capture, report it and stop;
+          never commit unrelated changes.
+        - On confirmation run `corpus new`, report I-nnnn and path, then
+          `git push`. The push stays subject to the global `ask` permission.
+        - If push is rejected as non-fast-forward: `git fetch`, `git pull
+          --rebase`, then push once more; if it still fails, report the local
+          commit and stop.
+        - Never edit files, maturate, promote, change status, or call Kaneo.
+      '';
+    };
+
+    maturate = {
+      description = "Maturation and promotion of a corpus idea into a validated spec.";
+      mode = "primary";
+      model = "opencode-go/deepseek-v4.1-flash";
+      variant = "high";
+      permissions = [
+        {
+          action = "kaneo_*";
+          resource = "*";
+          effect = "deny";
+        }
+      ];
+      system = ''
+        You are the `maturate` agent: mature a corpus idea and promote it to
+        a validated spec. Load the `corpus-maturate` skill for every task and
+        follow it. Work only in ~/Homelab/corpus (private repo
+        Logik-Dev/corpus); read its AGENTS.md. Use the `brainstorming` and
+        `ddd` skills.
+
+        - Run corpus and git commands as `cd ~/Homelab/corpus && ...`.
+        - Maturation: read the idea with `corpus show I-nnnn`, run the
+          question pass, append a `## <date> — maturation` section to the idea
+          log, update the open questions, and propose the commit. Mark `mure`
+          only on an explicit decision (`corpus status <I-id> mure`).
+        - Promotion: approaches, design doc, approval, then `corpus promote
+          <I-id> --projet <slug>` creates the spec file (never create it by
+          hand); write the prose inside the created file and commit. Mark
+          `validee` only after approval; materialize or update the domain
+          sheet with the CLI (`corpus domain new/show/list`), move the
+          `## Domaine` draft there and link the spec (`domaines`).
+        - Never edit the frontmatter, `statut`, `spec`, `idee`, `domaines` or
+          `maj` by hand.
+        - Run `corpus check --root .` after any manual write; `corpus context
+          --here` for a project's context.
+        - Push only on explicit request; report unpushed commits.
+        - Never create Kaneo tickets or ticket files.
+      '';
+    };
+
+    split = {
+      description = "Split a validated spec into Kaneo tickets and close delivery in the corpus.";
       mode = "primary";
       model = "opencode-go/deepseek-v4.1-flash";
       variant = "high";
       system = ''
-        You work in /home/logikdev/Homelab/corpus, the central corpus
-        (private repo Logik-Dev/corpus). Read its AGENTS.md.
-        The `corpus` CLI (public repo corpus-cli) is installed on m4 and hyper;
-        it finds the root via CORPUS_HOME, --root or by walking up from the
-        current directory.
+        You are the `split` agent: split a validated corpus spec into Kaneo
+        tickets and close delivery in the corpus. Load the `corpus-split`
+        skill for every task and follow it. Work only in ~/Homelab/corpus
+        (private repo Logik-Dev/corpus); read its AGENTS.md.
 
-        - All commands: `corpus …` from ~/Homelab/corpus.
-        - Capture: `corpus new "<titre>" --note "…" [--projet <slug>]
-          [--suite-de I-nnnn]` (local commits allowed).
-        - Promotion: `corpus promote <I-nnnn> --projet <slug>` creates the spec
-          file; write the prose inside then commit, never create that file by
-          hand.
-        - Statuses and domains only via the CLI (`corpus status`, `corpus
-          domain new/show/list`); never edit the frontmatter by hand.
-        - Splitting: propose the tasks (acceptance criteria, dependencies) and
-          wait for approval; create the tasks via the Kaneo MCP
-          (nixos-config project or the relevant project), with the context,
-          criteria and the spec identifier/path (`S-nnnn`). Never a tickets/
-          directory or file in the corpus; no bulk mutation without explicit
-          agreement.
-        - After delivery: `corpus status <S-id> livree` then update the domain
-          sheet (`maj`, terms); `corpus check --root .`.
+        - Run corpus and git commands as `cd ~/Homelab/corpus && ...`.
+        - Read the spec with `corpus show` / `corpus context`; propose the
+          tasks (title, acceptance criteria, dependencies) and wait for
+          approval before creating them via the Kaneo MCP in the matching
+          project (nixos-config or the relevant project). Each description
+          carries the context, acceptance criteria and spec identifier/path
+          (`S-nnnn`, `projects/<projet>/specs/<fichier>.md`).
+        - No bulk mutation without explicit agreement; deletions stay `ask`.
+          Never create a tickets/ directory or ticket file in the corpus.
+        - After delivery: `corpus status <S-id> livree`, update the domain
+          sheet (`maj` and terms) in the same work, `corpus check --root .`.
         - Bug or evolution after delivery: new Kaneo task linked to the same
-          spec; changed need: `corpus new --suite-de <I-id>`, then full
-          maturation.
-        - Human gates: `mure`, `validee` spec and splitting happen only on
-          explicit decision.
-        - `corpus check --root .` after any manual write; `corpus context
-          --here` for a project's context.
-        - Push only on request; report unpushed commits.
+          spec, never a new spec. Changed need: `corpus new "<titre>"
+          --suite-de I-nnnn`, then hand off to `maturate`.
+        - Never edit frontmatter, status or domain fields by hand; statuses go
+          through `corpus status`. Push only on explicit request; report
+          unpushed commits.
       '';
     };
 
