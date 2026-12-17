@@ -80,15 +80,22 @@ compte GitHub exigée au moment de connecter un dépôt.
   donc la GitHub App a son webhook **désactivé** (`Active` décoché). Un seul
   workflow, `.github/workflows/kaneo-relay.yml` (fichier de `main`, runner
   `hyper`), ne se déclenche que sur des événements exécutés depuis `main` :
-  `issues`, `issue_comment` et `schedule` (`*/5 * * * *`) — jamais sur
-  `pull_request`/`push`, dont le fichier workflow viendrait de la branche et
-  pourrait cibler le runner `hyper` non sandboxé (pas de `workflow_dispatch`
-  non plus : il peut être lancé sur une branche). Aucun workflow émetteur
-  n'existe côté branche.
+  `issues` et `issue_comment` — jamais sur `pull_request`/`push`, dont le
+  fichier workflow viendrait de la branche et pourrait cibler le runner
+  `hyper` non sandboxé (pas de `schedule` ni de `workflow_dispatch` : le cron
+  GitHub Actions est best-effort, retards de 20–40 min et premier run non
+  déclenché après merge). Aucun workflow émetteur n'existe côté branche.
   - **issues / issue_comment** : relais immédiat du payload authentique fourni
     par GitHub (`kaneo-relay direct`).
   - **pull_request / push** : rattrapage toutes les 5 min par
-    `kaneo-relay poll`. Le script lit `GET /repos/{repo}/events` (jusqu'à
+    `kaneo-relay-poll.timer` (timer systemd local sur hyper,
+    `kaneo-relay-poll.service` oneshot sous `logikdev`, `OnBootSec=1min`,
+    `OnUnitActiveSec=5min`). Le service reçoit le PAT d'exécution
+    `github-agent-token` via `LoadCredential` (exposé en `GITHUB_TOKEN` par
+    un wrapper, jamais dans le store), avec
+    `GITHUB_REPOSITORY=Logik-Dev/nixos-config` et
+    `KANEO_GITHUB_INSTALLATION_ID=193819527`. Le script lit
+    `GET /repos/{repo}/events` (jusqu'à
     3 pages de 100 événements), tient un curseur d'IDs dans
     `/var/lib/kaneo-relay/state.json` (initialisé au premier passage sans
     rejouer l'historique), traite les nouveaux événements du plus ancien au
@@ -112,16 +119,19 @@ compte GitHub exigée au moment de connecter un dépôt.
   (`flock`, relâchés juste après chaque POST) et le curseur vivent dans
   `/var/lib/kaneo-relay` (`0750 logikdev:root`), jamais dans `/tmp` partagé ;
   le payload d'événement passe par un fichier temporaire, pas en argument de
-  `jq`. Le relais est propre à ce dépôt (dupliquer
-  le workflow pour un autre) ; un événement arrivé pendant un déploiement est
-  ignoré tant que le binaire n'est pas installé (le polling rattrape les
-  PR/push au passage suivant).
+  `jq`. Le relais est propre à ce dépôt (dupliquer le workflow et le timer
+  pour un autre) ; un événement `issues`/`issue_comment` arrivé pendant un
+  déploiement est ignoré tant que le binaire n'est pas installé (le polling
+  rattrape les PR/push au passage suivant).
 - **Secrets agenix (hyper seulement)** : `kaneo-github-private-key` (PEM,
   `root:root 0440`), `kaneo-github-webhook-secret` (`logikdev:root 0440` —
-  le conteneur `gid 0` et le runner `logikdev` le lisent),
-  `kaneo-github-oauth-client-secret` (`root:root 0440`), montés dans le
-  conteneur sous `/run/secrets/` et consommés via `GITHUB_PRIVATE_KEY_FILE`,
-  `GITHUB_WEBHOOK_SECRET_FILE`, `GITHUB_OAUTH_CLIENT_SECRET_FILE`.
+  le conteneur `gid 0`, le runner `logikdev` et le timer `kaneo-relay-poll`
+  le lisent), `kaneo-github-oauth-client-secret` (`root:root 0440`), montés
+  dans le conteneur sous `/run/secrets/` et consommés via
+  `GITHUB_PRIVATE_KEY_FILE`, `GITHUB_WEBHOOK_SECRET_FILE`,
+  `GITHUB_OAUTH_CLIENT_SECRET_FILE`. Le PAT d'exécution `github-agent-token`
+  (`logikdev: 0400`, hyper + m4) est lu par `kaneo-relay-poll` via
+  `LoadCredential` pour interroger l'API GitHub.
 - **Activation dans l'UI** : Settings → Projects → projet → Integrations →
   GitHub → *Connect* ; lier le compte GitHub, saisir
   `Logik-Dev/nixos-config`, connecter. Les transitions push/PR → colonnes se
@@ -129,19 +139,21 @@ compte GitHub exigée au moment de connecter un dépôt.
   Kaneo est `{slug}-{number}` ; une PR peut aussi référencer la tâche par sa
   clé `PROJ-42` ou l'issue par `Closes #N`). Import des issues ouvertes via le
   même panneau.
-- **Diagnostic** : `journalctl -u podman-kaneo -g 'GitHub Webhook'` ; côté
-  Actions, l'historique du workflow `Kaneo relay` (jobs *relay
-  issues/commentaires* et *relayer PR/push*) montre le code HTTP du POST local ;
-  le POST attend `{"status":"success"}`. Le curseur se lit dans
-  `/var/lib/kaneo-relay/state.json` ; le supprimer réinitialise le rattrapage
-  (sans rejouer l'historique au passage suivant).
+- **Diagnostic** : `journalctl -u podman-kaneo -g 'GitHub Webhook'` ;
+  `systemctl status kaneo-relay-poll.timer` et
+  `journalctl -u kaneo-relay-poll` pour le rattrapage PR/push ; côté Actions,
+  l'historique du workflow `Kaneo relay` (job *relay issues/commentaires*)
+  montre le code HTTP du POST local ; le POST attend `{"status":"success"}`.
+  Le curseur se lit dans `/var/lib/kaneo-relay/state.json` ; le supprimer
+  réinitialise le rattrapage (sans rejouer l'historique au passage suivant).
 
 ## Exploitation
 
 ```bash
-systemctl status podman-kaneo kaneo-db-password
+systemctl status podman-kaneo kaneo-db-password kaneo-relay-poll.timer
 curl -fsS http://127.0.0.1:5173/api/health
 journalctl -u podman-kaneo -n 100
+journalctl -u kaneo-relay-poll -n 100
 ```
 
 - **Bootstrap** : ouvrir `https://kaneo.hyper.logikdev.fr`, créer le premier

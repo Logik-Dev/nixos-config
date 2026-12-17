@@ -27,6 +27,14 @@ _: {
         ];
         text = builtins.readFile ./kaneo-relay.sh;
       };
+
+      # Le PAT d'exécution (sans Administration) est lu par systemd via
+      # LoadCredential puis exposé sous GITHUB_TOKEN au script de polling.
+      kaneoRelayPoll = pkgs.writeShellScript "kaneo-relay-poll" ''
+        set -eu
+        export GITHUB_TOKEN="$(<"$CREDENTIALS_DIRECTORY/github-agent-token")"
+        exec ${kaneoRelay}/bin/kaneo-relay poll
+      '';
     in
     {
       # The container runs as uid 1001, gid 0: secrets are readable by group
@@ -69,15 +77,54 @@ _: {
         };
       };
 
-      # Le relais GitHub Actions (workflow kaneo-relay.yml) poste les
-      # événements signés sur le webhook local de Kaneo.
+      # Le relais GitHub Actions (workflow kaneo-relay.yml, événements
+      # issues/issue_comment) poste les événements signés sur le webhook
+      # local de Kaneo.
       environment.systemPackages = [ kaneoRelay ];
 
       # Curseur des événements GitHub déjà relayés par `kaneo-relay poll`
-      # (écrit par le runner hyper, utilisateur logikdev).
+      # (timer systemd `kaneo-relay-poll` sous `logikdev`).
       systemd.tmpfiles.rules = [
         "d /var/lib/kaneo-relay 0750 logikdev root -"
       ];
+
+      # Rattrapage PR/push via l'API GitHub. Le `schedule` de GitHub Actions
+      # est best-effort (retards de 20–40 min, premier run jamais déclenché
+      # après merge) : le polling tourne donc sur un timer systemd local.
+      # Le workflow GitHub ne garde que issues/issue_comment (mode direct).
+      systemd.services.kaneo-relay-poll = {
+        description = "Relais GitHub -> Kaneo : rattrapage PR/push via l'API GitHub";
+        after = [ "network-online.target" ];
+        wants = [ "network-online.target" ];
+        environment = {
+          GITHUB_REPOSITORY = "Logik-Dev/nixos-config";
+          KANEO_GITHUB_INSTALLATION_ID = "193819527";
+        };
+        serviceConfig = {
+          Type = "oneshot";
+          User = "logikdev";
+          Group = "users";
+          # Le PAT d'exécution `github-agent-token` (sans Administration)
+          # reste hors du store ; systemd le lit en root et l'expose via
+          # $CREDENTIALS_DIRECTORY au wrapper qui pose GITHUB_TOKEN.
+          LoadCredential = "github-agent-token:${config.age.secrets."github-agent-token".path}";
+          ExecStart = kaneoRelayPoll;
+          # Un lot peut enchaîner plusieurs GET/POST (30 s max chacun) ;
+          # le défaut de 90 s couperait un rattrapage après une coupure.
+          TimeoutStartSec = "10min";
+        };
+      };
+
+      systemd.timers.kaneo-relay-poll = {
+        description = "Timer de rattrapage GitHub -> Kaneo (PR/push)";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "1min";
+          OnUnitActiveSec = "5min";
+          RandomizedDelaySec = "30s";
+          Persistent = false;
+        };
+      };
 
       # Kaneo stores everything in Postgres. The host cluster already gives
       # PITR (pgBackRest) and the offsite pg_dumpall, so no restic source is
@@ -198,6 +245,7 @@ _: {
       notify.services = [
         "podman-kaneo"
         "kaneo-db-password"
+        "kaneo-relay-poll"
       ];
     };
 }

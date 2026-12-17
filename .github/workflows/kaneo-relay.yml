@@ -4,15 +4,15 @@ name: Kaneo relay
 # Ce workflow tourne sur le runner self-hosted hyper depuis la branche par
 # défaut uniquement : aucun fichier workflow contrôlé par une branche de PR
 # n'est déclenché. issues/issue_comment sont relayés en temps réel (payload
-# authentique), pull_request/push sont rattrapés toutes les 5 min via l'API
-# GitHub (GET /repos/{repo}/events) puis reconstruits depuis l'API.
+# authentique) ; pull_request/push sont rattrapés toutes les 5 min par le
+# timer systemd `kaneo-relay-poll` sur hyper (l'API GitHub Events est lue et
+# les payloads reconstruits), pas par un cron `schedule` GitHub Actions
+# best-effort.
 on:
   issues:
     types: [opened, edited, closed, reopened, labeled, unlabeled]
   issue_comment:
     types: [created]
-  schedule:
-    - cron: "*/5 * * * *"
 
 permissions:
   contents: read
@@ -38,23 +38,3 @@ jobs:
             exit 0
           fi
           /run/current-system/sw/bin/kaneo-relay direct
-
-  poll:
-    name: relayer PR/push (rattrapage API)
-    if: github.repository == 'Logik-Dev/nixos-config' && github.event_name == 'schedule'
-    runs-on: [self-hosted, linux, x64, hyper]
-    timeout-minutes: 5
-    env:
-      KANEO_GITHUB_INSTALLATION_ID: "193819527"
-    steps:
-      - name: Relayer les événements PR/push depuis l'API GitHub
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [ ! -x /run/current-system/sw/bin/kaneo-relay ]; then
-            echo "kaneo-relay absent (déploiement en cours) — événements ignorés" >&2
-            exit 0
-          fi
-          /run/current-system/sw/bin/kaneo-relay poll
