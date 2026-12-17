@@ -122,6 +122,15 @@ let
           owner = "logikdev";
           mode = "0400";
         };
+        # PAT dédié au publieur d'audit (Issues: read/write seulement), lu par
+        # le runner hyper (logikdev) ; le secret est créé hors dépôt et la
+        # déclaration n'apparaît qu'une fois le fichier .age présent.
+        age.secrets."github-audit-token" =
+          lib.mkIf (builtins.pathExists ../../../secrets/hosts/hyper/github-audit-token.age)
+            {
+              owner = "logikdev";
+              mode = "0400";
+            };
         # Le clone d'hyper se met à jour tout seul (lab-doc lit docs/ par
         # chemin). Fetch toutes les 10 min ; rebase seulement si la working
         # copy est vide, pour ne pas concurrencer une session opencode.

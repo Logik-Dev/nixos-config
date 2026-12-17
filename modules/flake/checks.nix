@@ -110,6 +110,20 @@
       # `wires` existantes, `jsCode` compilable) + contrat du script de sync
       # (garde sans owner, import/publication, capture, échec d'import fatal)
       # vérifié avec des stubs `n8n`/`psql`. Doc : docs/n8n-workflows-plan.md.
+      # Tests Python du socle d'audit sécurité (validation, empreinte,
+      # dédup, parseurs gitleaks/zizmor/osv).
+      auditFindingsTests =
+        pkgs.runCommand "audit-findings-tests"
+          {
+            nativeBuildInputs = [ pkgs.python3 ];
+            scriptsSrc = ../../scripts;
+          }
+          ''
+            cp -r "$scriptsSrc" scripts
+            python3 -m unittest discover -s scripts/tests -v
+            touch $out
+          '';
+
       n8nDir = ../../modules/features/home/n8n;
       n8nWorkflowsDir = n8nDir + "/workflows";
 
@@ -540,6 +554,7 @@
         // {
           nu-check = nuCheck;
           restic-metrics-golden = resticMetricsGoldenCheck;
+          audit-findings-tests = auditFindingsTests;
           n8n-workflows = n8nWorkflowsCheck;
           docs-coverage = docsCoverage;
         };

@@ -98,6 +98,7 @@ Trois secrets agenix, jamais dans le store ni dans les secrets Actions :
 | `github-homelab-token` | hyper seulement | fine-grained `Logik-Dev/nixos-config` : `Administration: read/write`, `Issues: read/write`, `Pull requests: read/write`, `Contents: read` | owner `root` 0400 ; `tokenFile` des deux runners (enregistrement via `ExecStartPre` root), wizard/bootstrap |
 | `github-agent-token` | hyper + m4 | fine-grained `Logik-Dev/nixos-config` : `Pull requests: read/write`, `Contents: read` (**pas** `Administration`) | `GH_TOKEN` des shells (module `github-token`, hyper/m4 seulement) et d'`opencode-remote` via `LoadCredential` |
 | `opencode-auth` | hyper seulement | auth OpenCode (`opencode auth export`), pas un jeton GitHub | `github-pr` (auth du reviewer/fixer/développeur OpenCode) |
+| `github-audit-token` | hyper seulement | fine-grained `Logik-Dev/nixos-config` : `Issues: read/write`, `Metadata: read` | owner `logikdev` 0400 ; publieur du workflow `audit.yml` |
 
 Le PAT admin est réservé à l'enregistrement des runners et au wizard ; il n'est
 plus exposé aux shells ni à `opencode-remote`. `sonicmaster` n'a pas de
