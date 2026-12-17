@@ -6,6 +6,7 @@ let
     useUserPackages = true;
     modules = with inputs.self.modules.homeManager; [
       ai-agent
+      corpus
       desktop
       dev
       dev-rust

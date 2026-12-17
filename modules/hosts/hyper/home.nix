@@ -4,6 +4,7 @@ let
     host = "hyper";
     modules =
       (with inputs.self.modules.homeManager; [
+        corpus
         dev
         github-token
         kaneo-mcp

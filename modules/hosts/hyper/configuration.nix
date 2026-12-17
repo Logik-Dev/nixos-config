@@ -10,6 +10,7 @@ let
       audio
       common
       cross-seed
+      corpus-cli
       disableNetworkManager
       ddns
       docs
@@ -59,7 +60,6 @@ let
       router-tailscale
       seedbox
       semis
-      semis-cli
       slskd
       smartd
       syncthing

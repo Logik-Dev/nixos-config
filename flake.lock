@@ -45,6 +45,26 @@
         "type": "github"
       }
     },
+    "corpus-cli": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797524124,
+        "narHash": "sha256-zN+76jxul9X4I7Z6xg2eAqJV37+Vpcnc80y+cBwxPu0=",
+        "owner": "Logik-Dev",
+        "repo": "corpus-cli",
+        "rev": "780a7694e9d5ec861d951a974886a117716aae5f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Logik-Dev",
+        "repo": "corpus-cli",
+        "type": "github"
+      }
+    },
     "crane": {
       "locked": {
         "lastModified": 1780532242,
@@ -471,6 +491,7 @@
       "inputs": {
         "agenix": "agenix",
         "agenix-rekey": "agenix-rekey",
+        "corpus-cli": "corpus-cli",
         "devshell": "devshell_2",
         "disko": "disko",
         "flake-parts": "flake-parts_2",
