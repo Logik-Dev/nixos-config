@@ -102,7 +102,7 @@ jobs:
           timeout --kill-after=30s 30m opencode run --standalone --agent auditor --archived --auto \
             --file audit-context/findings-deterministic.json \
             --file audit-context/existing-issues.json \
-            "Audite la sécurité du dépôt nixos-config au commit ${GITHUB_SHA}. Les fichiers joints contiennent les constats déterministes déjà connus et le résumé des issues d'audit existantes. Rends uniquement le bloc JSON de constats demandé." \
+            "Audit the security of the nixos-config repository at commit ${GITHUB_SHA}. The attached files contain the already known deterministic findings and the summary of existing audit issues. Return only the requested findings JSON block." \
             > "$RUNNER_TEMP/audit-agent.out" 2> "$RUNNER_TEMP/audit-agent.err"
           rc=$?
           set -e

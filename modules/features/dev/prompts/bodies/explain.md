@@ -1,8 +1,8 @@
-Explique ce que fait ce code et, surtout, **pourquoi** il est écrit ainsi :
-la contrainte qui a imposé cette forme plutôt qu'une autre, plus évidente.
+Explain what this code does and, above all, **why** it is written this way:
+the constraint that forced this shape rather than a more obvious one.
 
-Si un commentaire ou un nom documente déjà l'intention, ne le paraphrase pas —
-va à ce qu'il ne dit pas.
+If a comment or a name already documents the intent, do not paraphrase it —
+go to what it does not say.
 
-Nomme explicitement ce dont tu n'es pas sûr, au lieu de combler par une
-hypothèse plausible. Pas de préambule, pas de résumé final.
+Explicitly name what you are unsure about, instead of filling the gap with a
+plausible assumption. No preamble, no final summary.

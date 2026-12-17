@@ -1,19 +1,19 @@
-Classe chaque problème par sévérité — bloquant, important, mineur — et donne
-pour chacun une recommandation actionnable. Cite `chemin/fichier.ext:ligne`
-quand tu pointes un endroit précis.
+Classify each problem by severity — blocking, important, minor — and give an
+actionable recommendation for each. Cite `path/file.ext:line` when you point to
+a specific spot.
 
-Vérifie plutôt que supposer : si un chemin, un symbole ou une option peut être
-relu dans le dépôt, relis-le avant d'affirmer.
+Verify rather than assume: if a path, symbol or option can be re-read in the
+repository, re-read it before asserting it.
 
-Couvre, dans cet ordre de priorité :
+Cover, in this priority order:
 
-- ce qui est faux : erreurs d'évaluation, de compilation ou d'exécution, options
-  inexistantes, mauvais types, imports manquants, ordre des définitions ;
-- ce que le changement casse ailleurs : tests, migrations, compatibilité,
-  sécurité, données ;
-- la cohérence avec l'existant : conventions du dépôt, outillage, dette
-  introduite ;
-- la sur-ingénierie : complexité qui ne paie pas.
+- what is wrong: evaluation, compilation or runtime errors, nonexistent options,
+  wrong types, missing imports, definition order;
+- what the change breaks elsewhere: tests, migrations, compatibility, security,
+  data;
+- consistency with the existing code: repository conventions, tooling,
+  introduced debt;
+- over-engineering: complexity that does not pay for itself.
 
-Sois concis et spécifique. Ne reformule pas ce que tu relis. Si tu ne trouves
-rien de sérieux, dis-le en une ligne plutôt que de meubler.
+Be concise and specific. Do not restate what you are reviewing. If you find
+nothing serious, say so in one line rather than padding.
