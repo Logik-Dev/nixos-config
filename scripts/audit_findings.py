@@ -96,7 +96,8 @@ def validate_finding(raw):
 
 
 def finding_key(finding):
-    payload = "%s\n%s" % (finding["rule"], finding["anchor"])
+    anchor = re.sub(r":\d+(?::\d+)?$", "", finding["anchor"])
+    payload = "%s\n%s" % (finding["rule"], anchor)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
@@ -248,6 +249,8 @@ def summarize_issues(issues):
     summary = []
     for issue in issues:
         if issue.get("pull_request"):
+            continue
+        if str(issue.get("state", "")).lower() != "open":
             continue
         body = issue.get("body", "") or ""
         rule = RULE_RE.search(body)

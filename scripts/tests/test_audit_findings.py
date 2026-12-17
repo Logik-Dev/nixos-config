@@ -55,8 +55,8 @@ class ValidateAndMergeTests(unittest.TestCase):
             af.validate_finding(finding(source="nuclei"))
 
     def test_key_is_stable_and_ignores_line_number(self):
-        a = af.validate_finding(finding())
-        b = af.validate_finding(finding(anchor="modules/features/networking/traefik/dynamic.nix#traefik.services.foo.enableAuthelia"))
+        a = af.validate_finding(finding(anchor="modules/features/tools/foo.py:12"))
+        b = af.validate_finding(finding(anchor="modules/features/tools/foo.py:42"))
         self.assertEqual(af.finding_key(a), af.finding_key(b))
 
     def test_dedup_keeps_highest_severity(self):
@@ -138,6 +138,19 @@ class PlanTests(unittest.TestCase):
                 }
             ],
         )
+
+    def test_summarize_issues_excludes_closed_issues(self):
+        body = (
+            "<!-- audit-key:0123456789abcdef -->\n"
+            "- **Règle** : `agent/exposure`\n"
+            "- **Ancrage** : `modules/x.nix#option`\n"
+        )
+        issues = [
+            {"number": 1, "title": "Ouverte", "state": "open", "body": body},
+            {"number": 2, "title": "Fermée", "state": "closed", "body": body},
+        ]
+        summary = af.summarize_issues(issues)
+        self.assertEqual([item["number"] for item in summary], [1])
 
     def test_render_issue_contains_marker_and_no_secret(self):
         f = af.validate_finding(finding())

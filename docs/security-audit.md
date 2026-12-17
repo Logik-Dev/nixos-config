@@ -14,10 +14,13 @@ par problème, synchronisée vers Kaneo par `kaneo-relay` (`issues.opened`).
 2. **`auditor`** (runner `hyper-pr`) : agent OpenCode `auditor` en lecture seule
    stricte (pas de shell, édition, réseau, sous-agent ni Kaneo), prompt dans
    `modules/features/dev/_opencode-settings.nix`. Il rend un unique bloc JSON
-   de constats ; `scripts/audit_findings.py extract` le valide.
+   de constats ; `scripts/audit_findings.py extract` le valide. Le contexte
+   `existing-issues.json` ne contient que les issues d'audit encore ouvertes
+   (les issues fermées sont exclues par `summarize-issues`).
 3. **`publish`** (runner `hyper`, `logikdev`) : fusionne les constats,
-   calcule une clé stable `sha256(rule + "\n" + anchor)[:16]`, relit les issues
-   labellisées `audit` et applique le plan :
+   calcule une clé stable `sha256(rule + "\n" + anchor)[:16]` (l'ancrage est
+   normalisé sans suffixe de ligne `:LIGNE` ou `:LIGNE:COLONNE`), relit les
+   issues labellisées `audit` et applique le plan :
    - absente → création d'une issue avec marqueur `<!-- audit-key:KEY -->` ;
    - ouverte → ignorée ;
    - fermée `completed` → réouverture + commentaire ;
