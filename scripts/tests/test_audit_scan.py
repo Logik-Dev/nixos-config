@@ -28,6 +28,10 @@ class GitleaksTests(unittest.TestCase):
         self.assertEqual(findings[0]["source"], "gitleaks")
         self.assertEqual(findings[0]["category"], "secrets")
         self.assertEqual(findings[0]["file"], "modules/foo.nix")
+        self.assertNotIn("modules/foo.nix", findings[0]["title"])
+        self.assertEqual(
+            findings[0]["title"], "Secret potentiel détecté (generic-api-key)"
+        )
 
 
 class ZizmorTests(unittest.TestCase):

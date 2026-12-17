@@ -4,8 +4,8 @@ useDefault = true
 [allowlist]
 description = "Faux positifs connus du dépôt (identifiants publics, fixtures de test)"
 paths = [
-  '''^scripts/tests/''',
-  '''^\.envrc$''',
+  '''(^|/)scripts/tests/''',
+  '''(^|/)\.envrc$''',
 ]
 regexes = [
   '''age1[a-z0-9]{20,}''',
