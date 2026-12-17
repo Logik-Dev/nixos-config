@@ -25,9 +25,6 @@ let
       io-scheduler
       kaneo
       kvm-intel
-      lab-actions
-      lab-doc
-      lab-facts
       logikdev
       blackbox
       alertmanager
@@ -59,7 +56,6 @@ let
       restoreDrill
       router-tailscale
       seedbox
-      semis
       slskd
       smartd
       syncthing
@@ -135,25 +131,16 @@ let
               owner = "logikdev";
               mode = "0400";
             };
-        # Le clone d'hyper se met à jour tout seul (lab-doc lit docs/ par
-        # chemin). Fetch toutes les 10 min ; rebase seulement si la working
-        # copy est vide, pour ne pas concurrencer une session opencode.
+        # Le clone d'hyper se met à jour tout seul. Fetch toutes les 10 min ;
+        # rebase seulement si la working copy est vide, pour ne pas
+        # concurrencer une session opencode.
         homelab.repoSync.enable = true;
         homelab.repoSync.extraRepos = [
           {
             name = "corpus";
             path = "/home/logikdev/Homelab/corpus";
           }
-          {
-            name = "semis";
-            path = "/home/logikdev/Homelab/semis";
-          }
-          {
-            name = "semis_cli";
-            path = "/home/logikdev/Homelab/semis-cli";
-          }
         ];
-        homelab.semis.enable = true;
       }
       # Serveur OpenCode distant pour l'app iPhone. Le mot de passe vient du
       # secret agenix `opencode-server-password` (LoadCredential) ; Tailscale

@@ -64,10 +64,6 @@
       url = "github:Logik-Dev/corpus-cli";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Hub semis : conservé jusqu'à la suppression du module semis (Task 9).
-    semis = {
-      url = "github:Logik-Dev/semis-cli";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    # Hub semis retiré : le corpus centralisé et sa CLI remplacent l'ancien hub.
   };
 }

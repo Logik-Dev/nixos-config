@@ -364,41 +364,6 @@
           ) "traefik.services.${k} : health.unit '${health.unit}' ne correspond à aucune unité systemd"
       ) serviceNames;
 
-      # Phase 6 : `lab.actions` est le pouvoir de l'UI lab-doc. Le check
-      # garantit que chaque entrée pointe une unité réelle et démarrable
-      # manuellement — ni unité inexistante, ni unité que systemd refuse de
-      # démarrer (`RefuseManualStart`), sur laquelle l'UI ne pourrait rien.
-      labActions = hyperConfig.lab.actions;
-      actionGaps = lib.concatMap (
-        name:
-        let
-          action = labActions.${name};
-          serviceName = lib.removeSuffix ".service" action.unit;
-          isService = lib.hasSuffix ".service" action.unit;
-          hasService = lib.hasAttr serviceName hyperConfig.systemd.services;
-          refusesManualStart =
-            lib.attrByPath [ serviceName "unitConfig" "RefuseManualStart" ] false hyperConfig.systemd.services
-            || lib.attrByPath [
-              serviceName
-              "serviceConfig"
-              "RefuseManualStart"
-            ] false hyperConfig.systemd.services;
-        in
-        lib.optional (
-          builtins.match "[A-Za-z0-9_-]+" name == null
-        ) "lab.actions.${name} : nom invalide (attendu [A-Za-z0-9_-]+)"
-        ++ lib.optional (
-          !isService
-        ) "lab.actions.${name} : l'unité '${action.unit}' doit être un service (suffixe .service)"
-        ++ lib.optional (
-          isService && !hasService
-        ) "lab.actions.${name} : unité '${action.unit}' absente de config.systemd.services"
-        ++ lib.optional (
-          action.description == ""
-        ) "lab.actions.${name} : description vide (affichée dans l'UI)"
-        ++ lib.optional refusesManualStart "lab.actions.${name} : '${action.unit}' porte RefuseManualStart (démarrage manuel refusé)"
-      ) (builtins.attrNames labActions);
-
       servicePorts = builtins.filter (x: x.port != null) (
         lib.mapAttrsToList (k: v: {
           name = k;
@@ -418,8 +383,7 @@
         dns = 3000; # mdBook local m4
         grafana = 3002;
         home = 3004; # glance
-        docs = 3005; # mdBook hyper
-        lab = 3010; # lab-doc (phase 2)
+        docs = 3005; # MkDocs hyper
       };
       reservedPortGaps =
         lib.concatMap (
@@ -445,28 +409,6 @@
           ) services
         );
 
-      # L'inventaire des secrets est désormais **dérivé** (page /secrets de
-      # lab-doc : chemin, owner, mode, consommateurs, rekey) : la règle
-      # « mentionné dans docs/ » de la phase 3 n'a plus d'objet (même bascule
-      # que le `doc` explicite pour les services).
-
-      parsedRules = lib.concatMap (
-        chunk:
-        let
-          doc = builtins.fromJSON chunk;
-        in
-        lib.concatMap (g: g.rules or [ ]) (doc.groups or [ ])
-      ) hyperConfig.services.prometheus.rules;
-      # Chaque règle doit porter le runbook lab-doc dérivé de son nom
-      # (`prometheus-alerts.nix` le pose automatiquement ; ce check attrape
-      # une règle ajoutée hors de ce chemin).
-      labAlertsBase = "https://lab.${hyperConfig.networking.hostName}.${hyperConfig.constants.domain}/alerts/";
-      rulesWithoutRunbook = lib.unique (
-        map (r: r.alert) (
-          builtins.filter (r: !(lib.hasPrefix labAlertsBase (r.annotations.runbook_url or ""))) parsedRules
-        )
-      );
-
       optionNamespaces = [
         "traefik"
         "musique"
@@ -474,7 +416,6 @@
         "backups"
         "notify"
         "vpn"
-        "lab"
       ];
       walkOptions =
         path: v:
@@ -500,8 +441,6 @@
           ++ servicesWithBadHealth;
         ports = map (p: "port dupliqué : ${p}") duplicatePorts ++ reservedPortGaps;
         options = map (o: "option maison sans description : ${o}") emptyOptionDescriptions;
-        runbooks = map (a: "règle Prometheus sans runbook lab-doc : ${a}") rulesWithoutRunbook;
-        actions = actionGaps;
       };
 
       strictCategories = [
@@ -510,8 +449,6 @@
         "services"
         "ports"
         "options"
-        "runbooks"
-        "actions"
       ];
       warnCategories = [ ];
       mkGapLines = cats: lib.concatMap (c: map (g: "[${c}] ${g}") docsGaps.${c}) cats;

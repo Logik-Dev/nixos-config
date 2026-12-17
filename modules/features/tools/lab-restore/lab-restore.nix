@@ -19,8 +19,6 @@ in
         buildAndTestSubdir = "lab-restore";
         postPatch = ws.stubMembers [
           "homelab-tools"
-          "lab-core"
-          "lab-doc"
         ];
       };
 

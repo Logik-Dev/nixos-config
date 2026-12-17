@@ -18,8 +18,6 @@ in
         cargoLock.lockFile = ../Cargo.lock;
         buildAndTestSubdir = "homelab-tools";
         postPatch = ws.stubMembers [
-          "lab-core"
-          "lab-doc"
           "lab-restore"
         ];
       };

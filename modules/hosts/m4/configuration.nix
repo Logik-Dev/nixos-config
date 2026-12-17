@@ -9,7 +9,6 @@ let
       corpus-cli
       gmail-cleanup
       hetznerStoragebox
-      lab-facts
       logikdev
       neovim-full
       ollama
