@@ -1,0 +1,197 @@
+name: Security audit
+
+# Audit sécurité après chaque merge sur main ou manuellement (workflow_dispatch
+# sur main). Le scan et l'agent tournent sur hyper-pr (sandboxé, sans jeton
+# d'écriture) ; le publieur tourne sur hyper (logikdev) avec le PAT agenix
+# github-audit-token (Issues: read/write uniquement). Une issue créée par ce
+# PAT déclenche kaneo-relay (issues.opened) -> tâche Kaneo, sans doublon grâce
+# au marqueur audit-key.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Simuler la publication (aucune issue créée)"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: security-audit-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: scan déterministe
+    if: github.repository == 'Logik-Dev/nixos-config' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, hyper-pr]
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Outils déterministes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit-deterministic
+          python3 scripts/audit_scan.py scan \
+            --root . \
+            --tmp-dir "$RUNNER_TEMP" \
+            --out audit-deterministic/findings.json
+      - name: Uploader les constats déterministes
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: audit-deterministic
+          path: audit-deterministic/findings.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  auditor:
+    name: audit agent (lecture seule)
+    needs: scan
+    if: always() && github.repository == 'Logik-Dev/nixos-config' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, hyper-pr]
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Télécharger les constats déterministes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          name: audit-deterministic
+          path: audit-context
+      - name: Résumer les issues d'audit ouvertes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit-context
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/issues?labels=audit&state=all&per_page=100" \
+            > "$RUNNER_TEMP/existing-issues.json"
+          if [ -f audit-context/findings.json ]; then
+            mv audit-context/findings.json audit-context/findings-deterministic.json
+          else
+            printf '{"findings":[]}\n' > audit-context/findings-deterministic.json
+          fi
+          python3 scripts/audit_findings.py summarize-issues \
+            --input "$RUNNER_TEMP/existing-issues.json" \
+            --out audit-context/existing-issues.json
+      - name: Audit par agent OpenCode
+        shell: bash
+        env:
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+        run: |
+          set +e
+          timeout --kill-after=30s 30m opencode run --standalone --agent auditor --archived --auto \
+            --file audit-context/findings-deterministic.json \
+            --file audit-context/existing-issues.json \
+            "Audite la sécurité du dépôt nixos-config au commit ${GITHUB_SHA}. Les fichiers joints contiennent les constats déterministes déjà connus et le résumé des issues d'audit existantes. Rends uniquement le bloc JSON de constats demandé." \
+            > "$RUNNER_TEMP/audit-agent.out" 2> "$RUNNER_TEMP/audit-agent.err"
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "L'agent auditor a échoué (code $rc)" >&2
+            tail -n 40 "$RUNNER_TEMP/audit-agent.err" >&2 || true
+            exit 1
+          fi
+          mkdir -p audit-agent
+          python3 scripts/audit_findings.py extract \
+            --input "$RUNNER_TEMP/audit-agent.out" \
+            --output audit-agent/findings.json
+      - name: Uploader les constats de l'agent
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: audit-agent
+          path: audit-agent/findings.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  publish:
+    name: publier les issues
+    needs: [scan, auditor]
+    if: always() && !cancelled() && github.repository == 'Logik-Dev/nixos-config' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, hyper]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Télécharger les constats déterministes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          name: audit-deterministic
+          path: collected/deterministic
+      - name: Télécharger les constats de l'agent
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          name: audit-agent
+          path: collected/agent
+      - name: Publier les issues (dédupliquées)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          inputs=()
+          for f in collected/deterministic/findings.json collected/agent/findings.json; do
+            if [ -s "$f" ]; then inputs+=(--input "$f"); fi
+          done
+          if [ "${#inputs[@]}" -eq 0 ]; then
+            echo "Aucun constat collecté (échec des jobs amont ?)" >&2
+          else
+            python3 scripts/audit_findings.py merge "${inputs[@]}" --output "$RUNNER_TEMP/merged.json"
+          fi
+          if [ -s "$RUNNER_TEMP/merged.json" ]; then
+            gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/issues?labels=audit&state=all&per_page=100" \
+              > "$RUNNER_TEMP/existing-issues.json"
+            if [ ! -r /run/agenix/github-audit-token ]; then
+              echo "Secret /run/agenix/github-audit-token absent" >&2
+              exit 1
+            fi
+            python3 scripts/audit_findings.py plan \
+              --findings "$RUNNER_TEMP/merged.json" \
+              --issues "$RUNNER_TEMP/existing-issues.json" \
+              --out "$RUNNER_TEMP/plan.json"
+            extra=()
+            if [ "$DRY_RUN" = "true" ]; then extra+=(--dry-run); fi
+            python3 scripts/audit_findings.py apply \
+              --plan "$RUNNER_TEMP/plan.json" \
+              --token-file /run/agenix/github-audit-token \
+              --repo "$GITHUB_REPOSITORY" \
+              --commit "$GITHUB_SHA" \
+              "${extra[@]}" \
+              --out "$RUNNER_TEMP/publish-result.json"
+            cat "$RUNNER_TEMP/publish-result.json"
+          fi
+      - name: Signaler un amont en échec
+        if: needs.scan.result != 'success' || needs.auditor.result != 'success'
+        shell: bash
+        run: |
+          echo "Un collecteur a échoué (scan=${{ needs.scan.result }}, auditor=${{ needs.auditor.result }})." >&2
+          exit 1

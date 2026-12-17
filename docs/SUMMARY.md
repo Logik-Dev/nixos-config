@@ -28,6 +28,7 @@
 - [ACL Tailscale — versionner et appliquer](tailscale-acl.md)
 - [OpenCode distant (iPhone) — serveur hyper + app officielle](remote-opencode.md)
 - [Pipeline GitHub Actions — PR, revue par agent, déploiement sur main](ci-github-actions.md)
+- [Audit sécurité automatique GitHub → Kaneo](security-audit.md)
 - [OpenCode — skills et environnement agent](opencode-skills.md)
 - [Dictée macOS (Handy) — installation et réglages](dictation.md)
 - [EdgeRouter X — accès, Tailscale et dépannage](edgerouter.md)

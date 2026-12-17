@@ -77,6 +77,10 @@ _: {
       };
 
       config = lib.mkIf cfg.enable {
+        # Python 3 (stdlib) pour le publieur d'audit, exécuté par le runner
+        # hyper sous logikdev (PATH = /run/current-system/sw/bin).
+        environment.systemPackages = [ pkgs.python3 ];
+
         # User système dédié aux jobs de PR : pas de sudo, pas d'accès au home
         # de logikdev ni au PAT admin. Le passwd home est accessible à OpenCode
         # pour sa config (/etc/github-pr) ; l'auth (opencode-auth) est importée
@@ -191,6 +195,10 @@ _: {
             gnugrep
             gnused
             findutils
+            python3
+            gitleaks
+            zizmor
+            osv-scanner
           ];
           extraEnvironment = {
             HOME = "/var/lib/github-pr";
