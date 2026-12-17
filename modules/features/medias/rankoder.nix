@@ -17,13 +17,6 @@
       enableAuthelia = true;
       category = "Médias";
       icon = "di:rankoder";
-      doc = {
-        path = "services.md";
-        anchor = "services-exposes";
-      };
-      health = {
-        unit = "rankoder.service";
-      };
     };
 
     notify.services = [ "rankoder" ];

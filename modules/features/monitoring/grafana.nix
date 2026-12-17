@@ -72,13 +72,6 @@ _: {
         enableAuthelia = true;
         category = "Supervision";
         icon = "di:grafana";
-        doc = {
-          path = "monitoring.md";
-          anchor = "grafana";
-        };
-        health = {
-          unit = "grafana.service";
-        };
       };
 
       notify.services = [ "grafana" ];

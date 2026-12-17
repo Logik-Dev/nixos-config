@@ -260,7 +260,7 @@
 
       # --- config-coverage -------------------------------------------------
       # Invariants de configuration NixOS (ports et descriptions d'options) :
-      # pur eval, sans dépendance aux docs ni à lab-doc.
+      # pur eval, sans dépendance à la documentation publiée.
       hyperConfig = inputs.self.nixosConfigurations.hyper.config;
       services = hyperConfig.traefik.services;
 

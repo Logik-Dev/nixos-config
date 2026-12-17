@@ -20,13 +20,6 @@ _: {
         enableAuthelia = true;
         category = "Médias";
         icon = "di:sonarr";
-        doc = {
-          path = "services.md";
-          anchor = "services-exposes";
-        };
-        health = {
-          unit = "sonarr.service";
-        };
       };
 
       notify.services = [ "sonarr" ];

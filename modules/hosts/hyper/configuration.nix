@@ -100,10 +100,6 @@ let
           owner = "logikdev";
           mode = "0400";
         };
-        age.secrets."github-semis-deploy-key" = {
-          owner = "logikdev";
-          mode = "0400";
-        };
         age.secrets."github-corpus-deploy-key" = {
           owner = "logikdev";
           mode = "0400";

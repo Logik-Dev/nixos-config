@@ -28,13 +28,6 @@ _: {
       # même raison que Jellyfin. Navidrome a son propre système de comptes.
       category = "Médias";
       icon = "di:navidrome";
-      doc = {
-        path = "music-library-plan.md";
-        anchor = "navidrome";
-      };
-      health = {
-        unit = "navidrome.service";
-      };
     };
 
     notify.services = [ "navidrome" ];

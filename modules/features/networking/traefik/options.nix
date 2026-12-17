@@ -75,49 +75,6 @@ let
                 default = null;
               };
 
-              doc = lib.mkOption {
-                description = ''
-                  Référence documentaire du service : chemin relatif à `docs/`
-                  et ancre explicite (`{#id}` posée sur un chapitre), sans `#`.
-                  `checks.docs-coverage` exige que le chemin et l'ancre
-                  existent réellement ; c'est l'endgame du grep de phase 3
-                  (cf. `~/Homelab/corpus/archive/lab-doc-plan.md`).
-                '';
-                type = lib.types.nullOr (
-                  lib.types.submodule {
-                    options = {
-                      path = lib.mkOption {
-                        description = "Fichier markdown relatif à docs/ (ex. `services.md`).";
-                        type = lib.types.str;
-                      };
-                      anchor = lib.mkOption {
-                        description = "Ancre explicite du chapitre cible, sans `#` (ex. `services-exposes`).";
-                        type = lib.types.str;
-                      };
-                    };
-                  }
-                );
-                default = null;
-              };
-
-              health = lib.mkOption {
-                description = ''
-                  Sonde de l'état vivant (phase 4 de `~/Homelab/corpus/archive/lab-doc-plan.md`) :
-                  unité systemd qui porte le service. Sérialisée dans
-                  `facts.json`, interrogée par `lab-doc` (`systemctl is-active`).
-                  `checks.docs-coverage` exige que l'unité existe dans le
-                  système.
-                '';
-                type = lib.types.nullOr (
-                  lib.types.submodule {
-                    options.unit = lib.mkOption {
-                      description = "Nom complet de l'unité systemd (ex. `seerr.service`).";
-                      type = lib.types.str;
-                    };
-                  }
-                );
-                default = null;
-              };
             };
           }
         );

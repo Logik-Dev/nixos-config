@@ -112,13 +112,6 @@ _: {
         enableAuthelia = true;
         category = "Automatisation";
         icon = "di:n8n";
-        doc = {
-          path = "services.md";
-          anchor = "services-exposes";
-        };
-        health = {
-          unit = "n8n.service";
-        };
       };
 
       notify.services = [

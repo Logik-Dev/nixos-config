@@ -36,8 +36,6 @@ def main [] {
         {pattern: '(?i)\bnix[\s-]?darwin\b', replacement: 'nix-darwin'}
         {pattern: '(?i)\bhome[\s-]?manager\b', replacement: 'home-manager'}
         {pattern: '(?i)\bflake[\s-]?parts\b', replacement: 'flake-parts'}
-        {pattern: '(?i)\blab[\s-]?doc\b', replacement: 'lab-doc'}
-        {pattern: '(?i)\blab[\s-]?facts\b', replacement: 'lab-facts'}
         {pattern: '(?i)\bhomelab[\s-]?tools\b', replacement: 'homelab-tools'}
         {pattern: '(?i)\bsonic[\s-]?master\b', replacement: 'sonicmaster'}
 

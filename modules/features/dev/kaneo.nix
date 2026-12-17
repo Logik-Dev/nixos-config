@@ -235,11 +235,6 @@ _: {
         enableAuthelia = false;
         category = "Automatisation";
         title = "Kaneo";
-        doc = {
-          path = "kaneo.md";
-          anchor = "kaneo";
-        };
-        health.unit = "podman-kaneo.service";
       };
 
       notify.services = [

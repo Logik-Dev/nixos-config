@@ -22,13 +22,6 @@ _: {
         enableAuthelia = false;
         category = "Médias";
         icon = "di:audiobookshelf";
-        doc = {
-          path = "services.md";
-          anchor = "services-exposes";
-        };
-        health = {
-          unit = "audiobookshelf.service";
-        };
       };
 
       notify.services = [ "audiobookshelf" ];

@@ -19,10 +19,10 @@ let
             address = "http://localhost:9091/api/authz/forward-auth";
             trustForwardHeader = "true";
             # `Remote-Name` est volontairement absent : c'est le nom affiché
-            # (UTF-8, « Cédric Maunier »). tiny_http (lab-doc) rejette les
-            # valeurs d'en-tête non-ASCII et ferme la connexion sans réponse →
-            # 502 « Bad Gateway » de Traefik, sans log d'erreur. Aucun backend
-            # ne lit Remote-Name (seul paperless lit Remote-User).
+            # (UTF-8, « Cédric Maunier »). Un backend strict (tiny_http) rejette
+            # les valeurs d'en-tête non-ASCII et ferme la connexion sans
+            # réponse → 502 « Bad Gateway » de Traefik, sans log d'erreur.
+            # Aucun backend ne lit Remote-Name (seul paperless lit Remote-User).
             authResponseHeaders = "Remote-User,Remote-Groups,Remote-Email";
           };
 

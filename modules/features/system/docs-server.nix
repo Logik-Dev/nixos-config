@@ -41,13 +41,6 @@
       traefik.services.docs = {
         port = 3005;
         enableAuthelia = true;
-        doc = {
-          path = "documentation-plan.md";
-          anchor = "docs";
-        };
-        health = {
-          unit = "mkdocs-docs.service";
-        };
       };
 
       notify.services = [ "mkdocs-docs" ];

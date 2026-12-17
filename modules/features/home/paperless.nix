@@ -15,13 +15,6 @@ _: {
         enableAuthelia = true;
         category = "Maison";
         icon = "di:paperless-ngx";
-        doc = {
-          path = "services.md";
-          anchor = "services-exposes";
-        };
-        health = {
-          unit = "paperless-web.service";
-        };
       };
 
       services.paperless = {

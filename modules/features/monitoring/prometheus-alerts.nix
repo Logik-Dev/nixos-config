@@ -625,7 +625,7 @@ _: {
                     labels.severity = "warning";
                     annotations = {
                       summary = "Routeur EdgeOS absent du tailnet";
-                      description = "hyper's tailscaled reports the `router` peer offline (router_tailscale_online=0). Le WebUI LAN peut rester joignable sur https://192.168.20.1 ou https://192.168.10.1 : vérifier tailscaled sur le routeur et l'expiration de clé. Runbook : ${docsBase}/edgerouter.html#depannage";
+                      description = "hyper's tailscaled reports the `router` peer offline (router_tailscale_online=0). Le WebUI LAN peut rester joignable sur https://192.168.20.1 ou https://192.168.10.1 : vérifier tailscaled sur le routeur et l'expiration de clé. Runbook : ${docsBase}/projects/nixos-config/edgerouter/#depannage";
                     };
                   }
                   {
