@@ -15,7 +15,7 @@ _: {
       # This is the instrument the C3 gate was missing. `node_pressure_io_*` is
       # host-wide and counts *any* task stalled on IO, snapraid included, so it
       # rises when BFQ works as intended — it cannot tell the two groups apart
-      # (docs/resource-control-plan.md §C3, révision 4).
+      # (~/Homelab/corpus/archive/resource-control-plan.md §C3, révision 4).
       watched = [
         # victims
         "system.slice/jellyfin.service"

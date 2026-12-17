@@ -36,7 +36,7 @@ _: {
 
       # /mnt/ultra est monté `nofail` : sans dépendance de montage, un démarrage
       # avant le disque écrirait la base dans le disque racine (cf.
-      # docs/services.md, « Contraintes /mnt/ultra »). radarr/sonarr/jellyfin
+      # ~/Homelab/corpus/docs/projects/nixos-config/services.md, « Contraintes /mnt/ultra »). radarr/sonarr/jellyfin
       # n'ont pas encore cette garde — à généraliser dans lib/_media-service.nix
       # plutôt qu'à recopier.
       systemd.services.lidarr.unitConfig.RequiresMountsFor = [ "/mnt/ultra" ];

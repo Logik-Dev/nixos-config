@@ -3,7 +3,7 @@ let
 
   flake.modules.generic.nixvim.imports = [ picker ];
 
-  # Lot E6 (`docs/nixvim-sur-m4-plan.md` §08, décision 2 révisée) : snacks.picker
+  # Lot E6 (`~/Homelab/corpus/archive/nixvim-sur-m4-plan.md` §08, décision 2 révisée) : snacks.picker
   # remplace telescope. `ui_select` (défaut snacks, posé explicitement) reprend
   # le rôle de `telescope-ui-select` — il alimente notamment `vim.ui.select` de
   # `refactoring`. `todo-comments` 1.5.0 s'enregistre lui-même dans

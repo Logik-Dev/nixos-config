@@ -157,7 +157,7 @@ let
       # gmail-cleanup : timers suspendus le 2026-11-02, le temps de le remplacer
       # par n8n. Les unités et le CLI restent définis (runs manuels et lecture
       # seule m4), mais aucun scan/purge automatique. Réactiver l'option suffit
-      # à reprendre — le runbook reste docs/gmail-cleanup-plan.md.
+      # à reprendre — le runbook reste ~/Homelab/corpus/docs/projects/nixos-config/gmail-cleanup-plan.md.
       { gmail-cleanup.timers.enable = false; }
       # AirVPN WireGuard for torrenting
       (

@@ -81,7 +81,7 @@ let
                   et ancre explicite (`{#id}` posée sur un chapitre), sans `#`.
                   `checks.docs-coverage` exige que le chemin et l'ancre
                   existent réellement ; c'est l'endgame du grep de phase 3
-                  (cf. `docs/lab-doc-plan.md`).
+                  (cf. `~/Homelab/corpus/archive/lab-doc-plan.md`).
                 '';
                 type = lib.types.nullOr (
                   lib.types.submodule {
@@ -102,7 +102,7 @@ let
 
               health = lib.mkOption {
                 description = ''
-                  Sonde de l'état vivant (phase 4 de `docs/lab-doc-plan.md`) :
+                  Sonde de l'état vivant (phase 4 de `~/Homelab/corpus/archive/lab-doc-plan.md`) :
                   unité systemd qui porte le service. Sérialisée dans
                   `facts.json`, interrogée par `lab-doc` (`systemctl is-active`).
                   `checks.docs-coverage` exige que l'unité existe dans le

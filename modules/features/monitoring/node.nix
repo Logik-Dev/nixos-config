@@ -9,7 +9,7 @@ _: {
       # glance, cross-seed, freeleech-farmer, audiobookshelf, pg-dumpall,
       # pgbackrest-{default-weekly,metrics,stanza-create}, podman-bindery. For
       # those, notify-failure was the *only* channel, and it is the one that used
-      # to lose messages (docs/notifications-plan.md §2.4).
+      # to lose messages (~/Homelab/corpus/archive/notifications-plan.md §2.4).
       #
       # Union, not replacement: these prefixes also cover units that are watched
       # without being notified (ntfy itself, restic-verify,

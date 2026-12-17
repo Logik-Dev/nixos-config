@@ -4,7 +4,7 @@
 # Exécuté par `systemd.services.n8n.preStart`, donc DANS le sandbox du service
 # (DynamicUser + StateDirectory, monté en idmapped mount) : c'est la seule
 # façon d'accéder à la base et au dossier utilisateur — `sudo -u n8n` depuis
-# l'hôte échoue (EACCES), cf. docs/n8n-workflows-plan.md §2.
+# l'hôte échoue (EACCES), cf. ~/Homelab/corpus/archive/n8n-workflows-plan.md §2.
 #
 # Contrat d'environnement (posé par le wrapper du module ; surchargé par
 # checks.n8n-workflows pour tester le contrat) :

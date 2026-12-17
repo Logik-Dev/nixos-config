@@ -91,7 +91,7 @@
                   # kind of failure, and scope the body to the invocation that
                   # actually failed — the previous version had none of that and sent
                   # a constant "Homelab Alert" title with 30 lines of raw journal
-                  # (docs/notifications-plan.md §2.2).
+                  # (~/Homelab/corpus/archive/notifications-plan.md §2.2).
                   #
                   # They are only passed because every service gets its OWN template
                   # instance (notify-failure@%n): systemd drops them when several
@@ -292,7 +292,7 @@
                 # Ordering only, deliberately no `wants`: at boot the units that
                 # fail earliest (cf-ddns, which needs DNS) were triggering this
                 # notifier *before* ntfy-sh had bound its socket, and the message
-                # was dropped (docs/notifications-plan.md §2.1). `wants` would
+                # was dropped (~/Homelab/corpus/archive/notifications-plan.md §2.1). `wants` would
                 # additionally risk an ordering cycle the day ntfy-sh itself lands
                 # in notify.services, and would resurrect a deliberately stopped
                 # ntfy. Everything ntfy-sh being down cannot cover is handled by

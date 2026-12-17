@@ -34,7 +34,7 @@
     # publie dans le vide.
     #
     # Repris du `/config` de l'ancienne VM HAOS, avec trois corrections — voir
-    # docs/home-assistant-nix-plan.md §11 pour le détail des défauts trouvés.
+    # ~/Homelab/corpus/archive/home-assistant-nix-plan.md §11 pour le détail des défauts trouvés.
     services.home-assistant.config.mqtt.sensor =
       let
         # Les huit capteurs lisent le même message rétenu et n'en extraient

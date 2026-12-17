@@ -3,7 +3,7 @@ let
 
   flake.modules.generic.nixvim.imports = [ ui ];
 
-  # Lot B (`docs/nixvim-sur-m4-plan.md` §03) : la pile d'interface. Le thème
+  # Lot B (`~/Homelab/corpus/archive/nixvim-sur-m4-plan.md` §03) : la pile d'interface. Le thème
   # tokyonight `night` remplace vscode ; lualine affiche la branche git.
   ui = _: {
     colorschemes.tokyonight = {
