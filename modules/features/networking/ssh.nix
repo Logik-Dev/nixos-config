@@ -15,6 +15,18 @@ let
       pkgs,
       ...
     }:
+    let
+      secretiveAgent = "${config.home.homeDirectory}/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh";
+      secretiveForward = {
+        # Ne forwarder que l'agent Secretive (clé Secure Enclave, Touch ID
+        # à chaque signature), pas l'agent SSH complet de m4. Pas de
+        # multiplexage : le socket forwardé doit mourir avec la session.
+        ForwardAgent = secretiveAgent;
+        ControlMaster = "no";
+        ControlPath = "none";
+        ControlPersist = "no";
+      };
+    in
     lib.mkMerge [
       {
         programs.ssh = {
@@ -38,10 +50,16 @@ let
             ControlPath = "${config.home.homeDirectory}/.ssh/controlmasters/%r@%h:%p";
 
           };
-          h = {
+          # Même méthode en LAN (h) et via Tailscale (hyper / MagicDNS /
+          # IP tailnet) ; h garde le RemoteCommand zellij.
+          h = secretiveForward // {
+            HostName = config.constants.hosts.hyper.lanIp;
             RequestTTY = "yes";
             RemoteCommand = "zellij attach ssh || zellij -s ssh";
           };
+          hyper = secretiveForward;
+          "hyper.bream-toad.ts.net" = secretiveForward;
+          "${config.constants.hosts.hyper.tailscaleIp}" = secretiveForward;
         };
       })
     ];
@@ -50,6 +68,12 @@ let
     { lib, ... }:
     {
       security.pam.sshAgentAuth.enable = true;
+      # sudo accepte uniquement la clé Secure Enclave de m4 (Secretive), qui
+      # exige Touch ID à chaque signature. Les clés SSH habituelles restent
+      # valables pour sshd seulement.
+      security.pam.services.sudo.sshAgentAuth = true;
+      security.pam.sshAgentAuth.authorizedKeysFiles = [ "/etc/ssh/sudo_authorized_keys" ];
+      environment.etc."ssh/sudo_authorized_keys".text = builtins.readFile ../../../secrets/m4.pub;
       services.openssh = {
         enable = lib.mkDefault true;
         settings.PermitRootLogin = "no";
