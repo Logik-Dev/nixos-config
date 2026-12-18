@@ -142,3 +142,77 @@ jobs:
           path: architecture-agent/findings.json
           retention-days: 7
           if-no-files-found: ignore
+
+  publish:
+    name: publier les issues
+    needs: [scan, auditor]
+    if: needs.scan.result == 'success' && needs.auditor.result == 'success' && github.repository == 'Logik-Dev/nixos-config' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, hyper]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Télécharger le contexte d'architecture
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: architecture-context
+          path: collected/context
+      - name: Télécharger les constats de l'agent
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: architecture-agent
+          path: collected/agent
+      - name: Publier les issues (dédupliquées)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          clippy="collected/context/architecture-clippy.json"
+          agent="collected/agent/findings.json"
+          for f in "$clippy" "$agent"; do
+            if [ ! -s "$f" ]; then
+              echo "Constat manquant : $f (échec fermé)" >&2
+              exit 1
+            fi
+          done
+          python3 scripts/audit_findings.py merge \
+            --domain architecture \
+            --input "$clippy" \
+            --input "$agent" \
+            --output "$RUNNER_TEMP/merged.json"
+          python3 scripts/audit_findings.py cap \
+            --domain architecture \
+            --input "$RUNNER_TEMP/merged.json" \
+            --output "$RUNNER_TEMP/merged-capped.json" \
+            --max 10
+          mv "$RUNNER_TEMP/merged-capped.json" "$RUNNER_TEMP/merged.json"
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/issues?labels=audit,architecture&state=all&per_page=100" \
+            > "$RUNNER_TEMP/existing-issues.json"
+          if [ ! -r /run/agenix/github-audit-token ]; then
+            echo "Secret /run/agenix/github-audit-token absent" >&2
+            exit 1
+          fi
+          python3 scripts/audit_findings.py plan \
+            --domain architecture \
+            --findings "$RUNNER_TEMP/merged.json" \
+            --issues "$RUNNER_TEMP/existing-issues.json" \
+            --out "$RUNNER_TEMP/plan.json"
+          extra=()
+          if [ "$DRY_RUN" = "true" ]; then extra+=(--dry-run); fi
+          python3 scripts/audit_findings.py apply \
+            --domain architecture \
+            --plan "$RUNNER_TEMP/plan.json" \
+            --token-file /run/agenix/github-audit-token \
+            --repo "$GITHUB_REPOSITORY" \
+            --commit "$GITHUB_SHA" \
+            "${extra[@]}" \
+            --out "$RUNNER_TEMP/publish-result.json"
+          cat "$RUNNER_TEMP/publish-result.json"
