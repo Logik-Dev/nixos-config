@@ -254,6 +254,26 @@ class ArchitectureDomainTests(unittest.TestCase):
         self.assertEqual(plan[0]["action"], "reopen")
         self.assertEqual(plan[0]["issue_number"], 21)
 
+    def test_summarize_issues_filters_by_domain_marker(self):
+        security_body = (
+            "<!-- audit-key:0123456789abcdef -->\n"
+            "- **Règle** : `agent/exposure`\n"
+            "- **Ancrage** : `modules/x.nix#option`\n"
+        )
+        architecture_body = (
+            "<!-- architecture-audit-key:fedcba9876543210 -->\n"
+            "- **Règle** : `arch/duplication-copy`\n"
+            "- **Ancrage** : `modules/y.nix#flake.modules.nixos.y`\n"
+        )
+        issues = [
+            {"number": 1, "title": "Sécurité", "state": "open", "body": security_body},
+            {"number": 2, "title": "Architecture", "state": "open", "body": architecture_body},
+        ]
+        self.assertEqual([item["number"] for item in af.summarize_issues(issues)], [1])
+        self.assertEqual(
+            [item["number"] for item in af.summarize_issues(issues, "architecture")], [2]
+        )
+
     def test_merge_architecture_keeps_highest_severity(self):
         low = architecture_finding(severity="low")
         high = architecture_finding(severity="high", title="Titre plus grave")

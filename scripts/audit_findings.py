@@ -282,7 +282,7 @@ def plan_actions(findings_doc, issues, domain="security"):
     return actions
 
 
-def summarize_issues(issues):
+def summarize_issues(issues, domain="security"):
     summary = []
     for issue in issues:
         if issue.get("pull_request"):
@@ -290,6 +290,8 @@ def summarize_issues(issues):
         if str(issue.get("state", "")).lower() != "open":
             continue
         body = issue.get("body", "") or ""
+        if not extract_key(body, domain):
+            continue
         rule = RULE_RE.search(body)
         anchor = ANCHOR_RE.search(body)
         if not rule or not anchor:
@@ -468,7 +470,7 @@ def cmd_plan(args):
 
 def cmd_summarize(args):
     issues = load_issues(args.input)
-    _write_json(args.out, summarize_issues(issues))
+    _write_json(args.out, summarize_issues(issues, args.domain))
 
 
 def cmd_apply(args):
