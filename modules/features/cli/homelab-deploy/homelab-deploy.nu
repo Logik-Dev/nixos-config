@@ -4,8 +4,8 @@
 # pousse la configuration par `--target-host` et la fait construire par l'hôte
 # cible (`--build-host`) — m4 est aarch64-darwin, elle peut évaluer une config
 # NixOS mais pas en bâtir la closure. L'élévation distante passe par
-# `passwordless`, adossé au `security.sudo.wheelNeedsPassword = false` du
-# module hardening.
+# `passwordless`, adossé aux règles sudo NOPASSWD ciblées du module hardening
+# (wheel reste protégé par mot de passe).
 #
 # `--hostname` est inutile : nh le déduit de `--target-host`.
 #

@@ -6,11 +6,10 @@ let
       optimise.automatic = true;
       nixPath = [ "nixpkgs=${inputs.nixpkgs}" ]; # used by nixd
       settings = {
-        trusted-users = [
-          "root"
-          "@wheel"
-          "logikdev"
-        ];
+        # Trusted users can override privileged daemon options and are
+        # effectively root-equivalent. Keep only root: logikdev (wheel) runs
+        # network-facing services and agents, so it must not hold daemon trust.
+        trusted-users = [ "root" ];
         experimental-features = [
           "nix-command"
           "flakes"

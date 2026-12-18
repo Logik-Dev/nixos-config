@@ -117,7 +117,7 @@ in
               "$(HOMELAB_LOCAL_HOST=hyper homelab-deploy --dry)"
 
             # Hôte NixOS distant : poussé et construit par la cible, élévation
-            # sans mot de passe adossée à wheelNeedsPassword = false.
+            # sans mot de passe adossée aux règles sudo ciblées du hardening.
             assert "hyper depuis m4" \
               "nh os switch --target-host hyper --build-host hyper -e passwordless --show-activation-logs --no-nom -L" \
               "$(HOMELAB_LOCAL_HOST=m4 homelab-deploy hyper --dry)"

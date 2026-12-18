@@ -1,11 +1,90 @@
 {
   flake.modules.nixos.hardening = {
-    # Passwordless sudo for wheel: kept on purpose. Remote deploys run
-    # `nh os switch` over a non-interactive SSH session, and requiring a
-    # password would only protect against SSH-key compromise — which is moot
-    # here since a NOPASSWD deploy path (or the key itself) is already
-    # root-equivalent for a single-admin host.
-    security.sudo.wheelNeedsPassword = false;
+    # Wheel keeps password-protected sudo: several network-facing services and
+    # agents run as logikdev (wheel), so a blanket NOPASSWD grants them root.
+    # Only the non-interactive commands actually required by deployment and
+    # the backup-timer guard are whitelisted, for logikdev only.
+    security.sudo.wheelNeedsPassword = true;
+
+    security.sudo.extraRules = [
+      {
+        users = [ "logikdev" ];
+        commands = [
+          # Non-interactive deployment on hyper (homelab-deploy / `nh os switch`
+          # and the CI deploy runner).
+          {
+            command = "/home/logikdev/.nix-profile/bin/homelab-deploy";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/home/logikdev/.nix-profile/bin/nh";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/nix-env -p /nix/var/nix/profiles/system --set /nix/store/*";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/nix/store/*/bin/switch-to-configuration switch";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/nix/store/*/bin/switch-to-configuration test";
+            options = [ "NOPASSWD" ];
+          }
+          # Backup/drill timer guard used by scripts/ci-deploy-hyper.sh.
+          {
+            command = "/run/current-system/sw/bin/systemctl list-units --type=timer --state=active --full --plain --no-legend --no-pager restic-backups-*.timer pgbackrest-*.timer restic-verify.timer postgres-restore-drill.timer";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl list-units --type=service --state=running\\,activating --full --plain --no-legend --no-pager restic-backups-*.service pgbackrest-*.service restic-verify.service postgres-restore-drill.service";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl start restic-backups-*.timer";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl stop restic-backups-*.timer";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl start pgbackrest-*.timer";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl stop pgbackrest-*.timer";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl start restic-verify.timer";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl stop restic-verify.timer";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl start postgres-restore-drill.timer";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl stop postgres-restore-drill.timer";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl start --no-block musique-prepare.service";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl restart opencode-remote.service";
+            options = [ "NOPASSWD" ];
+          }
+        ];
+      }
+    ];
+
     users.users.root.hashedPassword = "!";
 
     # Compressed RAM swap as an OOM safety net, not a performance tweak: hyper
