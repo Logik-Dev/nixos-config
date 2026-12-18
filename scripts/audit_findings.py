@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Validation, empreinte et publication des constats d'audit sécurité.
+"""Validation, empreinte et publication des constats d'audit (sécurité, architecture).
 
-Stdlib uniquement (Python 3.9+). Les sous-commandes pures (extract, merge,
-plan, summarize-issues) sont testées par scripts/tests/test_audit_findings.py.
-`apply` appelle `gh` avec le jeton passé par GH_TOKEN (jamais en argument).
+Stdlib uniquement (Python 3.9+). Le domaine (`--domain security|architecture`)
+paramètre sources, catégories, label, titre et marqueur de dédup. Les
+sous-commandes pures (extract, merge, plan, summarize-issues) sont testées par
+scripts/tests/test_audit_findings.py. `apply` appelle `gh` avec le jeton passé
+par GH_TOKEN (jamais en argument).
 """
 
 import argparse
@@ -16,32 +18,59 @@ import sys
 import tempfile
 from pathlib import Path
 
-ALLOWED_SOURCES = {"gitleaks", "zizmor", "osv", "agent"}
-ALLOWED_CATEGORIES = {
-    "secrets",
-    "exposure",
-    "auth",
-    "privileges",
-    "hardening",
-    "supply-chain",
-    "containers",
-    "dependencies",
-    "crypto",
-    "audit-logging",
-}
 ALLOWED_SEVERITIES = {"critical", "high", "medium", "low"}
 ALLOWED_CONFIDENCES = {"high", "medium"}
 SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 CONFIDENCE_RANK = {"medium": 1, "high": 2}
 
-MARKER_RE = re.compile(r"<!--\s*audit-key:([0-9a-f]{16})\s*-->")
 RULE_RE = re.compile(r"^\s*-\s*\*\*Règle\*\*\s*:\s*`([^`]+)`\s*$", re.MULTILINE)
 ANCHOR_RE = re.compile(r"^\s*-\s*\*\*Ancrage\*\*\s*:\s*`([^`]+)`\s*$", re.MULTILINE)
 FENCE_RE = re.compile(r"```(?:json)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 
+# Un domaine d'audit paramètre sources, catégories, label, préfixe de titre et
+# marqueur de dédup. Les marqueurs sont distincts pour que le publieur d'un
+# domaine ne relise jamais les issues de l'autre.
+DOMAINS = {
+    "security": {
+        "sources": {"gitleaks", "zizmor", "osv", "agent"},
+        "categories": {
+            "secrets",
+            "exposure",
+            "auth",
+            "privileges",
+            "hardening",
+            "supply-chain",
+            "containers",
+            "dependencies",
+            "crypto",
+            "audit-logging",
+        },
+        "label": "security",
+        "title_prefix": "[audit]",
+        "marker": "audit-key",
+        "marker_re": re.compile(r"<!--\s*audit-key:([0-9a-f]{16})\s*-->"),
+    },
+    "architecture": {
+        "sources": {"clippy", "agent"},
+        "categories": {
+            "structure-modulaire",
+            "duplication",
+            "couplage",
+            "conception-rust",
+            "scripts",
+            "conception-options",
+        },
+        "label": "architecture",
+        "title_prefix": "[architecture]",
+        "marker": "architecture-audit-key",
+        "marker_re": re.compile(r"<!--\s*architecture-audit-key:([0-9a-f]{16})\s*-->"),
+    },
+}
+
 LABEL_COLORS = {
     "audit": "5319e7",
     "security": "d93f0b",
+    "architecture": "0052cc",
     "severity:critical": "b60205",
     "severity:high": "d93f0b",
     "severity:medium": "fbca04",
@@ -49,12 +78,19 @@ LABEL_COLORS = {
     "source:gitleaks": "1d76db",
     "source:zizmor": "1d76db",
     "source:osv": "1d76db",
+    "source:clippy": "1d76db",
     "source:agent": "1d76db",
 }
 
 
 class AuditError(Exception):
     pass
+
+
+def _domain(domain):
+    if domain not in DOMAINS:
+        raise AuditError("domaine inconnu: %s" % domain)
+    return DOMAINS[domain]
 
 
 def _require_str(obj, name, allow_empty=False):
@@ -67,7 +103,8 @@ def _require_str(obj, name, allow_empty=False):
     return value
 
 
-def validate_finding(raw):
+def validate_finding(raw, domain="security"):
+    cfg = _domain(domain)
     if not isinstance(raw, dict):
         raise AuditError("constat non objet")
     finding = {
@@ -82,9 +119,9 @@ def validate_finding(raw):
         "evidence": _require_str(raw, "evidence"),
         "recommendation": _require_str(raw, "recommendation"),
     }
-    if finding["source"] not in ALLOWED_SOURCES:
+    if finding["source"] not in cfg["sources"]:
         raise AuditError("source inconnue: %s" % finding["source"])
-    if finding["category"] not in ALLOWED_CATEGORIES:
+    if finding["category"] not in cfg["categories"]:
         raise AuditError("catégorie inconnue: %s" % finding["category"])
     if finding["severity"] not in ALLOWED_SEVERITIES:
         raise AuditError("sévérité inconnue: %s" % finding["severity"])
@@ -101,17 +138,17 @@ def finding_key(finding):
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
-def parse_findings_doc(doc):
+def parse_findings_doc(doc, domain="security"):
     if isinstance(doc, list):
         items = doc
     elif isinstance(doc, dict) and isinstance(doc.get("findings"), list):
         items = doc["findings"]
     else:
         raise AuditError("document de constats invalide (attendu {findings: [...]})")
-    return [validate_finding(item) for item in items]
+    return [validate_finding(item, domain) for item in items]
 
 
-def extract_agent_findings(raw):
+def extract_agent_findings(raw, domain="security"):
     text = raw.strip()
     candidates = []
     if text:
@@ -126,17 +163,17 @@ def extract_agent_findings(raw):
         except (ValueError, TypeError):
             continue
         try:
-            return {"findings": parse_findings_doc(doc)}
+            return {"findings": parse_findings_doc(doc, domain)}
         except AuditError:
             continue
     raise AuditError("aucun bloc JSON de constats valide trouvé")
 
 
-def merge_findings(finding_lists):
+def merge_findings(finding_lists, domain="security"):
     best = {}
     for items in finding_lists:
         for raw in items:
-            finding = validate_finding(raw)
+            finding = validate_finding(raw, domain)
             key = finding_key(finding)
             current = best.get(key)
             if current is None:
@@ -155,10 +192,10 @@ def merge_findings(finding_lists):
     return list(best.values())
 
 
-def extract_key(body):
+def extract_key(body, domain="security"):
     if not isinstance(body, str):
         return None
-    match = MARKER_RE.search(body)
+    match = _domain(domain)["marker_re"].search(body)
     return match.group(1) if match else None
 
 
@@ -186,13 +223,13 @@ def load_issues(path):
     return _flatten_issues(data)
 
 
-def plan_actions(findings_doc, issues):
-    findings = parse_findings_doc(findings_doc)
+def plan_actions(findings_doc, issues, domain="security"):
+    findings = parse_findings_doc(findings_doc, domain)
     by_key = {}
     for issue in issues:
         if issue.get("pull_request"):
             continue
-        key = extract_key(issue.get("body", ""))
+        key = extract_key(issue.get("body", ""), domain)
         if not key:
             continue
         current = by_key.get(key)
@@ -245,7 +282,7 @@ def plan_actions(findings_doc, issues):
     return actions
 
 
-def summarize_issues(issues):
+def summarize_issues(issues, domain="security"):
     summary = []
     for issue in issues:
         if issue.get("pull_request"):
@@ -253,6 +290,8 @@ def summarize_issues(issues):
         if str(issue.get("state", "")).lower() != "open":
             continue
         body = issue.get("body", "") or ""
+        if not extract_key(body, domain):
+            continue
         rule = RULE_RE.search(body)
         anchor = ANCHOR_RE.search(body)
         if not rule or not anchor:
@@ -268,23 +307,26 @@ def summarize_issues(issues):
     return summary
 
 
-def issue_labels(finding):
+def issue_labels(finding, domain="security"):
+    cfg = _domain(domain)
     return [
         "audit",
-        "security",
+        cfg["label"],
         "severity:%s" % finding["severity"],
         "source:%s" % finding["source"],
     ]
 
 
-def issue_title(finding):
-    return "[audit][%s] %s" % (finding["severity"], finding["title"])
+def issue_title(finding, domain="security"):
+    cfg = _domain(domain)
+    return "%s[%s] %s" % (cfg["title_prefix"], finding["severity"], finding["title"])
 
 
-def render_issue(finding, commit):
+def render_issue(finding, commit, domain="security"):
+    cfg = _domain(domain)
     key = finding_key(finding)
     return (
-        "<!-- audit-key:%s -->\n"
+        "<!-- %s:%s -->\n"
         "- **Règle** : `%s`\n"
         "- **Ancrage** : `%s`\n"
         "- **Sévérité** : %s\n"
@@ -294,6 +336,7 @@ def render_issue(finding, commit):
         "### Preuve\n\n%s\n\n"
         "### Remédiation\n\n%s\n"
     ) % (
+        cfg["marker"],
         key,
         finding["rule"],
         finding["anchor"],
@@ -325,7 +368,7 @@ def _run_gh(args, token, input_text=None):
     return proc.stdout.strip()
 
 
-def apply_plan(actions, token_file, repo, commit, dry_run=False):
+def apply_plan(actions, token_file, repo, commit, dry_run=False, domain="security"):
     results = []
     if dry_run:
         for item in actions:
@@ -334,7 +377,7 @@ def apply_plan(actions, token_file, repo, commit, dry_run=False):
                     "action": item["action"],
                     "key": item["key"],
                     "issue_number": item.get("issue_number"),
-                    "title": issue_title(item["finding"]),
+                    "title": issue_title(item["finding"], domain),
                 }
             )
         return results
@@ -350,7 +393,7 @@ def apply_plan(actions, token_file, repo, commit, dry_run=False):
             results.append({"action": action, "key": item["key"], "issue_number": item.get("issue_number")})
             continue
         finding = item["finding"]
-        labels = issue_labels(finding)
+        labels = issue_labels(finding, domain)
         if action == "create":
             for label in labels:
                 if label in labels_ready:
@@ -362,14 +405,23 @@ def apply_plan(actions, token_file, repo, commit, dry_run=False):
                 )
                 labels_ready.add(label)
             with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as tmp:
-                tmp.write(render_issue(finding, commit))
+                tmp.write(render_issue(finding, commit, domain))
                 body_path = tmp.name
             try:
                 label_args = []
                 for label in labels:
                     label_args.extend(["--label", label])
                 url = _run_gh(
-                    ["issue", "create", "--repo", repo, "--title", issue_title(finding), "--body-file", body_path]
+                    [
+                        "issue",
+                        "create",
+                        "--repo",
+                        repo,
+                        "--title",
+                        issue_title(finding, domain),
+                        "--body-file",
+                        body_path,
+                    ]
                     + label_args,
                     token,
                 )
@@ -397,7 +449,7 @@ def apply_plan(actions, token_file, repo, commit, dry_run=False):
 
 def cmd_extract(args):
     raw = Path(args.input).read_text(encoding="utf-8")
-    doc = extract_agent_findings(raw)
+    doc = extract_agent_findings(raw, args.domain)
     _write_json(args.output, doc)
 
 
@@ -405,27 +457,33 @@ def cmd_merge(args):
     lists = []
     for path in args.input:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        lists.append(parse_findings_doc(data))
-    _write_json(args.output, {"findings": merge_findings(lists)})
+        lists.append(parse_findings_doc(data, args.domain))
+    _write_json(args.output, {"findings": merge_findings(lists, args.domain)})
 
 
 def cmd_plan(args):
     findings_doc = json.loads(Path(args.findings).read_text(encoding="utf-8"))
     issues = load_issues(args.issues)
-    actions = plan_actions(findings_doc, issues)
+    actions = plan_actions(findings_doc, issues, args.domain)
     _write_json(args.out, {"actions": actions})
 
 
 def cmd_summarize(args):
     issues = load_issues(args.input)
-    _write_json(args.out, summarize_issues(issues))
+    _write_json(args.out, summarize_issues(issues, args.domain))
 
 
 def cmd_apply(args):
     plan_doc = json.loads(Path(args.plan).read_text(encoding="utf-8"))
     actions = plan_doc.get("actions", plan_doc) if isinstance(plan_doc, dict) else plan_doc
-    results = apply_plan(actions, args.token_file, args.repo, args.commit, dry_run=args.dry_run)
+    results = apply_plan(
+        actions, args.token_file, args.repo, args.commit, dry_run=args.dry_run, domain=args.domain
+    )
     _write_json(args.out, results)
+
+
+def _add_domain(p):
+    p.add_argument("--domain", choices=sorted(DOMAINS), default="security")
 
 
 def build_parser():
@@ -433,27 +491,32 @@ def build_parser():
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("extract")
+    _add_domain(p)
     p.add_argument("--input", required=True)
     p.add_argument("--output", required=True)
     p.set_defaults(func=cmd_extract)
 
     p = sub.add_parser("merge")
+    _add_domain(p)
     p.add_argument("--input", action="append", required=True)
     p.add_argument("--output", required=True)
     p.set_defaults(func=cmd_merge)
 
     p = sub.add_parser("plan")
+    _add_domain(p)
     p.add_argument("--findings", required=True)
     p.add_argument("--issues", required=True)
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_plan)
 
     p = sub.add_parser("summarize-issues")
+    _add_domain(p)
     p.add_argument("--input", required=True)
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_summarize)
 
     p = sub.add_parser("apply")
+    _add_domain(p)
     p.add_argument("--plan", required=True)
     p.add_argument("--token-file", required=True)
     p.add_argument("--repo", required=True)
