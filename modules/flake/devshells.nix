@@ -17,6 +17,9 @@
           pkgs.clippy
           pkgs.rustfmt
           pkgs.rust-analyzer
+          # Linker pour les build scripts Rust (cargo clippy sur hyper-pr,
+          # dont le PATH du devshell n'a pas de cc système).
+          pkgs.stdenv.cc
         ];
         env = [
           {
