@@ -274,6 +274,16 @@ class ArchitectureDomainTests(unittest.TestCase):
             [item["number"] for item in af.summarize_issues(issues, "architecture")], [2]
         )
 
+    def test_cap_findings_sorts_by_severity_and_reports_deferred(self):
+        findings = [
+            architecture_finding(rule="arch/r-low", severity="low", title="bas"),
+            architecture_finding(rule="arch/r-critical", severity="critical", title="critique"),
+            architecture_finding(rule="arch/r-medium", severity="medium", title="moyen"),
+        ]
+        capped, deferred = af.cap_findings({"findings": findings}, 2, "architecture")
+        self.assertEqual(deferred, 1)
+        self.assertEqual([f["severity"] for f in capped["findings"]], ["critical", "medium"])
+
     def test_merge_architecture_keeps_highest_severity(self):
         low = architecture_finding(severity="low")
         high = architecture_finding(severity="high", title="Titre plus grave")

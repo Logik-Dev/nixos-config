@@ -192,6 +192,21 @@ def merge_findings(finding_lists, domain="security"):
     return list(best.values())
 
 
+def cap_findings(findings_doc, max_findings, domain="security"):
+    findings = parse_findings_doc(findings_doc, domain)
+    ranked = sorted(
+        enumerate(findings),
+        key=lambda pair: (
+            -SEVERITY_RANK[pair[1]["severity"]],
+            -CONFIDENCE_RANK[pair[1]["confidence"]],
+            pair[0],
+        ),
+    )
+    kept = [finding for _, finding in ranked[:max_findings]]
+    deferred = max(0, len(ranked) - max_findings)
+    return {"findings": kept}, deferred
+
+
 def extract_key(body, domain="security"):
     if not isinstance(body, str):
         return None
@@ -468,6 +483,14 @@ def cmd_plan(args):
     _write_json(args.out, {"actions": actions})
 
 
+def cmd_cap(args):
+    findings_doc = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    capped, deferred = cap_findings(findings_doc, args.max, args.domain)
+    _write_json(args.output, capped)
+    if deferred:
+        print("audit_findings: %d constat(s) reporté(s) (plafond %d)" % (deferred, args.max), file=sys.stderr)
+
+
 def cmd_summarize(args):
     issues = load_issues(args.input)
     _write_json(args.out, summarize_issues(issues, args.domain))
@@ -508,6 +531,13 @@ def build_parser():
     p.add_argument("--issues", required=True)
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_plan)
+
+    p = sub.add_parser("cap")
+    _add_domain(p)
+    p.add_argument("--input", required=True)
+    p.add_argument("--output", required=True)
+    p.add_argument("--max", type=int, default=10)
+    p.set_defaults(func=cmd_cap)
 
     p = sub.add_parser("summarize-issues")
     _add_domain(p)
