@@ -2,83 +2,34 @@
   flake.modules.nixos.hardening = {
     # Wheel keeps password-protected sudo: several network-facing services and
     # agents run as logikdev (wheel), so a blanket NOPASSWD grants them root.
-    # Only the non-interactive commands actually required by deployment and
-    # the backup-timer guard are whitelisted, for logikdev only.
+    # Interactive sudo as logikdev authenticates with the forwarded Secretive
+    # key (Touch ID, see networking/ssh.nix) or the account password.
     security.sudo.wheelNeedsPassword = true;
 
+    # NOPASSWD belongs to the dedicated CI deploy account only (the GitHub
+    # runner `hyper` service runs as github-deploy, never as logikdev). It is
+    # deliberately a separate account so a compromised logikdev service cannot
+    # reuse the deployment privilege. logikdev keeps only two exact,
+    # root-owned systemctl actions that do not grant arbitrary privileges.
     security.sudo.extraRules = [
+      {
+        users = [ "github-deploy" ];
+        commands = [
+          {
+            command = "ALL";
+            options = [ "NOPASSWD" ];
+          }
+        ];
+      }
       {
         users = [ "logikdev" ];
         commands = [
-          # Non-interactive deployment on hyper (homelab-deploy / `nh os switch`
-          # and the CI deploy runner).
           {
-            command = "/home/logikdev/.nix-profile/bin/homelab-deploy";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/home/logikdev/.nix-profile/bin/nh";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/run/current-system/sw/bin/nix-env -p /nix/var/nix/profiles/system --set /nix/store/*";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/nix/store/*/bin/switch-to-configuration switch";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/nix/store/*/bin/switch-to-configuration test";
-            options = [ "NOPASSWD" ];
-          }
-          # Backup/drill timer guard used by scripts/ci-deploy-hyper.sh.
-          {
-            command = "/run/current-system/sw/bin/systemctl list-units --type=timer --state=active --full --plain --no-legend --no-pager restic-backups-*.timer pgbackrest-*.timer restic-verify.timer postgres-restore-drill.timer";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/run/current-system/sw/bin/systemctl list-units --type=service --state=running\\,activating --full --plain --no-legend --no-pager restic-backups-*.service pgbackrest-*.service restic-verify.service postgres-restore-drill.service";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/run/current-system/sw/bin/systemctl start restic-backups-*.timer";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/run/current-system/sw/bin/systemctl stop restic-backups-*.timer";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/run/current-system/sw/bin/systemctl start pgbackrest-*.timer";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/run/current-system/sw/bin/systemctl stop pgbackrest-*.timer";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/run/current-system/sw/bin/systemctl start restic-verify.timer";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/run/current-system/sw/bin/systemctl stop restic-verify.timer";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/run/current-system/sw/bin/systemctl start postgres-restore-drill.timer";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/run/current-system/sw/bin/systemctl stop postgres-restore-drill.timer";
+            command = "/run/current-system/sw/bin/systemctl restart opencode-remote.service";
             options = [ "NOPASSWD" ];
           }
           {
             command = "/run/current-system/sw/bin/systemctl start --no-block musique-prepare.service";
-            options = [ "NOPASSWD" ];
-          }
-          {
-            command = "/run/current-system/sw/bin/systemctl restart opencode-remote.service";
             options = [ "NOPASSWD" ];
           }
         ];

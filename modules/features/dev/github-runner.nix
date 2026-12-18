@@ -1,4 +1,4 @@
-_: {
+{ inputs, ... }: {
   flake.modules.nixos.github-runner =
     {
       config,
@@ -9,11 +9,13 @@ _: {
     let
       cfg = config.homelab.githubRunner;
 
-      # PATH explicite exigé par les jobs deploy : le wrapper setuid de sudo
-      # (nécessaire à `homelab-deploy`/`nh`, le sudo de /run/current-system/sw/bin
-      # n'est pas setuid), le profil home de logikdev (nh, opencode, gh, git)
-      # et les outils système (bash, coreutils, tar, gzip, nix, homelab-tools).
-      servicePath = "/run/wrappers/bin:/home/logikdev/.nix-profile/bin:/run/current-system/sw/bin";
+      # Le runner de déploiement tourne sous un compte dédié, distinct des
+      # services applicatifs logikdev : lui seul a NOPASSWD (voir
+      # security/hardening.nix). Le PATH ne dépend donc pas du profil home de
+      # logikdev : le wrapper setuid de sudo, les paquets système
+      # (git, homelab-deploy, homelab-tools, nix, bash, coreutils…) suffisent.
+      deployUser = "github-deploy";
+      servicePath = "/run/wrappers/bin:/run/current-system/sw/bin";
 
       # Un workdir par runner, dans un StateDirectory systemd pour exister avant
       # le BindPaths / WorkingDirectory du service (un tmpfiles n'est pas
@@ -77,9 +79,26 @@ _: {
       };
 
       config = lib.mkIf cfg.enable {
-        # Python 3 (stdlib) pour le publieur d'audit, exécuté par le runner
-        # hyper sous logikdev (PATH = /run/current-system/sw/bin).
-        environment.systemPackages = [ pkgs.python3 ];
+        # Python 3 (stdlib) pour le publieur d'audit, git pour actions/checkout
+        # et homelab-deploy root-owned pour le job deploy (sans dépendre du
+        # profil home de logikdev).
+        environment.systemPackages = [
+          pkgs.python3
+          pkgs.git
+          inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.homelab-deploy
+        ];
+
+        # Compte système dédié au runner de déploiement : séparé de logikdev
+        # (services réseau/agents), c'est le seul compte autorisé à sudo sans
+        # mot de passe pour déployer main via le workflow deploy.
+        users.groups.${deployUser} = { };
+        users.users.${deployUser} = {
+          isSystemUser = true;
+          group = deployUser;
+          home = "/var/lib/github-deploy";
+          createHome = true;
+          description = "GitHub Actions deploy runner (privileged deployment account)";
+        };
 
         # User système dédié aux jobs de PR : pas de sudo, pas d'accès au home
         # de logikdev ni au PAT admin. Le passwd home est accessible à OpenCode
@@ -103,6 +122,13 @@ _: {
         );
 
         systemd.tmpfiles.rules = [
+          # Migration du runner deploy de logikdev vers github-deploy : chown
+          # récursif des StateDirectory/LogsDirectory existants avant le
+          # redémarrage manuel du service (restartIfChanged = false).
+          "d /var/lib/github-deploy 0700 github-deploy github-deploy -"
+          "Z /var/lib/github-runner/hyper 0700 github-deploy github-deploy -"
+          "Z /var/lib/github-runner-work/hyper 0700 github-deploy github-deploy -"
+          "Z /var/log/github-runner/hyper 0700 github-deploy github-deploy -"
           # `.local` doit être déclaré avant ses sous-répertoires : sinon
           # systemd-tmpfiles le crée en root (puis refuse la transition
           # d'ownership vers github-pr).
@@ -118,24 +144,22 @@ _: {
           "r /var/lib/github-pr/.local/share/opencode/auth.json - - - -"
         ];
 
-        # Runner de déploiement : `deploy.yml` seulement, sous logikdev avec
-        # sudo/home/agenix (code de main déjà mergé et relu).
+        # Runner de déploiement : `deploy.yml` seulement, sous le compte dédié
+        # github-deploy (code de main déjà mergé et relu).
         services.github-runners.${cfg.name} = {
           enable = true;
           inherit (cfg) url name workDir;
           tokenFile = config.age.secrets."github-homelab-token".path;
-          user = "logikdev";
-          group = "users";
+          user = deployUser;
+          group = deployUser;
           noDefaultLabels = true;
           extraLabels = cfg.labels;
           replace = true;
 
-          # HOME doit rester le home de logikdev : le job deploy appelle `nh`/
-          # `homelab-deploy` et le profil de logikdev fournit `gh`, `nix`, etc.
           extraEnvironment = {
-            HOME = "/home/logikdev";
-            USER = "logikdev";
-            LOGNAME = "logikdev";
+            HOME = "/var/lib/github-deploy";
+            USER = deployUser;
+            LOGNAME = deployUser;
             PATH = servicePath;
           };
 

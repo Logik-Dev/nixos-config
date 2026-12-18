@@ -23,7 +23,7 @@ jobs:
     env:
       NH_OS_FLAKE: ${{ github.workspace }}
       NH_FLAKE: ${{ github.workspace }}
-      PATH: /run/wrappers/bin:/home/logikdev/.nix-profile/bin:/run/current-system/sw/bin
+      PATH: /run/wrappers/bin:/run/current-system/sw/bin
     steps:
       - uses: actions/checkout@v4
         with:

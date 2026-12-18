@@ -4,8 +4,9 @@
 # pousse la configuration par `--target-host` et la fait construire par l'hôte
 # cible (`--build-host`) — m4 est aarch64-darwin, elle peut évaluer une config
 # NixOS mais pas en bâtir la closure. L'élévation distante passe par
-# `passwordless`, adossé aux règles sudo NOPASSWD ciblées du module hardening
-# (wheel reste protégé par mot de passe).
+# `passwordless` : pour logikdev, l'élévation distante passe par l'agent SSH
+# forwardé (Secretive/Touch ID, `sudo` PAM sshAgentAuth) ou par le mot de
+# passe du compte ; le runner CI dédié `github-deploy` a son propre NOPASSWD.
 #
 # `--hostname` est inutile : nh le déduit de `--target-host`.
 #
@@ -42,7 +43,7 @@ def main [
             print -e ""
             print -e "Interrompre `nh` localement NE tue pas le build distant : relancer"
             print -e "attendrait en silence les verrous du précédent, sans rien afficher."
-            print -e $"Tuer : ssh ($host) 'sudo kill <PID>'. Ou --force pour passer outre."
+            print -e $"Tuer : ssh -t ($host) 'sudo kill <PID>'. Ou --force pour passer outre."
             exit 1
         }
     }

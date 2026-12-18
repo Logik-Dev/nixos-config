@@ -10,9 +10,10 @@ _: {
       cfg = config.opencode.remote;
 
       # Le service tourne sous logikdev, sans sandbox de type ProtectSystem :
-      # l'agent doit pouvoir lancer sudo, homelab-deploy et nixos-rebuild, qui
-      # écrivent hors du home. Le périmètre de sécurité est donc le compte
-      # logikdev + les approbations de l'app, pas le bac à sable systemd.
+      # il écrit hors du home (repo, caches). sudo n'est plus accordé sans
+      # facteur interactif, sauf l'action exacte restart opencode-remote.service
+      # (NOPASSWD ciblé) ; les déploiements passent par la CI. Le périmètre de
+      # sécurité reste le compte logikdev + les approbations de l'app.
       # `/run/wrappers/bin` en tête : le service héberge l'agent, qui lance
       # `sudo` (homelab-deploy, systemctl). Le `sudo` de
       # `/run/current-system/sw/bin` est un lien vers le binaire non-setuid de
