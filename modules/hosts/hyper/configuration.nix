@@ -7,6 +7,7 @@ let
   flake.modules.nixos.hyper.imports =
     (with inputs.self.modules.nixos; [
       adguard
+      architecture-audit
       audio
       common
       cross-seed
