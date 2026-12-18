@@ -1,3 +1,4 @@
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -158,6 +159,114 @@ class PlanTests(unittest.TestCase):
         self.assertIn(f"<!-- audit-key:{af.finding_key(f)} -->", body)
         self.assertIn("modules/features/networking/traefik/dynamic.nix#traefik.services.foo.enableAuthelia", body)
         self.assertNotIn("ghp_", body)
+
+
+def architecture_finding(**overrides):
+    base = {
+        "source": "agent",
+        "rule": "arch/duplication-copy",
+        "category": "duplication",
+        "severity": "medium",
+        "confidence": "high",
+        "title": "Duplication entre deux modules",
+        "file": "modules/features/example.nix",
+        "anchor": "modules/features/example.nix#flake.modules.nixos.example",
+        "evidence": "Deux modules répètent la même configuration.",
+        "recommendation": "Extraire une option ou un helper partagé.",
+    }
+    base.update(overrides)
+    return base
+
+
+class ArchitectureDomainTests(unittest.TestCase):
+    def test_validates_architecture_source_and_category(self):
+        f = af.validate_finding(architecture_finding(), "architecture")
+        self.assertEqual(f["category"], "duplication")
+        f_clippy = af.validate_finding(
+            architecture_finding(source="clippy", category="conception-rust"), "architecture"
+        )
+        self.assertEqual(f_clippy["source"], "clippy")
+
+    def test_rejects_security_category_and_source_for_architecture(self):
+        with self.assertRaises(af.AuditError):
+            af.validate_finding(architecture_finding(category="secrets"), "architecture")
+        with self.assertRaises(af.AuditError):
+            af.validate_finding(architecture_finding(source="gitleaks"), "architecture")
+
+    def test_rejects_architecture_category_for_security(self):
+        with self.assertRaises(af.AuditError):
+            af.validate_finding(architecture_finding(), "security")
+
+    def test_extracts_architecture_agent_findings(self):
+        raw = (
+            "```json\n"
+            + json.dumps({"findings": [architecture_finding()]})
+            + "\n```"
+        )
+        doc = af.extract_agent_findings(raw, "architecture")
+        self.assertEqual(len(doc["findings"]), 1)
+        self.assertEqual(doc["findings"][0]["rule"], "arch/duplication-copy")
+
+    def test_architecture_marker_labels_and_title_are_distinct(self):
+        f = af.validate_finding(architecture_finding(), "architecture")
+        body = af.render_issue(f, "abc123", "architecture")
+        key = af.finding_key(f)
+        self.assertIn("<!-- architecture-audit-key:%s -->" % key, body)
+        self.assertNotIn("<!-- audit-key:", body)
+        labels = af.issue_labels(f, "architecture")
+        self.assertEqual(labels, ["audit", "architecture", "severity:medium", "source:agent"])
+        self.assertEqual(af.issue_title(f, "architecture"), "[architecture][medium] Duplication entre deux modules")
+
+    def test_security_output_is_unchanged(self):
+        f = af.validate_finding(finding(), "security")
+        body = af.render_issue(f, "abc123")
+        self.assertIn("<!-- audit-key:%s -->" % af.finding_key(f), body)
+        self.assertEqual(af.issue_labels(f), ["audit", "security", "severity:high", "source:agent"])
+        self.assertEqual(af.issue_title(f), "[audit][high] Route Traefik exposée sans Authelia")
+
+    def test_markers_do_not_cross_match(self):
+        sec = af.render_issue(af.validate_finding(finding()), "c", "security")
+        arch = af.render_issue(af.validate_finding(architecture_finding(), "architecture"), "c", "architecture")
+        self.assertIsNotNone(af.extract_key(sec, "security"))
+        self.assertIsNone(af.extract_key(sec, "architecture"))
+        self.assertIsNotNone(af.extract_key(arch, "architecture"))
+        self.assertIsNone(af.extract_key(arch, "security"))
+
+    def test_plan_ignores_security_issue_with_same_key(self):
+        f = af.validate_finding(architecture_finding(), "architecture")
+        key = af.finding_key(f)
+        security_issue = {
+            "number": 20,
+            "state": "open",
+            "state_reason": None,
+            "body": f"<!-- audit-key:{key} -->",
+        }
+        plan = af.plan_actions({"findings": [f]}, [security_issue], "architecture")
+        self.assertEqual(plan[0]["action"], "create")
+
+        architecture_issue = {
+            "number": 21,
+            "state": "closed",
+            "state_reason": "completed",
+            "body": f"<!-- architecture-audit-key:{key} -->",
+        }
+        plan = af.plan_actions({"findings": [f]}, [architecture_issue], "architecture")
+        self.assertEqual(plan[0]["action"], "reopen")
+        self.assertEqual(plan[0]["issue_number"], 21)
+
+    def test_merge_architecture_keeps_highest_severity(self):
+        low = architecture_finding(severity="low")
+        high = architecture_finding(severity="high", title="Titre plus grave")
+        merged = af.merge_findings([[low], [high]], "architecture")
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["severity"], "high")
+
+    def test_cli_accepts_domain_option(self):
+        parser = af.build_parser()
+        args = parser.parse_args(["plan", "--domain", "architecture", "--findings", "f", "--issues", "i", "--out", "o"])
+        self.assertEqual(args.domain, "architecture")
+        args = parser.parse_args(["extract", "--input", "i", "--output", "o"])
+        self.assertEqual(args.domain, "security")
 
 
 if __name__ == "__main__":
