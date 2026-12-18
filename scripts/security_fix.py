@@ -26,6 +26,8 @@ MAX_GROUP = 10
 ALLOWED_SEVERITIES = {"critical", "high", "medium", "low"}
 ALLOWED_ACTIONS = {"fix", "none"}
 CARGO_LOCK = "modules/features/tools/Cargo.lock"
+TRUSTED_MARKER_LOGIN = "github-actions[bot]"
+TRUSTED_MARKER_TYPE = "Bot"
 
 DIAGNOSTIC_MARKER_RE = re.compile(r"<!--\s*security-fix-diagnostic:([0-9a-f]{16})\s*-->")
 FAILED_MARKER_RE = re.compile(r"<!--\s*security-fix-failed:([0-9a-f]{16}):(\d{4}-\d{2}-\d{2})\s*-->")
@@ -46,6 +48,18 @@ def body_hash(body):
     if not isinstance(body, str):
         body = ""
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
+
+
+def _is_trusted_marker_author(item):
+    if not isinstance(item, dict):
+        return False
+    user = item.get("user")
+    if not isinstance(user, dict):
+        return False
+    return (
+        user.get("login") == TRUSTED_MARKER_LOGIN
+        and user.get("type") == TRUSTED_MARKER_TYPE
+    )
 
 
 def clean_text(value, limit):
@@ -154,6 +168,8 @@ def normalize_issues(raw_issues, comments_by_issue, today=None):
             comments = []
         comment_bodies = []
         for item in _flatten(comments):
+            if not _is_trusted_marker_author(item):
+                continue
             text = item.get("body")
             if isinstance(text, str):
                 comment_bodies.append(text)
@@ -189,6 +205,27 @@ def normalize_issues(raw_issues, comments_by_issue, today=None):
         )
     normalized.sort(key=lambda item: item["number"])
     return normalized
+
+
+def find_failure_comment_id(comments, issue_hash):
+    """Dernier commentaire d'échec de confiance portant le marqueur du corps."""
+    issue_hash = _validate_hash(issue_hash)
+    comment_id = None
+    for item in _flatten(comments):
+        if not _is_trusted_marker_author(item):
+            continue
+        body = item.get("body")
+        if not isinstance(body, str):
+            continue
+        if not any(
+            match.group(1) == issue_hash and _parse_day(match.group(2)) is not None
+            for match in FAILED_MARKER_RE.finditer(body)
+        ):
+            continue
+        value = item.get("id")
+        if isinstance(value, int) and not isinstance(value, bool):
+            comment_id = value
+    return comment_id
 
 
 def extract_plan(raw):
@@ -564,6 +601,13 @@ def cmd_render_pr_body(args):
     _write_text(args.out, render_pr_body(issues, plan))
 
 
+def cmd_failure_comment_id(args):
+    comments = _read_json(args.comments)
+    comment_id = find_failure_comment_id(comments, args.hash)
+    if comment_id is not None:
+        print(comment_id)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -611,6 +655,11 @@ def build_parser():
     p.add_argument("--plan", required=True)
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_render_pr_body)
+
+    p = sub.add_parser("failure-comment-id")
+    p.add_argument("--comments", required=True)
+    p.add_argument("--hash", required=True)
+    p.set_defaults(func=cmd_failure_comment_id)
     return parser
 
 

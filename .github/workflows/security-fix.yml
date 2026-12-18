@@ -116,6 +116,15 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Capturer le script de confiance pour le triage
+        shell: bash
+        run: |
+          set -euo pipefail
+          TRUSTED="$RUNNER_TEMP/triage-trusted-scripts"
+          rm -rf "$TRUSTED"
+          mkdir -p "$TRUSTED"
+          cp scripts/security_fix.py "$TRUSTED/security_fix.py"
+          chmod +x "$TRUSTED/security_fix.py"
       - name: Télécharger le contexte des issues
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -173,11 +182,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          TRUSTED="$RUNNER_TEMP/triage-trusted-scripts"
           mkdir -p security-fix-plan
-          python3 scripts/security_fix.py extract \
+          python3 "$TRUSTED/security_fix.py" extract \
             --input "$RUNNER_TEMP/triage-agent.out" \
             --out "$RUNNER_TEMP/plan.raw.json"
-          python3 scripts/security_fix.py validate-plan \
+          python3 "$TRUSTED/security_fix.py" validate-plan \
             --plan "$RUNNER_TEMP/plan.raw.json" \
             --issues "$RUNNER_TEMP/security-fix/context/issues.json" \
             --out security-fix-plan/plan.json
@@ -190,6 +200,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          TRUSTED="$RUNNER_TEMP/triage-trusted-scripts"
           if [ "$DRY_RUN" = "true" ]; then
             {
               echo "### security-fix — dry_run (aucun commentaire, aucune PR)"
@@ -201,7 +212,7 @@ jobs:
             exit 0
           fi
           for issue in $(jq -r '.diagnostics[].issue' security-fix-plan/plan.json); do
-            python3 scripts/security_fix.py render-diagnostic \
+            python3 "$TRUSTED/security_fix.py" render-diagnostic \
               --issues "$RUNNER_TEMP/security-fix/context/issues.json" \
               --diagnostics security-fix-plan/plan.json \
               --issue "$issue" \
@@ -222,25 +233,30 @@ jobs:
     if: needs.triage.result == 'success' && needs.triage.outputs.action == 'fix' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) && github.repository == 'Logik-Dev/nixos-config' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, linux, x64, hyper-pr]
     timeout-minutes: 90
+    # Lecture seule : le code modifié par l'agent (flake, modules, formatter)
+    # est exécuté ici par nix fmt / nix flake check, sans aucun jeton d'écriture.
+    # La publication se fait dans le job publish, sur un checkout intact.
     permissions:
-      contents: write
-      pull-requests: write
-      actions: write
-      issues: write
+      contents: read
+      actions: read
+    outputs:
+      outcome: ${{ steps.fixloop.outputs.outcome || steps.osv.outputs.outcome }}
+      failed_pkg: ${{ steps.osv.outputs.failed_pkg }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Capturer les scripts de confiance
+      - name: Capturer le script de confiance pour l'étape OSV
         shell: bash
         run: |
           set -euo pipefail
-          TRUSTED_SCRIPTS="$RUNNER_TEMP/trusted-scripts"
-          mkdir -p "$TRUSTED_SCRIPTS"
-          cp scripts/security_fix.py scripts/security-fix-guard.sh "$TRUSTED_SCRIPTS/"
-          chmod +x "$TRUSTED_SCRIPTS/security_fix.py" "$TRUSTED_SCRIPTS/security-fix-guard.sh"
+          FIX_SCRIPTS="$RUNNER_TEMP/fix-scripts"
+          rm -rf "$FIX_SCRIPTS"
+          mkdir -p "$FIX_SCRIPTS"
+          cp scripts/security_fix.py "$FIX_SCRIPTS/security_fix.py"
+          chmod +x "$FIX_SCRIPTS/security_fix.py"
       - name: Télécharger le contexte des issues
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -262,33 +278,21 @@ jobs:
           } > "$RUNNER_TEMP/git-meta.before"
       - name: Traiter les ancrages OSV (cargo update déterministe)
         id: osv
-        env:
-          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          TRUSTED_SCRIPTS="$RUNNER_TEMP/trusted-scripts"
+          FIX_SCRIPTS="$RUNNER_TEMP/fix-scripts"
           CONTEXT="$RUNNER_TEMP/security-fix/context/issues.json"
           PLAN="$RUNNER_TEMP/security-fix/plan/plan.json"
           OSV="$RUNNER_TEMP/osv.json"
-          python3 "$TRUSTED_SCRIPTS/security_fix.py" osv-packages \
+          python3 "$FIX_SCRIPTS/security_fix.py" osv-packages \
             --issues "$CONTEXT" --plan "$PLAN" --out "$OSV"
           echo "osv_only=$(jq -r '.osv_only' "$OSV")" >> "$GITHUB_OUTPUT"
           abort=false
-          post_osv_diagnostics() {
-            local diag_file="$1"
-            local prefix="$2"
-            local issue
-            for issue in $(jq -r '.diagnostics[].issue' "$diag_file"); do
-              python3 "$TRUSTED_SCRIPTS/security_fix.py" render-diagnostic \
-                --issues "$CONTEXT" --diagnostics "$diag_file" --issue "$issue" \
-                --out "$RUNNER_TEMP/${prefix}-${issue}.md"
-              gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" \
-                --body-file "$RUNNER_TEMP/${prefix}-${issue}.md"
-            done
-          }
+          outcome=""
+          failed_pkg=""
           if [ "$(jq '.diagnostics | length' "$OSV")" -gt 0 ]; then
-            post_osv_diagnostics "$OSV" "osv-diagnostic"
+            outcome="osv-diagnostic"
             abort=true
           fi
           if [ "$abort" = "false" ]; then
@@ -296,11 +300,8 @@ jobs:
               if ! nix develop --command bash -c 'cd modules/features/tools && cargo update -p "$1"' _ "$pkg" \
                   > "$RUNNER_TEMP/cargo-update.log" 2>&1; then
                 tail -n 20 "$RUNNER_TEMP/cargo-update.log" >&2 || true
-                jq -n --arg pkg "$pkg" \
-                  --argjson issues "$(jq --arg pkg "$pkg" '[.packages[] | select(.name == $pkg) | .issues[]]' "$OSV")" \
-                  '{diagnostics: [$issues[] | {issue: ., reason: ("Échec de `cargo update -p " + $pkg + "` : paquet introuvable ou aucune version corrigée."), suggestion: "Mettre à jour cette dépendance Rust manuellement."}]}' \
-                  > "$RUNNER_TEMP/osv-failure.json"
-                post_osv_diagnostics "$RUNNER_TEMP/osv-failure.json" "osv-failure"
+                failed_pkg="$pkg"
+                outcome="cargo-failed"
                 abort=true
                 break
               fi
@@ -308,10 +309,14 @@ jobs:
           fi
           if [ "$abort" = "false" ] && [ "$(jq '.packages | length' "$OSV")" -gt 0 ] \
               && git diff --quiet HEAD -- modules/features/tools/Cargo.lock; then
-            jq '{diagnostics: [.packages[].issues[]] | unique | map({issue: ., reason: "cargo update n’a modifié aucun lockfile : aucune version corrigée disponible.", suggestion: "Mettre à jour cette dépendance Rust manuellement."})}' \
-              "$OSV" > "$RUNNER_TEMP/osv-failure.json"
-            post_osv_diagnostics "$RUNNER_TEMP/osv-failure.json" "osv-failure"
+            outcome="no-lockfile-change"
             abort=true
+          fi
+          if [ "$abort" = "true" ]; then
+            echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
+            if [ -n "$failed_pkg" ]; then
+              echo "failed_pkg=$failed_pkg" >> "$GITHUB_OUTPUT"
+            fi
           fi
           echo "abort=$abort" >> "$GITHUB_OUTPUT"
       - name: Boucle de correction (3 tours max)
@@ -379,7 +384,13 @@ jobs:
             green=true
             break
           done
-          echo "green=$green" >> "$GITHUB_OUTPUT"
+          if [ "$green" = "true" ]; then
+            echo "green=true" >> "$GITHUB_OUTPUT"
+            echo "outcome=ok" >> "$GITHUB_OUTPUT"
+          else
+            echo "green=false" >> "$GITHUB_OUTPUT"
+            echo "outcome=checks-failed" >> "$GITHUB_OUTPUT"
+          fi
       - name: Vérifier l'intégrité de .git après l'agent
         if: success() && steps.fixloop.outputs.green == 'true'
         shell: bash
@@ -396,15 +407,188 @@ jobs:
             echo "security-fix annulé : l'agent a modifié les métadonnées .git (config, HEAD, exclude ou hooks)." >&2
             exit 1
           fi
-      - name: Garde-fou des chemins (barrière 2)
-        id: guard
-        if: success() && steps.fixloop.outputs.green == 'true'
+      - name: Exporter le patch de correction
+        if: success() && steps.fixloop.outputs.outcome == 'ok'
         shell: bash
         run: |
           set -euo pipefail
-          TRUSTED_SCRIPTS="$RUNNER_TEMP/trusted-scripts"
+          PATCH_DIR="$RUNNER_TEMP/security-fix/patch"
+          mkdir -p "$PATCH_DIR"
+          PATCH="$PATCH_DIR/security-fix.patch"
+          git add -A
+          git -c core.quotepath=false diff --cached --binary --full-index --no-ext-diff HEAD > "$PATCH"
+          if [ ! -s "$PATCH" ]; then
+            echo "::error::security-fix : aucune modification produite (pas de PR)." >&2
+            exit 1
+          fi
+      - name: Téléverser le patch de correction
+        if: success() && steps.fixloop.outputs.outcome == 'ok'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: security-fix-patch
+          path: ${{ runner.temp }}/security-fix/patch/security-fix.patch
+          retention-days: 1
+
+  publish:
+    name: publish
+    needs: [preflight, triage, fix]
+    if: needs.fix.result == 'success' && needs.triage.result == 'success' && needs.triage.outputs.action == 'fix' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) && github.repository == 'Logik-Dev/nixos-config' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, hyper-pr]
+    timeout-minutes: 30
+    # Seul job avec des permissions d'écriture : checkout intact, scripts de
+    # confiance copiés avant toute application du patch, aucun code du dépôt
+    # modifié ni du patch n'est exécuté ici (pas de formatter ni de check).
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      issues: write
+    outputs:
+      pr_number: ${{ steps.publish.outputs.pr_number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Capturer les scripts de confiance sur le checkout intact
+        shell: bash
+        run: |
+          set -euo pipefail
+          TRUSTED="$RUNNER_TEMP/publish-trusted-scripts"
+          rm -rf "$TRUSTED"
+          mkdir -p "$TRUSTED"
+          cp scripts/security_fix.py scripts/security-fix-guard.sh "$TRUSTED/"
+          chmod +x "$TRUSTED/security_fix.py" "$TRUSTED/security-fix-guard.sh"
+      - name: Télécharger le contexte des issues
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: security-fix-context
+          path: ${{ runner.temp }}/security-fix/context
+      - name: Télécharger le plan validé
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: security-fix-plan
+          path: ${{ runner.temp }}/security-fix/plan
+      - name: Télécharger le patch de correction
+        if: needs.fix.outputs.outcome == 'ok'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: security-fix-patch
+          path: ${{ runner.temp }}/security-fix/patch
+      - name: Valider le résultat de la correction
+        env:
+          OUTCOME: ${{ needs.fix.outputs.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$OUTCOME" in
+            ok|osv-diagnostic|cargo-failed|no-lockfile-change|checks-failed) ;;
+            *)
+              echo "::error::Résultat security-fix inconnu ou manquant : ${OUTCOME:-<vide>}" >&2
+              exit 1
+              ;;
+          esac
+      - name: Publier les diagnostics OSV
+        if: needs.fix.outputs.outcome == 'osv-diagnostic' || needs.fix.outputs.outcome == 'cargo-failed' || needs.fix.outputs.outcome == 'no-lockfile-change'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ needs.fix.outputs.outcome }}
+          FAILED_PKG: ${{ needs.fix.outputs.failed_pkg }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TRUSTED="$RUNNER_TEMP/publish-trusted-scripts"
+          CONTEXT="$RUNNER_TEMP/security-fix/context/issues.json"
+          PLAN="$RUNNER_TEMP/security-fix/plan/plan.json"
+          OSV="$RUNNER_TEMP/osv.json"
+          DIAG="$RUNNER_TEMP/osv-diagnostics.json"
+          python3 "$TRUSTED/security_fix.py" osv-packages \
+            --issues "$CONTEXT" --plan "$PLAN" --out "$OSV"
+          case "$OUTCOME" in
+            osv-diagnostic)
+              jq '{diagnostics: .diagnostics}' "$OSV" > "$DIAG"
+              ;;
+            cargo-failed)
+              if ! jq -e --arg pkg "$FAILED_PKG" '.packages[] | select(.name == $pkg)' "$OSV" >/dev/null; then
+                echo "::error::Paquet OSV en échec invalide : ${FAILED_PKG:-<vide>}" >&2
+                exit 1
+              fi
+              jq --arg pkg "$FAILED_PKG" '{diagnostics: [.packages[] | select(.name == $pkg) | .issues[] | {issue: ., reason: ("Échec de `cargo update -p " + $pkg + "` : paquet introuvable ou aucune version corrigée."), suggestion: "Mettre à jour cette dépendance Rust manuellement."}]}' "$OSV" > "$DIAG"
+              ;;
+            no-lockfile-change)
+              jq '{diagnostics: [.packages[].issues[]] | unique | map({issue: ., reason: "cargo update n’a modifié aucun lockfile : aucune version corrigée disponible.", suggestion: "Mettre à jour cette dépendance Rust manuellement."})}' "$OSV" > "$DIAG"
+              ;;
+          esac
+          if [ "$(jq '.diagnostics | length' "$DIAG")" -eq 0 ]; then
+            echo "::error::Aucun diagnostic OSV à publier." >&2
+            exit 1
+          fi
+          for issue in $(jq -r '.diagnostics[].issue' "$DIAG"); do
+            python3 "$TRUSTED/security_fix.py" render-diagnostic \
+              --issues "$CONTEXT" --diagnostics "$DIAG" --issue "$issue" \
+              --out "$RUNNER_TEMP/osv-diagnostic-${issue}.md"
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" \
+              --body-file "$RUNNER_TEMP/osv-diagnostic-${issue}.md"
+          done
+      - name: Commenter l'échec de correction après 3 tours
+        if: needs.fix.outputs.outcome == 'checks-failed'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TRUSTED="$RUNNER_TEMP/publish-trusted-scripts"
+          CONTEXT="$RUNNER_TEMP/security-fix/context/issues.json"
+          PLAN="$RUNNER_TEMP/security-fix/plan/plan.json"
+          today="$(date -u +%Y-%m-%d)"
+          for issue in $(jq -r '.group.issues | sort | .[]' "$PLAN"); do
+            hash="$(jq -r --argjson n "$issue" '.issues[] | select(.number == $n) | .body_hash' "$CONTEXT")"
+            already="$(jq -r --argjson n "$issue" '.issues[] | select(.number == $n) | .failed_notified' "$CONTEXT")"
+            python3 "$TRUSTED/security_fix.py" render-failure \
+              --issues "$CONTEXT" --issue "$issue" --date "$today" \
+              --out "$RUNNER_TEMP/failure-${issue}.md"
+            comment_id=""
+            if [ "$already" = "true" ]; then
+              gh api --paginate --slurp \
+                "repos/$GITHUB_REPOSITORY/issues/${issue}/comments?per_page=100" \
+                > "$RUNNER_TEMP/comments-${issue}.json"
+              comment_id="$(python3 "$TRUSTED/security_fix.py" failure-comment-id \
+                --comments "$RUNNER_TEMP/comments-${issue}.json" --hash "$hash")"
+            fi
+            if [ -n "$comment_id" ]; then
+              jq -Rs '{body: .}' "$RUNNER_TEMP/failure-${issue}.md" \
+                > "$RUNNER_TEMP/failure-${issue}.json"
+              gh api --method PATCH \
+                "repos/$GITHUB_REPOSITORY/issues/comments/${comment_id}" \
+                --input "$RUNNER_TEMP/failure-${issue}.json" >/dev/null
+              echo "Issue #${issue} : marqueur d'échec mis à jour (commentaire ${comment_id})."
+            else
+              gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" \
+                --body-file "$RUNNER_TEMP/failure-${issue}.md"
+            fi
+          done
+          {
+            echo "### security-fix — échec de correction"
+            echo
+            echo "Vérifications rouges après 3 tours : aucune PR ouverte."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Appliquer le patch et vérifier les chemins (barrière 2)
+        id: guard
+        if: needs.fix.outputs.outcome == 'ok'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TRUSTED="$RUNNER_TEMP/publish-trusted-scripts"
+          PATCH="$RUNNER_TEMP/security-fix/patch/security-fix.patch"
+          if [ ! -s "$PATCH" ]; then
+            echo "::error::security-fix : aucune modification produite (pas de PR)." >&2
+            exit 1
+          fi
+          git apply --check --index --binary --whitespace=nowarn "$PATCH"
+          git apply --index --binary --whitespace=nowarn "$PATCH"
           set +e
-          paths="$(bash "$TRUSTED_SCRIPTS/security-fix-guard.sh" 2> "$RUNNER_TEMP/guard.err")"
+          paths="$(bash "$TRUSTED/security-fix-guard.sh" 2> "$RUNNER_TEMP/guard.err")"
           rc=$?
           set -e
           case "$rc" in
@@ -429,21 +613,21 @@ jobs:
           esac
       - name: Créer la branche, committer, pousser et ouvrir la PR
         id: publish
-        if: success() && steps.fixloop.outputs.green == 'true' && steps.guard.outputs.ok == 'true'
+        if: needs.fix.outputs.outcome == 'ok' && steps.guard.outputs.ok == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          TRUSTED="$RUNNER_TEMP/publish-trusted-scripts"
           CONTEXT="$RUNNER_TEMP/security-fix/context/issues.json"
           PLAN="$RUNNER_TEMP/security-fix/plan/plan.json"
-          TRUSTED_SCRIPTS="$RUNNER_TEMP/trusted-scripts"
           date_tag="$(date -u +%Y%m%d)"
           issues_slug="$(jq -r '.group.issues | sort | map(tostring) | join("-")' "$PLAN")"
           branch="security-fix/${date_tag}-issues-${issues_slug}"
           issues_csv="$(jq -r '.group.issues | sort | map("#" + tostring) | join(", ")' "$PLAN")"
           title="fix(security): corriger les issues d'audit ${issues_csv}"
-          python3 "$TRUSTED_SCRIPTS/security_fix.py" render-pr-body \
+          python3 "$TRUSTED/security_fix.py" render-pr-body \
             --issues "$CONTEXT" --plan "$PLAN" --out "$RUNNER_TEMP/pr-body.md"
           gh label create security-fix --repo "$GITHUB_REPOSITORY" \
             --color d93f0b --description "Correction automatique d'audit sécurité" --force
@@ -469,30 +653,3 @@ jobs:
             echo "- Issues : ${issues_csv}"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "pr_number=${pr_number}" >> "$GITHUB_OUTPUT"
-      - name: Commenter l'échec de correction après 3 tours
-        if: success() && steps.fixloop.outputs.green == 'false'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          CONTEXT="$RUNNER_TEMP/security-fix/context/issues.json"
-          PLAN="$RUNNER_TEMP/security-fix/plan/plan.json"
-          today="$(date -u +%Y-%m-%d)"
-          for issue in $(jq -r '.group.issues | sort | .[]' "$PLAN"); do
-            already="$(jq -r --argjson n "$issue" '.issues[] | select(.number == $n) | .failed_notified' "$CONTEXT")"
-            if [ "$already" = "true" ]; then
-              echo "Issue #${issue} : échec déjà signalé pour cette version du corps, pas de nouveau commentaire."
-              continue
-            fi
-            python3 "$RUNNER_TEMP/trusted-scripts/security_fix.py" render-failure \
-              --issues "$CONTEXT" --issue "$issue" --date "$today" \
-              --out "$RUNNER_TEMP/failure-${issue}.md"
-            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" \
-              --body-file "$RUNNER_TEMP/failure-${issue}.md"
-          done
-          {
-            echo "### security-fix — échec de correction"
-            echo
-            echo "Vérifications rouges après 3 tours : aucune PR ouverte."
-          } >> "$GITHUB_STEP_SUMMARY"

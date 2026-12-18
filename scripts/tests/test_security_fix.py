@@ -39,8 +39,11 @@ def raw_issue(number, **overrides):
     return base
 
 
-def comment(body):
-    return {"body": body, "user": {"login": "github-actions[bot]"}}
+def comment(body, login="github-actions[bot]", user_type="Bot", comment_id=None):
+    item = {"body": body, "user": {"login": login, "type": user_type}}
+    if comment_id is not None:
+        item["id"] = comment_id
+    return item
 
 
 def osv_body(anchor, rule="osv/OSV-2026-1"):
@@ -148,6 +151,69 @@ class NormalizeIssuesTests(unittest.TestCase):
         issues = sf.normalize_issues([issue], stale, date(2026, 12, 18))
         self.assertEqual(len(issues), 1)
         self.assertFalse(issues[0]["failed_notified"])
+
+    def test_ignores_markers_from_untrusted_authors(self):
+        issue = raw_issue(1)
+        h = sf.body_hash(issue["body"])
+        cases = [
+            comment("<!-- security-fix-diagnostic:%s -->" % h, login="attacker", user_type="User"),
+            comment("<!-- security-fix-diagnostic:%s -->" % h, login="github-actions[bot]", user_type="User"),
+            comment("<!-- security-fix-diagnostic:%s -->" % h, login="attacker", user_type="Bot"),
+            {"body": "<!-- security-fix-diagnostic:%s -->" % h},
+            {"body": "<!-- security-fix-diagnostic:%s -->" % h, "user": {"login": "github-actions[bot]"}},
+            comment("<!-- security-fix-failed:%s:2026-12-18 -->" % h, login="attacker", user_type="User"),
+            comment("<!-- security-fix-failed:%s:2026-12-18 -->" % h, login="github-actions[bot]", user_type="User"),
+        ]
+        for item in cases:
+            with self.subTest(comment=item):
+                issues = sf.normalize_issues([issue], {1: [item]}, date(2026, 12, 18))
+                self.assertEqual(len(issues), 1)
+                self.assertFalse(issues[0]["failed_notified"])
+
+    def test_find_failure_comment_id_only_trusted_matching_hash(self):
+        h = sf.body_hash("corps")
+        other = sf.body_hash("autre corps")
+        pages = [
+            [
+                comment("<!-- security-fix-failed:%s:2026-12-10 -->" % h, comment_id=10),
+                comment(
+                    "<!-- security-fix-failed:%s:2026-12-18 -->" % h,
+                    login="attacker",
+                    user_type="User",
+                    comment_id=11,
+                ),
+            ],
+            [
+                comment("<!-- security-fix-failed:%s:2026-12-18 -->" % other, comment_id=12),
+                comment("<!-- security-fix-failed:%s:2026-12-18 -->" % h, comment_id=13),
+                comment("<!-- security-fix-diagnostic:%s -->" % h, comment_id=14),
+                comment("<!-- security-fix-failed:%s:2026-12-18 -->" % h, comment_id=15),
+            ],
+        ]
+        self.assertEqual(sf.find_failure_comment_id(pages, h), 15)
+        self.assertIsNone(sf.find_failure_comment_id([[comment("rien", comment_id=1)]], h))
+        with self.assertRaises(sf.SecurityFixError):
+            sf.find_failure_comment_id(pages, "pas-un-hash")
+
+    def test_cli_failure_comment_id_prints_matching_id(self):
+        h = sf.body_hash("corps")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            comments_path = tmp / "comments.json"
+            comments_path.write_text(
+                json.dumps([[comment("<!-- security-fix-failed:%s:2026-12-18 -->" % h, comment_id=42)]]),
+                encoding="utf-8",
+            )
+            from io import StringIO
+            from contextlib import redirect_stdout
+
+            out = StringIO()
+            with redirect_stdout(out):
+                rc = sf.main(
+                    ["failure-comment-id", "--comments", str(comments_path), "--hash", h]
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out.getvalue().strip(), "42")
 
     def test_cli_normalize_reads_comment_directory(self):
         issue = raw_issue(1)
@@ -493,6 +559,29 @@ class WorkflowInvariantTests(unittest.TestCase):
         self.assertIn("trusted-scripts", self.text)
         self.assertIn("cargo update -p", self.text)
         self.assertIn("nix flake check", self.text)
+
+    def test_fix_is_read_only_and_publish_is_a_fresh_trusted_job(self):
+        fix_section = self.text.split("  fix:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        publish_section = self.text.split("  publish:\n", 1)[1]
+        self.assertIn("contents: read", fix_section)
+        for permission in (
+            "contents: write",
+            "pull-requests: write",
+            "actions: write",
+            "issues: write",
+        ):
+            self.assertNotIn(permission, fix_section)
+            self.assertIn(permission, publish_section)
+        self.assertNotIn("nix fmt", publish_section)
+        self.assertNotIn("nix flake check", publish_section)
+        self.assertIn("publish-trusted-scripts", publish_section)
+        self.assertIn("git apply --check --index", publish_section)
+        self.assertIn("security-fix-guard.sh", publish_section)
+
+    def test_failure_marker_is_refreshed_on_failed_retry(self):
+        self.assertIn("failure-comment-id", self.text)
+        self.assertIn("--method PATCH", self.text)
+        self.assertNotIn("échec déjà signalé", self.text)
 
 
 if __name__ == "__main__":
