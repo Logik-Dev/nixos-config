@@ -274,15 +274,29 @@ class ArchitectureDomainTests(unittest.TestCase):
             [item["number"] for item in af.summarize_issues(issues, "architecture")], [2]
         )
 
-    def test_cap_findings_sorts_by_severity_and_reports_deferred(self):
+    def test_cap_actions_ignores_existing_issues_and_keeps_top_actionable(self):
+        existing = af.validate_finding(
+            architecture_finding(rule="arch/r-open", severity="critical"), "architecture"
+        )
+        key = af.finding_key(existing)
+        open_issue = {
+            "number": 30,
+            "state": "open",
+            "state_reason": None,
+            "body": f"<!-- architecture-audit-key:{key} -->",
+        }
         findings = [
+            existing,
             architecture_finding(rule="arch/r-low", severity="low", title="bas"),
             architecture_finding(rule="arch/r-critical", severity="critical", title="critique"),
             architecture_finding(rule="arch/r-medium", severity="medium", title="moyen"),
         ]
-        capped, deferred = af.cap_findings({"findings": findings}, 2, "architecture")
+        actions = af.plan_actions({"findings": findings}, [open_issue], "architecture")
+        capped, deferred = af.cap_actions(actions, 2)
+        actionable = [a for a in capped if a["action"] == "create"]
         self.assertEqual(deferred, 1)
-        self.assertEqual([f["severity"] for f in capped["findings"]], ["critical", "medium"])
+        self.assertEqual([a["finding"]["severity"] for a in actionable], ["critical", "medium"])
+        self.assertIn("skip", [a["action"] for a in capped])
 
     def test_merge_architecture_keeps_highest_severity(self):
         low = architecture_finding(severity="low")

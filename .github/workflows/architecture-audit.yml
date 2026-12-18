@@ -128,12 +128,6 @@ jobs:
             --domain architecture \
             --input "$RUNNER_TEMP/architecture-agent.out" \
             --output architecture-agent/findings.json
-          python3 scripts/audit_findings.py cap \
-            --domain architecture \
-            --input architecture-agent/findings.json \
-            --output "$RUNNER_TEMP/capped.json" \
-            --max 10
-          mv "$RUNNER_TEMP/capped.json" architecture-agent/findings.json
       - name: Uploader les constats de l'agent
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -187,12 +181,6 @@ jobs:
             --input "$clippy" \
             --input "$agent" \
             --output "$RUNNER_TEMP/merged.json"
-          python3 scripts/audit_findings.py cap \
-            --domain architecture \
-            --input "$RUNNER_TEMP/merged.json" \
-            --output "$RUNNER_TEMP/merged-capped.json" \
-            --max 10
-          mv "$RUNNER_TEMP/merged-capped.json" "$RUNNER_TEMP/merged.json"
           gh api --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/issues?labels=audit,architecture&state=all&per_page=100" \
             > "$RUNNER_TEMP/existing-issues.json"
@@ -204,6 +192,7 @@ jobs:
             --domain architecture \
             --findings "$RUNNER_TEMP/merged.json" \
             --issues "$RUNNER_TEMP/existing-issues.json" \
+            --max 10 \
             --out "$RUNNER_TEMP/plan.json"
           extra=()
           if [ "$DRY_RUN" = "true" ]; then extra+=(--dry-run); fi
