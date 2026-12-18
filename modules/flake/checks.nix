@@ -115,11 +115,18 @@
       auditFindingsTests =
         pkgs.runCommand "audit-findings-tests"
           {
-            nativeBuildInputs = [ pkgs.python3 ];
+            nativeBuildInputs = [
+              pkgs.python3
+              pkgs.bash
+              pkgs.git
+            ];
             scriptsSrc = ../../scripts;
+            workflowSrc = ../../.github/workflows/security-fix.yml;
           }
           ''
             cp -r "$scriptsSrc" scripts
+            mkdir -p .github/workflows
+            cp "$workflowSrc" .github/workflows/security-fix.yml
             python3 -m unittest discover -s scripts/tests -v
             touch $out
           '';

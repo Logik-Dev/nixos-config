@@ -57,6 +57,7 @@ let
       restoreDrill
       router-tailscale
       seedbox
+      security-fix
       slskd
       smartd
       syncthing
