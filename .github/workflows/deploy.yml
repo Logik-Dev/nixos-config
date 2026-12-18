@@ -23,7 +23,11 @@ jobs:
     env:
       NH_OS_FLAKE: ${{ github.workspace }}
       NH_FLAKE: ${{ github.workspace }}
-      PATH: /run/wrappers/bin:/run/current-system/sw/bin
+      # Les paquets système (git, homelab-deploy) sont prioritaires ; le
+      # profil home de logikdev reste en repli pour le premier déploiement
+      # (la génération active avant la migration ne fournit ces outils que
+      # par ce profil, et le runner tourne encore sous logikdev).
+      PATH: /run/wrappers/bin:/run/current-system/sw/bin:/home/logikdev/.nix-profile/bin
     steps:
       - uses: actions/checkout@v4
         with:

@@ -3,10 +3,10 @@
 # Un seul outil pour les trois hôtes, et aucun `ssh` écrit à la main : `nh`
 # pousse la configuration par `--target-host` et la fait construire par l'hôte
 # cible (`--build-host`) — m4 est aarch64-darwin, elle peut évaluer une config
-# NixOS mais pas en bâtir la closure. L'élévation distante passe par
-# `passwordless` : pour logikdev, l'élévation distante passe par l'agent SSH
-# forwardé (Secretive/Touch ID, `sudo` PAM sshAgentAuth) ou par le mot de
-# passe du compte ; le runner CI dédié `github-deploy` a son propre NOPASSWD.
+# NixOS mais pas en bâtir la closure. Pour logikdev, l'élévation passe par
+# l'agent SSH forwardé (Secretive/Touch ID, `sudo` PAM sshAgentAuth) ou par le
+# mot de passe du compte ; le runner CI dédié `github-deploy` a son propre
+# NOPASSWD.
 #
 # `--hostname` est inutile : nh le déduit de `--target-host`.
 #

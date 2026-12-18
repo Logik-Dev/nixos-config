@@ -11,6 +11,10 @@ set -euo pipefail
 timeout="${CI_DEPLOY_TIMEOUT_SECONDS:-1800}"
 poll="${CI_DEPLOY_POLL_SECONDS:-30}"
 stopped=()
+# StateDirectory du runner (premier élément de STATE_DIRECTORY).
+state_dir="${STATE_DIRECTORY:-/var/lib/github-runner/hyper}"
+state_dir="${state_dir%%:*}"
+pending_timers="$state_dir/ci-deploy-stopped-timers"
 
 restart_timers() {
   local rc=$?
@@ -18,6 +22,20 @@ restart_timers() {
   set +e
   local t failures=0
   if [ "${#stopped[@]}" -gt 0 ]; then
+    # Pendant le déploiement de transition, l'activation a déjà basculé
+    # l'unité du runner vers github-deploy et retiré le NOPASSWD de
+    # logikdev, alors que ce job tourne encore sous logikdev. On confie le
+    # réarmement au service de migration, qui attend la fin du job.
+    local runner_user
+    local current_user
+    runner_user="$(systemctl show -p User --value github-runner-hyper.service 2>/dev/null || true)"
+    current_user="$(id -un)"
+    if [ -n "$runner_user" ] && [ "$runner_user" != "$current_user" ]; then
+      if printf '%s\n' "${stopped[@]}" > "$pending_timers"; then
+        echo "Migration du runner ($current_user -> $runner_user) : réarmement des timers délégué au service de migration."
+        exit "$rc"
+      fi
+    fi
     for t in "${stopped[@]}"; do
       if ! sudo systemctl start "$t"; then
         echo "Échec du réarmement du timer $t" >&2
@@ -75,4 +93,29 @@ while :; do
   sleep "$poll"
 done
 
-homelab-deploy --skip-sync
+# Déploiement de transition vers le compte github-deploy : le runner tourne
+# encore sous logikdev. `nh os switch` enchaîne plusieurs sudo APRÈS
+# l'activation (profil, bootloader), alors que l'activation retire le NOPASSWD
+# de logikdev. On garde donc les sudo avant/autour du switch : build non
+# privilégié, puis profil et activation root lancés avant que sudoers ne change.
+deploy_transition() {
+  local flake="${NH_OS_FLAKE:-$PWD}"
+  local host toplevel nix_bin
+  host="$(hostname -s)"
+  nix_bin="$(command -v nix)"
+  nix flake check "$flake"
+  toplevel="$(nix build --no-link --print-out-paths -L \
+    "$flake#nixosConfigurations.${host}.config.system.build.toplevel")"
+  if [ ! -x "$toplevel/bin/switch-to-configuration" ]; then
+    echo "Toplevel sans switch-to-configuration : $toplevel" >&2
+    return 1
+  fi
+  sudo "$nix_bin" build --no-link --profile /nix/var/nix/profiles/system "$toplevel"
+  sudo "$toplevel/bin/switch-to-configuration" switch
+}
+
+if id github-deploy >/dev/null 2>&1; then
+  homelab-deploy --skip-sync
+else
+  deploy_transition
+fi

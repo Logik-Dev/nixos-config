@@ -21,6 +21,8 @@
       # le BindPaths / WorkingDirectory du service (un tmpfiles n'est pas
       # ordonné avant son démarrage lors d'un switch).
       workDirFor = name: "/var/lib/github-runner-work/${name}";
+      stateDirFor = name: "/var/lib/github-runner/${name}";
+      logDirFor = name: "/var/log/github-runner/${name}";
     in
     {
       options.homelab.githubRunner = {
@@ -122,13 +124,12 @@
         );
 
         systemd.tmpfiles.rules = [
-          # Migration du runner deploy de logikdev vers github-deploy : chown
-          # récursif des StateDirectory/LogsDirectory existants avant le
-          # redémarrage manuel du service (restartIfChanged = false).
+          # Le home du compte de déploiement (createHome ne garantit pas le
+          # mode 0700) ; l'ownership des StateDirectory/LogsDirectory du
+          # runner est migré par le service de migration après la fin du job
+          # de déploiement en cours, pas par tmpfiles pendant l'activation
+          # (sinon le runner encore sous logikdev perd l'accès à son workdir).
           "d /var/lib/github-deploy 0700 github-deploy github-deploy -"
-          "Z /var/lib/github-runner/hyper 0700 github-deploy github-deploy -"
-          "Z /var/lib/github-runner-work/hyper 0700 github-deploy github-deploy -"
-          "Z /var/log/github-runner/hyper 0700 github-deploy github-deploy -"
           # `.local` doit être déclaré avant ses sous-répertoires : sinon
           # systemd-tmpfiles le crée en root (puis refuse la transition
           # d'ownership vers github-pr).
@@ -163,11 +164,11 @@
             PATH = servicePath;
           };
 
-          # Le runner de deploy exécute `homelab-deploy` sur main : il doit lire
-          # le home de logikdev, lancer sudo (setuid), nix et système. On retire
-          # donc le durcissement systemd par défaut du module (qui est un
-          # DynamicUser en bac à sable) sans ajouter de sandbox : le périmètre
-          # est le compte logikdev, comme pour opencode-remote.
+          # Le runner de deploy exécute `homelab-deploy` sur main : il doit
+          # lancer sudo (setuid), nix et les outils système. On retire donc le
+          # durcissement systemd par défaut du module (qui est un DynamicUser
+          # en bac à sable) sans ajouter de sandbox : le périmètre est le
+          # compte github-deploy, distinct de logikdev.
           serviceOverrides = {
             ProtectHome = lib.mkForce false;
             ProtectSystem = lib.mkForce false;
@@ -234,11 +235,106 @@
           serviceOverrides = { };
         };
 
+        # Migration ponctuelle du runner deploy de logikdev vers github-deploy.
+        # L'activation qui change le compte (et retire le NOPASSWD de
+        # logikdev) est déclenchée par le job que ce runner exécute encore
+        # sous l'ancien compte : `restartIfChanged = false` le laisse tourner
+        # pour ne pas tuer l'activation en cours. Ce timer démarre donc après
+        # le switch, attend la fin du job (Runner.Worker disparu), migre les
+        # répertoires et redémarre le service sous github-deploy. Idempotent
+        # si le timer est réarmé plus tard par un changement d'unité.
+        systemd.services."github-runner-${cfg.name}-migrate" = {
+          description = "Migre le runner ${cfg.name} vers le compte ${deployUser}";
+          path = [
+            pkgs.coreutils
+            pkgs.procps
+            config.systemd.package
+          ];
+          serviceConfig = {
+            Type = "oneshot";
+            # Attendre qu'un job deploy en cours (ou son étape de notification
+            # ntfy) se termine, sans couper l'activation.
+            TimeoutStartSec = 3600;
+          };
+          script = ''
+            set -euo pipefail
+
+            runner="github-runner-${cfg.name}.service"
+            desired="${deployUser}"
+            state_dir="${stateDirFor cfg.name}"
+            work_dir="${cfg.workDir}"
+            log_dir="${logDirFor cfg.name}"
+            pending="$state_dir/ci-deploy-stopped-timers"
+
+            # Si le runner tourne encore sous l'ancien compte, attendre que
+            # son Worker ait terminé le job en cours avant de le stopper.
+            while pid="$(systemctl show -p MainPID --value "$runner" 2>/dev/null || echo 0)" \
+              && [ "$pid" -gt 0 ]; do
+              current_user="$(stat -c %U "/proc/$pid" 2>/dev/null || true)"
+              [ -n "$current_user" ] || break
+              [ "$current_user" = "$desired" ] && break
+              if pgrep -u "$current_user" -f 'Runner.Worker' >/dev/null 2>&1; then
+                sleep 5
+                continue
+              fi
+              break
+            done
+
+            stopped=0
+            pid="$(systemctl show -p MainPID --value "$runner" 2>/dev/null || echo 0)"
+            if [ "$pid" -gt 0 ]; then
+              current_user="$(stat -c %U "/proc/$pid" 2>/dev/null || true)"
+              if [ -n "$current_user" ] && [ "$current_user" != "$desired" ]; then
+                echo "Migration du runner $runner : $current_user -> $desired"
+                systemctl stop "$runner"
+                stopped=1
+                for dir in "$state_dir" "$work_dir" "$log_dir"; do
+                  [ -e "$dir" ] && chown -R "$desired:$desired" "$dir"
+                done
+              fi
+            fi
+
+            # Réarmer les timers de sauvegarde/drill laissés arrêtés par le
+            # job de transition (le script ci-deploy ne peut plus utiliser
+            # sudo une fois le NOPASSWD de logikdev retiré). À faire avant
+            # de redémarrer le runner : son ExecStartPre réinitialise le
+            # StateDirectory et pourrait effacer le fichier d'attente.
+            failed=0
+            if [ -s "$pending" ]; then
+              while IFS= read -r timer; do
+                [ -n "$timer" ] || continue
+                if ! systemctl start "$timer"; then
+                  echo "Échec du réarmement du timer $timer" >&2
+                  failed=1
+                fi
+              done < "$pending"
+              if [ "$failed" -eq 0 ]; then
+                rm -f "$pending"
+              fi
+            fi
+
+            if [ "$stopped" -eq 1 ]; then
+              systemctl start "$runner"
+            fi
+            exit "$failed"
+          '';
+        };
+
+        systemd.timers."github-runner-${cfg.name}-migrate" = {
+          description = "Migration différée du runner ${cfg.name} vers ${deployUser}";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnActiveSec = "30s";
+            AccuracySec = "5s";
+          };
+        };
+
         systemd.services."github-runner-${cfg.name}" = {
           # Le job deploy est exécuté par ce service : un switch qui le
           # redémarrerait tuerait le job en cours (même idiome que
           # opencode-remote). Les changements de configuration du runner
-          # prennent effet au prochain restart explicite ou au reboot.
+          # prennent effet au prochain restart explicite, au reboot, ou via
+          # le service de migration ci-dessus lors du changement de compte.
           restartIfChanged = false;
           stopIfChanged = false;
 
