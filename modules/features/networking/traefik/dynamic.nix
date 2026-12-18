@@ -17,7 +17,12 @@ let
           # middlewares
           http.middlewares.authelia.forwardAuth = {
             address = "http://localhost:9091/api/authz/forward-auth";
-            trustForwardHeader = "true";
+            # `trustForwardHeader` est volontairement omis (défaut Traefik =
+            # false) : Traefik doit toujours réécrire les en-têtes
+            # X-Forwarded-* avec l'adresse réelle de la connexion. Sinon un
+            # attaquant WAN peut forger `X-Forwarded-For: 192.168.10.1` et
+            # obtenir la politique `one_factor` d'Authelia au lieu de
+            # `two_factor`.
             # `Remote-Name` est volontairement absent : c'est le nom affiché
             # (UTF-8, « Cédric Maunier »). Un backend strict (tiny_http) rejette
             # les valeurs d'en-tête non-ASCII et ferme la connexion sans
