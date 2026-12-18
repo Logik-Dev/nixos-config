@@ -15,6 +15,18 @@ let
       pkgs,
       ...
     }:
+    let
+      secretiveAgent = "${config.home.homeDirectory}/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh";
+      secretiveForward = {
+        # Ne forwarder que l'agent Secretive (clé Secure Enclave, Touch ID
+        # à chaque signature), pas l'agent SSH complet de m4. Pas de
+        # multiplexage : le socket forwardé doit mourir avec la session.
+        ForwardAgent = secretiveAgent;
+        ControlMaster = "no";
+        ControlPath = "none";
+        ControlPersist = "no";
+      };
+    in
     lib.mkMerge [
       {
         programs.ssh = {
@@ -38,18 +50,16 @@ let
             ControlPath = "${config.home.homeDirectory}/.ssh/controlmasters/%r@%h:%p";
 
           };
-          h = {
+          # Même méthode en LAN (h) et via Tailscale (hyper / MagicDNS /
+          # IP tailnet) ; h garde le RemoteCommand zellij.
+          h = secretiveForward // {
+            HostName = config.constants.hosts.hyper.lanIp;
             RequestTTY = "yes";
             RemoteCommand = "zellij attach ssh || zellij -s ssh";
-            # Ne forwarder que l'agent Secretive (clé Secure Enclave, Touch ID
-            # à chaque signature), pas l'agent SSH complet de m4. Pas de
-            # multiplexage pour h : le socket forwardé doit mourir avec la
-            # session.
-            ForwardAgent = "${config.home.homeDirectory}/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh";
-            ControlMaster = "no";
-            ControlPath = "none";
-            ControlPersist = "no";
           };
+          hyper = secretiveForward;
+          "hyper.bream-toad.ts.net" = secretiveForward;
+          "${config.constants.hosts.hyper.tailscaleIp}" = secretiveForward;
         };
       })
     ];

@@ -29,6 +29,7 @@
           };
           hosts.hyper = {
             lanIp = "192.168.10.100";
+            tailscaleIp = "100.77.244.77";
             lanNetwork = "192.168.10.0/24";
             gateway = "192.168.10.1";
             prefixLength = 24;
