@@ -41,10 +41,6 @@ let
           h = {
             RequestTTY = "yes";
             RemoteCommand = "zellij attach ssh || zellij -s ssh";
-            # Forward the SSH agent to hyper so `sudo` can authenticate with
-            # the m4 key (security.pam.services.sudo.sshAgentAuth) instead of
-            # the logikdev password.
-            ForwardAgent = "yes";
           };
         };
       })
@@ -54,10 +50,6 @@ let
     { lib, ... }:
     {
       security.pam.sshAgentAuth.enable = true;
-      # Interactive sudo on NixOS hosts can authenticate with the forwarded
-      # SSH agent key instead of the account password. Non-interactive callers
-      # (CI, agents) keep using targeted NOPASSWD rules.
-      security.pam.services.sudo.sshAgentAuth = true;
       services.openssh = {
         enable = lib.mkDefault true;
         settings.PermitRootLogin = "no";
