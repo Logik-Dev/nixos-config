@@ -109,7 +109,9 @@ let
         # PAT admin fine-grained : réservé à l'enregistrement des runners
         # self-hosted et au wizard de bootstrap (jamais exposé aux shells ni
         # aux agents). Owner root : seuls les ExecStartPre root des runners
-        # (préfixe +) le lisent ; logikdev/github-pr ne peuvent pas l'ouvrir.
+        # (préfixe +) le lisent ; les quatre comptes runners non-root
+        # (github-deploy, github-pr, github-audit, github-relay) et logikdev
+        # ne peuvent pas l'ouvrir.
         age.secrets."github-homelab-token" = {
           owner = "root";
           mode = "0400";
@@ -121,12 +123,12 @@ let
           mode = "0400";
         };
         # PAT dédié au publieur d'audit (Issues: read/write seulement), lu par
-        # le runner hyper (logikdev) ; le secret est créé hors dépôt et la
-        # déclaration n'apparaît qu'une fois le fichier .age présent.
+        # le runner hyper-audit (github-audit) ; le secret est créé hors dépôt
+        # et la déclaration n'apparaît qu'une fois le fichier .age présent.
         age.secrets."github-audit-token" =
           lib.mkIf (builtins.pathExists ../../../secrets/hosts/hyper/github-audit-token.age)
             {
-              owner = "logikdev";
+              owner = "github-audit";
               mode = "0400";
             };
         # Le clone d'hyper se met à jour tout seul. Fetch toutes les 10 min ;
@@ -145,9 +147,10 @@ let
       # Serve expose le loopback sur https://hyper.bream-toad.ts.net.
       { opencode.remote.enable = true; }
 
-      # Runners GitHub Actions self-hosted sur hyper : hyper (logikdev) exécute
-      # deploy (push main) ; hyper-pr (user github-pr sandboxé) exécute
-      # check/review/fix/merge des PR.
+      # Runners GitHub Actions self-hosted sur hyper : hyper (github-deploy,
+      # NOPASSWD) exécute deploy (push main) ; hyper-pr (github-pr sandboxé)
+      # exécute check/review/fix/merge des PR ; hyper-audit (github-audit)
+      # publie les audits ; hyper-relay (github-relay) relaie Kaneo.
       { homelab.githubRunner.enable = true; }
       # host-specific musique : import auto de la file (WP5). Un faux positif
       # se corrige via `beet-classique remove -d` (M16).

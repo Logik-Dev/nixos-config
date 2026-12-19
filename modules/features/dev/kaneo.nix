@@ -58,15 +58,16 @@ _: {
           mode = "0400";
         };
         # GitHub App (sync) + OAuth App (liaison du compte) : le conteneur
-        # (gid 0) lit le groupe root ; le secret webhook appartient à logikdev
-        # pour que le relais Actions (runner hyper) le lise aussi.
+        # (gid 0) lit le groupe root ; le secret webhook appartient à
+        # github-relay pour que le relais Actions (runner hyper-relay) le lise
+        # aussi — le conteneur le lit toujours via le groupe root.
         "kaneo-github-private-key" = {
           owner = "root";
           group = "root";
           mode = "0440";
         };
         "kaneo-github-webhook-secret" = {
-          owner = "logikdev";
+          owner = "github-relay";
           group = "root";
           mode = "0440";
         };
@@ -83,9 +84,13 @@ _: {
       environment.systemPackages = [ kaneoRelay ];
 
       # Curseur des événements GitHub déjà relayés par `kaneo-relay poll`
-      # (timer systemd `kaneo-relay-poll` sous `logikdev`).
+      # (timer systemd `kaneo-relay-poll` sous `github-relay`). `d` crée le
+      # répertoire s'il manque, `Z` migre récursivement owner/group/mode vers
+      # github-relay:root 0750 pour reprendre les fichiers créés sous logikdev
+      # (umask 077) sans toucher à leur contenu.
       systemd.tmpfiles.rules = [
-        "d /var/lib/kaneo-relay 0750 logikdev root -"
+        "d /var/lib/kaneo-relay 0750 github-relay root -"
+        "Z /var/lib/kaneo-relay 0750 github-relay root -"
       ];
 
       # Rattrapage PR/push via l'API GitHub. Le `schedule` de GitHub Actions
@@ -102,8 +107,8 @@ _: {
         };
         serviceConfig = {
           Type = "oneshot";
-          User = "logikdev";
-          Group = "users";
+          User = "github-relay";
+          Group = "github-relay";
           # Le PAT d'exécution `github-agent-token` (sans Administration)
           # reste hors du store ; systemd le lit en root et l'expose via
           # $CREDENTIALS_DIRECTORY au wrapper qui pose GITHUB_TOKEN.
@@ -112,6 +117,31 @@ _: {
           # Un lot peut enchaîner plusieurs GET/POST (30 s max chacun) ;
           # le défaut de 90 s couperait un rattrapage après une coupure.
           TimeoutStartSec = "10min";
+          # Sandbox : aucun privilège ni capacité, réseau restreint aux familles
+          # nécessaires (inet/inet6/unix/netlink), écriture limitée à
+          # /var/lib/kaneo-relay — le reste du système en lecture seule.
+          NoNewPrivileges = true;
+          PrivateUsers = true;
+          PrivateTmp = true;
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          ProtectProc = "invisible";
+          ProtectKernelTunables = true;
+          ProtectKernelModules = true;
+          ProtectControlGroups = true;
+          # Chaîne vide (pas liste vide) : rend `CapabilityBoundingSet=` /
+          # `AmbientCapabilities=` vides. Une liste vide `[ ]` serait ignorée
+          # par le rendu NixOS et laisserait le défaut systemd (bounding set
+          # complet) — cf. l'idiome nixpkgs (`CapabilityBoundingSet = ""`).
+          CapabilityBoundingSet = "";
+          AmbientCapabilities = "";
+          RestrictAddressFamilies = [
+            "AF_INET"
+            "AF_INET6"
+            "AF_UNIX"
+            "AF_NETLINK"
+          ];
+          ReadWritePaths = [ "/var/lib/kaneo-relay" ];
         };
       };
 
