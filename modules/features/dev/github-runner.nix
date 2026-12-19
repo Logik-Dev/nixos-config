@@ -78,6 +78,40 @@
             "hyper-pr"
           ];
         };
+
+        auditName = lib.mkOption {
+          description = "Nom du runner dédié aux jobs d'audit (publish audit/architecture-audit).";
+          type = lib.types.str;
+          default = "hyper-audit";
+        };
+
+        relayName = lib.mkOption {
+          description = "Nom du runner dédié au relais Kaneo (kaneo-relay).";
+          type = lib.types.str;
+          default = "hyper-relay";
+        };
+
+        auditLabels = lib.mkOption {
+          description = "Labels exacts du runner d'audit, sandboxé (noDefaultLabels = true).";
+          type = lib.types.listOf lib.types.str;
+          default = [
+            "self-hosted"
+            "linux"
+            "x64"
+            "hyper-audit"
+          ];
+        };
+
+        relayLabels = lib.mkOption {
+          description = "Labels exacts du runner relais Kaneo, sandboxé (noDefaultLabels = true).";
+          type = lib.types.listOf lib.types.str;
+          default = [
+            "self-hosted"
+            "linux"
+            "x64"
+            "hyper-relay"
+          ];
+        };
       };
 
       config = lib.mkIf cfg.enable {
@@ -114,6 +148,27 @@
           createHome = true;
         };
 
+        # Comptes système dédiés aux runners d'audit et du relais Kaneo :
+        # aucun sudo, pas d'accès au home de logikdev ni aux secrets
+        # d'administration. Seul github-deploy garde NOPASSWD (voir
+        # security/hardening.nix). Homes 0700 via tmpfiles (createHome ne
+        # garantit pas le mode).
+        users.groups.github-audit = { };
+        users.users.github-audit = {
+          isSystemUser = true;
+          group = "github-audit";
+          home = "/var/lib/github-audit";
+          createHome = true;
+        };
+
+        users.groups.github-relay = { };
+        users.users.github-relay = {
+          isSystemUser = true;
+          group = "github-relay";
+          home = "/var/lib/github-relay";
+          createHome = true;
+        };
+
         age.secrets."opencode-auth" = {
           owner = "github-pr";
           mode = "0400";
@@ -130,6 +185,10 @@
           # de déploiement en cours, pas par tmpfiles pendant l'activation
           # (sinon le runner encore sous logikdev perd l'accès à son workdir).
           "d /var/lib/github-deploy 0700 github-deploy github-deploy -"
+          # Homes 0700 des comptes des runners d'audit et du relais Kaneo
+          # (createHome ne garantit pas le mode 0700).
+          "d /var/lib/github-audit 0700 github-audit github-audit -"
+          "d /var/lib/github-relay 0700 github-relay github-relay -"
           # `.local` doit être déclaré avant ses sous-répertoires : sinon
           # systemd-tmpfiles le crée en root (puis refuse la transition
           # d'ownership vers github-pr).
@@ -233,6 +292,68 @@
             OPENCODE_DISABLE_AUTOUPDATE = "true";
           };
           serviceOverrides = { };
+        };
+
+        # Runner audit : jobs publish d'audit.yml et d'architecture-audit.yml,
+        # sous github-audit, avec le sandbox par défaut du module (ProtectSystem
+        # strict, ProtectHome, NoNewPrivileges, PrivateUsers…). Pas de sudo ni
+        # d'accès aux secrets d'administration ; le home du compte est ouvert en
+        # écriture via ReadWritePaths (ProtectSystem=strict rend /var en lecture
+        # seule hors StateDirectory).
+        services.github-runners.${cfg.auditName} = {
+          enable = true;
+          inherit (cfg) url;
+          name = cfg.auditName;
+          workDir = workDirFor cfg.auditName;
+          # Le module nixpkgs lit tokenFile dans un ExecStartPre root (préfixe +)
+          # et copie le jeton dans le StateDirectory pour le service : github-audit
+          # ne lit jamais le PAT admin.
+          tokenFile = config.age.secrets."github-homelab-token".path;
+          user = "github-audit";
+          group = "github-audit";
+          noDefaultLabels = true;
+          extraLabels = cfg.auditLabels;
+          replace = true;
+          extraPackages = [
+            pkgs.gh
+            pkgs.python3
+          ];
+          extraEnvironment = {
+            HOME = "/var/lib/github-audit";
+            USER = "github-audit";
+            LOGNAME = "github-audit";
+          };
+          serviceOverrides = {
+            ReadWritePaths = [ "/var/lib/github-audit" ];
+          };
+        };
+
+        # Runner relais Kaneo : job direct de kaneo-relay.yml, sous github-relay,
+        # sandboxé par défaut, sans sudo ni accès aux secrets d'administration.
+        # Ouverts en écriture : le home du compte et /var/lib/kaneo-relay (données
+        # du relais partagées avec kaneo-relay-poll.service, sous github-relay).
+        services.github-runners.${cfg.relayName} = {
+          enable = true;
+          inherit (cfg) url;
+          name = cfg.relayName;
+          workDir = workDirFor cfg.relayName;
+          tokenFile = config.age.secrets."github-homelab-token".path;
+          user = "github-relay";
+          group = "github-relay";
+          noDefaultLabels = true;
+          extraLabels = cfg.relayLabels;
+          replace = true;
+          extraEnvironment = {
+            HOME = "/var/lib/github-relay";
+            USER = "github-relay";
+            LOGNAME = "github-relay";
+          };
+          serviceOverrides = {
+            ReadWritePaths = [
+              "/var/lib/github-relay"
+              "/var/lib/kaneo-relay"
+            ];
+          };
         };
 
         # Migration ponctuelle du runner deploy de logikdev vers github-deploy.
@@ -460,6 +581,30 @@
             # leur state et leur cache sous le HOME dédié.
             ReadWritePaths = lib.mkForce [ "/var/lib/github-pr" ];
           };
+        };
+
+        # Les runners d'audit et du relais gardent le sandbox par défaut du
+        # module : on ne désactive rien (pas de lib.mkForce false comme pour le
+        # runner de déploiement). ReadWritePaths est posé via serviceOverrides
+        # du runner, StateDirectory ici (même contrainte workdir que deploy et
+        # github-pr). restartIfChanged/stopIfChanged=false : un switch ne tue
+        # pas un job en cours.
+        systemd.services."github-runner-${cfg.auditName}" = {
+          restartIfChanged = false;
+          stopIfChanged = false;
+          serviceConfig.StateDirectory = lib.mkForce [
+            "github-runner/${cfg.auditName}"
+            "github-runner-work/${cfg.auditName}"
+          ];
+        };
+
+        systemd.services."github-runner-${cfg.relayName}" = {
+          restartIfChanged = false;
+          stopIfChanged = false;
+          serviceConfig.StateDirectory = lib.mkForce [
+            "github-runner/${cfg.relayName}"
+            "github-runner-work/${cfg.relayName}"
+          ];
         };
       };
     };
