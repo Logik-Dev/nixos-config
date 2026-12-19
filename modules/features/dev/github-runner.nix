@@ -239,10 +239,12 @@
         # L'activation qui change le compte (et retire le NOPASSWD de
         # logikdev) est déclenchée par le job que ce runner exécute encore
         # sous l'ancien compte : `restartIfChanged = false` le laisse tourner
-        # pour ne pas tuer l'activation en cours. Ce timer démarre donc après
-        # le switch, attend la fin du job (Runner.Worker disparu), migre les
-        # répertoires et redémarre le service sous github-deploy. Idempotent
-        # si le timer est réarmé plus tard par un changement d'unité.
+        # pour ne pas tuer l'activation en cours. Le timer (démarré après le
+        # switch) et le path unit (dès qu'une liste de timers en attente
+        # apparaît) lancent le service, qui attend la fin du job
+        # (Runner.Worker disparu), migre les répertoires, réarme les timers et
+        # redémarre le service sous github-deploy. En cas d'échec, le timer
+        # retente toutes les 5 minutes ; au succès le service arrête le timer.
         systemd.services."github-runner-${cfg.name}-migrate" = {
           description = "Migre le runner ${cfg.name} vers le compte ${deployUser}";
           path = [
@@ -252,14 +254,15 @@
           ];
           serviceConfig = {
             Type = "oneshot";
-            # Attendre qu'un job deploy en cours (ou son étape de notification
-            # ntfy) se termine, sans couper l'activation.
-            TimeoutStartSec = 3600;
+            # Le job deploy peut durer 75 min (timeout workflow) ; attendre sa
+            # fin sans être tué avant.
+            TimeoutStartSec = 5400;
           };
           script = ''
             set -uo pipefail
 
             runner="github-runner-${cfg.name}.service"
+            migrate_timer="github-runner-${cfg.name}-migrate.timer"
             desired="${deployUser}"
             state_dir="${stateDirFor cfg.name}"
             work_dir="${cfg.workDir}"
@@ -273,7 +276,8 @@
             # son Worker ait terminé le job en cours avant de le stopper.
             while :; do
               pid="$(systemctl show -p MainPID --value "$runner" 2>/dev/null || echo 0)"
-              [ "${"pid:-0"}" -gt 0 ] 2>/dev/null || break
+              [ -n "$pid" ] || pid=0
+              [ "$pid" -gt 0 ] 2>/dev/null || break
               current_user="$(stat -c %U "/proc/$pid" 2>/dev/null || true)"
               [ -n "$current_user" ] || break
               [ "$current_user" = "$desired" ] && break
@@ -284,8 +288,18 @@
               break
             done
 
+            # Ne pas migrer les répertoires tant que l'unité chargée ne
+            # demande pas encore le nouveau compte (activation pas encore
+            # appliquée ou ayant échoué avant le switch).
+            configured_user="$(systemctl show -p User --value "$runner" 2>/dev/null || true)"
+            if [ "$configured_user" != "$desired" ]; then
+              echo "Unité $runner encore configurée pour $configured_user, migration différée."
+              exit 0
+            fi
+
             pid="$(systemctl show -p MainPID --value "$runner" 2>/dev/null || echo 0)"
-            if [ "${"pid:-0"}" -gt 0 ] 2>/dev/null; then
+            [ -n "$pid" ] || pid=0
+            if [ "$pid" -gt 0 ] 2>/dev/null; then
               current_user="$(stat -c %U "/proc/$pid" 2>/dev/null || true)"
               if [ -n "$current_user" ] && [ "$current_user" != "$desired" ]; then
                 echo "Migration du runner $runner : $current_user -> $desired"
@@ -324,17 +338,17 @@
                 failed=1
               else
                 timers_failed=0
-                while IFS= read -r timer; do
-                  [ -n "$timer" ] || continue
-                  if ! [[ "$timer" =~ ^(restic-backups|pgbackrest)-[A-Za-z0-9_.@-]+\.timer$ ]] \
-                    && [ "$timer" != "restic-verify.timer" ] \
-                    && [ "$timer" != "postgres-restore-drill.timer" ]; then
-                    echo "Timer ignoré (nom inattendu) : $timer" >&2
+                while IFS= read -r pending_timer; do
+                  [ -n "$pending_timer" ] || continue
+                  if ! [[ "$pending_timer" =~ ^(restic-backups|pgbackrest)-[A-Za-z0-9_.@-]+\.timer$ ]] \
+                    && [ "$pending_timer" != "restic-verify.timer" ] \
+                    && [ "$pending_timer" != "postgres-restore-drill.timer" ]; then
+                    echo "Timer ignoré (nom inattendu) : $pending_timer" >&2
                     timers_failed=1
                     continue
                   fi
-                  if ! systemctl start "$timer"; then
-                    echo "Échec du réarmement du timer $timer" >&2
+                  if ! systemctl start "$pending_timer"; then
+                    echo "Échec du réarmement du timer $pending_timer" >&2
                     timers_failed=1
                   fi
                 done < "$pending"
@@ -356,8 +370,23 @@
               echo "Échec du démarrage de $runner" >&2
               failed=1
             fi
+
+            # Une fois la migration terminée, ne plus réveiller le timer à
+            # chaque intervalle (le path unit suffit pour une future liste).
+            if [ "$failed" -eq 0 ]; then
+              systemctl stop "$migrate_timer" >/dev/null 2>&1 || true
+            fi
             exit "$failed"
           '';
+        };
+
+        systemd.paths."github-runner-${cfg.name}-migrate" = {
+          description = "Déclenche la migration runner quand une liste de timers apparaît";
+          wantedBy = [ "paths.target" ];
+          pathConfig = {
+            PathExists = "/run/ci-deploy-stopped-timers";
+            PathChanged = "/run/ci-deploy-stopped-timers";
+          };
         };
 
         systemd.timers."github-runner-${cfg.name}-migrate" = {
@@ -365,6 +394,9 @@
           wantedBy = [ "timers.target" ];
           timerConfig = {
             OnActiveSec = "30s";
+            # Retente tant que la migration n'a pas abouti (le service
+            # arrête le timer au succès).
+            OnUnitInactiveSec = "5min";
             AccuracySec = "5s";
           };
         };

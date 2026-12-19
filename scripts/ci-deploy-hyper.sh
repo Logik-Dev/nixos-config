@@ -29,7 +29,7 @@ restart_timers() {
     local current_user
     runner_user="$(systemctl show -p User --value github-runner-hyper.service 2>/dev/null || true)"
     current_user="$(id -un)"
-    if [ -n "$runner_user" ] && [ "$runner_user" != "$current_user" ]; then
+    if [ -n "$runner_user" ] && [ "$runner_user" != "$current_user" ] && [ -f "$pending_timers" ]; then
       echo "Migration du runner ($current_user -> $runner_user) : réarmement des timers délégué au service de migration."
       exit "$rc"
     fi
@@ -117,7 +117,11 @@ if ! id github-deploy >/dev/null 2>&1; then
   is_transition=1
 fi
 
-if [ "$is_transition" -eq 1 ] && [ "${#stopped[@]}" -gt 0 ]; then
+# Écrire la liste dès que le job tourne sous un autre compte que github-deploy,
+# pas seulement au premier déploiement : si la migration doit être rejouée ou
+# si le service a déjà tiré, le fichier root-owned permet au service de migration
+# de réarmer les timers.
+if [ "$(id -un)" != "github-deploy" ] && [ "${#stopped[@]}" -gt 0 ]; then
   if ! printf '%s\n' "${stopped[@]}" | sudo tee "$pending_timers" >/dev/null; then
     echo "Échec de l'écriture de la liste des timers (transition)." >&2
     exit 1
