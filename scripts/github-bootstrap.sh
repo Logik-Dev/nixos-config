@@ -438,7 +438,7 @@ fi
 
 stage "Vérification"
 say "Contrôles à faire après déploiement de hyper :"
-step "GitHub → Settings → Actions → Runners : « hyper » (deploy) et « hyper-pr » (PR) sont Idle."
+step "GitHub → Settings → Actions → Runners : « hyper » (deploy), « hyper-pr » (PR), « hyper-audit » (audit) et « hyper-relay » (Kaneo relay) sont Idle."
 step "git push origin main doit être refusé par la protection."
 step "Une PR d'essai déclenche check + review (commentaire avec VERDICT:)."
 step "Avec le label automerge et un verdict OK, la CI merge et déclenche deploy."

@@ -28,7 +28,7 @@ description: Use when deploying m4, hyper or sonicmaster (nh, darwin-rebuild, ni
 
 | Host | From | Command |
 |---|---|---|
-| hyper | m4 | `homelab-deploy hyper` (runs `nix flake check`, then `nh` in `-e passwordless`) |
+| hyper | m4 | `homelab-deploy hyper` (runs `nix flake check`, then `nh` in `-e auto`) |
 | m4 | m4 | `sudo darwin-rebuild switch --flake .#m4` |
 | sonicmaster | sonicmaster | `homelab-deploy` (local) |
 

@@ -1,11 +1,43 @@
 {
   flake.modules.nixos.hardening = {
-    # Passwordless sudo for wheel: kept on purpose. Remote deploys run
-    # `nh os switch` over a non-interactive SSH session, and requiring a
-    # password would only protect against SSH-key compromise — which is moot
-    # here since a NOPASSWD deploy path (or the key itself) is already
-    # root-equivalent for a single-admin host.
-    security.sudo.wheelNeedsPassword = false;
+    # Wheel keeps password-protected sudo: several network-facing services and
+    # agents run as logikdev (wheel), so a blanket NOPASSWD grants them root.
+    # Interactive sudo as logikdev authenticates with the forwarded Secretive
+    # key (Touch ID, see networking/ssh.nix) or the account password.
+    security.sudo.wheelNeedsPassword = true;
+
+    # NOPASSWD belongs to the dedicated CI deploy account only (the GitHub
+    # runner `hyper` service runs as github-deploy, never as logikdev). It is
+    # deliberately a separate account so a compromised logikdev service cannot
+    # reuse the deployment privilege. logikdev keeps only two exact,
+    # root-owned systemctl actions that do not grant arbitrary privileges.
+    security.sudo.extraRules = [
+      {
+        users = [ "github-deploy" ];
+        commands = [
+          {
+            command = "ALL";
+            options = [ "NOPASSWD" ];
+          }
+        ];
+      }
+      {
+        users = [ "logikdev" ];
+        commands = [
+          # sudoers matche la chaîne d'arguments exacte : le suffixe
+          # `.service` fait partie de la commande autorisée.
+          {
+            command = "/run/current-system/sw/bin/systemctl restart opencode-remote.service";
+            options = [ "NOPASSWD" ];
+          }
+          {
+            command = "/run/current-system/sw/bin/systemctl start --no-block musique-prepare.service";
+            options = [ "NOPASSWD" ];
+          }
+        ];
+      }
+    ];
+
     users.users.root.hashedPassword = "!";
 
     # Compressed RAM swap as an OOM safety net, not a performance tweak: hyper

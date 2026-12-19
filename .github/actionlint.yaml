@@ -2,3 +2,5 @@ self-hosted-runner:
   labels:
     - hyper
     - hyper-pr
+    - hyper-audit
+    - hyper-relay

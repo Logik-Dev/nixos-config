@@ -23,8 +23,18 @@ jobs:
     env:
       NH_OS_FLAKE: ${{ github.workspace }}
       NH_FLAKE: ${{ github.workspace }}
-      PATH: /run/wrappers/bin:/home/logikdev/.nix-profile/bin:/run/current-system/sw/bin
+      PATH: /run/wrappers/bin:/run/current-system/sw/bin
     steps:
+      # Premier déploiement seulement (runner encore sous logikdev) : la
+      # génération active ne fournit git/homelab-deploy que via le profil home
+      # de logikdev. Après migration vers github-deploy, le PATH système suffit
+      # et ne contient plus de répertoire inscriptible par logikdev.
+      - name: Repli PATH transition (logikdev)
+        run: |
+          if [ "$(id -un)" = "logikdev" ] && [ -d /home/logikdev/.nix-profile/bin ]; then
+            echo "PATH=${PATH}:/home/logikdev/.nix-profile/bin" >> "$GITHUB_ENV"
+          fi
+
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

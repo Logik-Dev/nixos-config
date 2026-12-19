@@ -3,7 +3,7 @@
 #
 # Les ports du routeur étant fermés, GitHub ne peut pas joindre Kaneo :
 # une GitHub App « Active » désactivée + ce relais exécuté sur le runner
-# self-hosted hyper reconstituent le webhook (signature HMAC-SHA256 avec le
+# self-hosted hyper-relay reconstituent le webhook (signature HMAC-SHA256 avec le
 # même secret). Le payload ne porte pas `installation.id`, on l'injecte avant
 # de signer.
 #
@@ -13,7 +13,7 @@
 # - `poll` : rattrape périodiquement les événements PR/push via l'API GitHub
 #   (GET /repos/{repo}/events) et reconstruit les payloads depuis l'API
 #   (PR/commit relus, forks écartés) — aucun workflow déclenché par une
-#   branche n'exécute de code sur le runner hyper.
+#   branche n'exécute de code sur le runner hyper-relay.
 secret_file="${KANEO_GITHUB_WEBHOOK_SECRET_FILE:-/run/agenix/kaneo-github-webhook-secret}"
 endpoint="${KANEO_WEBHOOK_URL:-http://127.0.0.1:5173/api/github-integration/webhook}"
 api_url="${KANEO_GITHUB_API_URL:-https://api.github.com}"
