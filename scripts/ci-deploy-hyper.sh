@@ -50,6 +50,52 @@ trap restart_timers EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Distinguer le premier switch d'une activation déjà appliquée d'après le
+# compte du job ET l'unité chargée. L'existence de github-deploy ne prouve pas
+# que le processus du runner a déjà été remplacé : après un switch partiel, un
+# retry peut encore arriver sous logikdev, dont le NOPASSWD a été retiré.
+runner_unit="github-runner-hyper.service"
+current_user="$(id -un)"
+runner_user="$(systemctl show -p User --value "$runner_unit" 2>/dev/null || true)"
+if [ -z "$runner_user" ]; then
+  echo "Impossible de déterminer l'utilisateur chargé de $runner_unit ; aucun timer arrêté, déploiement annulé." >&2
+  exit 1
+fi
+
+if [ "$current_user" != "github-deploy" ] && [ "$runner_user" = "github-deploy" ]; then
+  echo "Activation partielle détectée : job sous $current_user, unité $runner_unit chargée pour github-deploy." >&2
+  echo "Aucun sudo ni arrêt de timer tenté. Le timer/path github-runner-hyper-migrate reprendra la migration après la fin de ce job." >&2
+  echo "Ne pas relancer ce job depuis l'ancien runner. Si nécessaire, depuis une session root : systemctl start github-runner-hyper-migrate.service ; systemctl status github-runner-hyper-migrate.timer" >&2
+  exit 1
+fi
+
+if [ "$current_user" != "$runner_user" ]; then
+  echo "État incohérent : job sous $current_user mais $runner_unit chargé pour $runner_user ; aucun timer arrêté." >&2
+  exit 1
+fi
+
+is_transition=0
+case "$current_user" in
+  github-deploy)
+    ;;
+  logikdev)
+    is_transition=1
+    ;;
+  *)
+    echo "Compte de deploy inattendu : $current_user ; aucun timer arrêté." >&2
+    exit 1
+    ;;
+esac
+
+# Toutes les opérations de garde et les deux chemins de déploiement supposent
+# du sudo non interactif. Échouer avant le premier arrêt si ce n'est plus le
+# cas, plutôt que de laisser des timers arrêtés ou une migration à moitié faite.
+if ! sudo -n true; then
+  echo "sudo non interactif indisponible pour $current_user ; aucun timer arrêté, déploiement annulé." >&2
+  echo "Rétablir l'accès d'administration ou terminer la migration depuis une session root avant de relancer le job." >&2
+  exit 1
+fi
+
 if ! timers_raw="$(
   sudo systemctl list-units --type=timer --state=active --full --plain --no-legend --no-pager \
     'restic-backups-*.timer' 'pgbackrest-*.timer' \
@@ -111,11 +157,6 @@ deploy_transition() {
   sudo "$nix_bin" build --no-link --profile /nix/var/nix/profiles/system "$toplevel"
   sudo "$toplevel/bin/switch-to-configuration" switch
 }
-
-is_transition=0
-if ! id github-deploy >/dev/null 2>&1; then
-  is_transition=1
-fi
 
 # Écrire la liste dès que le job tourne sous un autre compte que github-deploy,
 # pas seulement au premier déploiement : si la migration doit être rejouée ou

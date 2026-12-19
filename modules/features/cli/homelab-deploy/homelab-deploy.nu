@@ -210,9 +210,13 @@ def nh-command [host: string, local: string, nom: bool] {
             "nh"
             "os"
             "switch"
-            "--target-host" $host
-            "--build-host" $host
-            "-e" "passwordless"
+            "--target-host", $host
+            "--build-host", $host
+            # `auto` utilise sudo avec PAM (agent SSH/Touch ID) et demande le
+            # mot de passe si nécessaire. Pour une cible distante, nh lit ce
+            # mot de passe localement puis le transmet sur stdin avec `ssh -T` :
+            # il ne faut donc pas allouer de TTY distant.
+            "-e", "auto"
             "--show-activation-logs"
         ] ++ $out
     }

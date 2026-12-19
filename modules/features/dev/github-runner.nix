@@ -431,19 +431,15 @@
               fi
             fi
 
-            # Migrer l'ownership même si le runner était déjà arrêté ou a
-            # disparu entre les deux lectures de MainPID. Une erreur de chown
-            # ne doit pas empêcher le redémarrage du runner ni le réarmement
-            # des timers.
+            # Rejouer le chown récursif à chaque tentative, même si la racine
+            # appartient déjà au nouveau compte : un chown précédent a pu la
+            # modifier avant d'échouer sur un enfant. Seule la réussite de tous
+            # les chown autorise l'arrêt du timer de retry plus bas.
             for dir in "$state_dir" "$work_dir" "$log_dir"; do
               if [ -e "$dir" ]; then
-                owner="$(stat -c %U "$dir" 2>/dev/null || true)"
-                group="$(stat -c %G "$dir" 2>/dev/null || true)"
-                if [ "$owner" != "$desired" ] || [ "$group" != "$desired" ]; then
-                  if ! chown -R "$desired:$desired" "$dir"; then
-                    echo "Échec du chown de $dir" >&2
-                    failed=1
-                  fi
+                if ! chown -R "$desired:$desired" "$dir"; then
+                  echo "Échec du chown récursif de $dir" >&2
+                  failed=1
                 fi
               fi
             done
@@ -484,16 +480,28 @@
               fi
             fi
 
-            # Toujours s'assurer que le service tourne sous le nouveau compte
-            # (start est un no-op s'il est déjà actif), même si le chown ou un
-            # timer a échoué.
+            # Toujours demander le démarrage (start est un no-op si le service
+            # est déjà actif), puis vérifier le compte du processus réel. Une
+            # unité chargée pour github-deploy peut encore exécuter l'ancien
+            # processus logikdev ; dans ce cas le timer de retry doit survivre.
             if ! systemctl start "$runner"; then
               echo "Échec du démarrage de $runner" >&2
               failed=1
             fi
+            pid="$(systemctl show -p MainPID --value "$runner" 2>/dev/null || echo 0)"
+            [ -n "$pid" ] || pid=0
+            runner_process_user=""
+            if [ "$pid" -gt 0 ] 2>/dev/null; then
+              runner_process_user="$(stat -c %U "/proc/$pid" 2>/dev/null || true)"
+            fi
+            if [ "$runner_process_user" != "$desired" ]; then
+              echo "Runner $runner non confirmé sous $desired (PID $pid, utilisateur ''${runner_process_user:-inconnu})." >&2
+              failed=1
+            fi
 
-            # Une fois la migration terminée, ne plus réveiller le timer à
-            # chaque intervalle (le path unit suffit pour une future liste).
+            # Arrêter le retry uniquement après la réussite de tous les chown,
+            # le réarmement des timers et la confirmation du processus sous le
+            # nouveau compte. Le path unit suffit ensuite pour une future liste.
             if [ "$failed" -eq 0 ]; then
               systemctl stop "$migrate_timer" >/dev/null 2>&1 || true
             fi

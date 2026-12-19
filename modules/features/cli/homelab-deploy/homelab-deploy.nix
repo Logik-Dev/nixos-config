@@ -117,20 +117,20 @@ in
               "$(HOMELAB_LOCAL_HOST=hyper homelab-deploy --dry)"
 
             # Hôte NixOS distant : poussé et construit par la cible, élévation
-            # sans mot de passe adossée à l'agent SSH (Secretive/Touch ID) ou
-            # au mot de passe interactif.
+            # automatique adossée à l'agent SSH (Secretive/Touch ID) ou au mot
+            # de passe interactif, transmis par nh sur stdin sans TTY distant.
             assert "hyper depuis m4" \
-              "nh os switch --target-host hyper --build-host hyper -e passwordless --show-activation-logs --no-nom -L" \
+              "nh os switch --target-host hyper --build-host hyper -e auto --show-activation-logs --no-nom -L" \
               "$(HOMELAB_LOCAL_HOST=m4 homelab-deploy hyper --dry)"
 
             # Deux hôtes NixOS : le distant reste distant.
             assert "sonicmaster depuis hyper" \
-              "nh os switch --target-host sonicmaster --build-host sonicmaster -e passwordless --show-activation-logs --no-nom -L" \
+              "nh os switch --target-host sonicmaster --build-host sonicmaster -e auto --show-activation-logs --no-nom -L" \
               "$(HOMELAB_LOCAL_HOST=hyper homelab-deploy sonicmaster --dry)"
 
             # --nom rend la TUI et retire les logs linéaires.
             assert "hyper avec --nom" \
-              "nh os switch --target-host hyper --build-host hyper -e passwordless --show-activation-logs" \
+              "nh os switch --target-host hyper --build-host hyper -e auto --show-activation-logs" \
               "$(HOMELAB_LOCAL_HOST=m4 homelab-deploy hyper --dry --nom)"
 
             # Un hôte darwin ne se déploie pas à distance : nh n'a pas de
@@ -156,7 +156,7 @@ in
 
             # Et depuis un cwd quelconque, avec un NH_OS_FLAKE valide, ça passe.
             assert "hyper depuis un cwd hors dépôt" \
-              "nh os switch --target-host hyper --build-host hyper -e passwordless --show-activation-logs --no-nom -L" \
+              "nh os switch --target-host hyper --build-host hyper -e auto --show-activation-logs --no-nom -L" \
               "$(cd / && HOMELAB_LOCAL_HOST=m4 homelab-deploy hyper --dry)"
 
             # Un build déjà en cours sur la cible doit être refusé en le nommant,
@@ -180,7 +180,7 @@ in
 
             # `--force` passe outre délibérément.
             assert "--force passe outre un build en cours" \
-              "nh os switch --target-host hyper --build-host hyper -e passwordless --show-activation-logs --no-nom -L" \
+              "nh os switch --target-host hyper --build-host hyper -e auto --show-activation-logs --no-nom -L" \
               "$(env HOMELAB_LOCAL_HOST=m4 HOMELAB_PS_FIXTURE="$TMPDIR/ps-busy" homelab-deploy hyper --dry --force)"
 
             # La garde ne s'applique pas à un déploiement local : rien à sonder.
