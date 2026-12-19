@@ -6,10 +6,6 @@ let
       optimise.automatic = true;
       nixPath = [ "nixpkgs=${inputs.nixpkgs}" ]; # used by nixd
       settings = {
-        # Trusted users can override privileged daemon options and are
-        # effectively root-equivalent. Keep only root: logikdev (wheel) runs
-        # network-facing services and agents, so it must not hold daemon trust.
-        trusted-users = [ "root" ];
         experimental-features = [
           "nix-command"
           "flakes"
@@ -24,11 +20,23 @@ in
   flake.modules = {
     darwin.common = {
       imports = [ nixCommon ];
+      # m4 reste pilotée par logikdev (pas de services réseau résidents) ;
+      # garder le comportement historique pour les déploiements distants nh.
+      nix.settings.trusted-users = [
+        "root"
+        "@wheel"
+        "logikdev"
+      ];
       nix.gc.automatic = true;
     };
 
     nixos.common = {
       imports = [ nixCommon ];
+      # Trusted users can override privileged daemon options and are
+      # effectively root-equivalent. Keep only root on NixOS: logikdev (wheel)
+      # runs network-facing services and agents, so it must not hold daemon
+      # trust.
+      nix.settings.trusted-users = [ "root" ];
       nix.gc.automatic = true;
       nix.gc.dates = "weekly";
 

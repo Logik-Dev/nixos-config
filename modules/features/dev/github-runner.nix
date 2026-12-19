@@ -257,19 +257,23 @@
             TimeoutStartSec = 3600;
           };
           script = ''
-            set -euo pipefail
+            set -uo pipefail
 
             runner="github-runner-${cfg.name}.service"
             desired="${deployUser}"
             state_dir="${stateDirFor cfg.name}"
             work_dir="${cfg.workDir}"
             log_dir="${logDirFor cfg.name}"
-            pending="$state_dir/ci-deploy-stopped-timers"
+            # Fichier root-owned créé par le job de transition avant le switch
+            # (jamais dans un répertoire inscriptible par logikdev).
+            pending="/run/ci-deploy-stopped-timers"
+            failed=0
 
             # Si le runner tourne encore sous l'ancien compte, attendre que
             # son Worker ait terminé le job en cours avant de le stopper.
-            while pid="$(systemctl show -p MainPID --value "$runner" 2>/dev/null || echo 0)" \
-              && [ "$pid" -gt 0 ]; do
+            while :; do
+              pid="$(systemctl show -p MainPID --value "$runner" 2>/dev/null || echo 0)"
+              [ "${"pid:-0"}" -gt 0 ] 2>/dev/null || break
               current_user="$(stat -c %U "/proc/$pid" 2>/dev/null || true)"
               [ -n "$current_user" ] || break
               [ "$current_user" = "$desired" ] && break
@@ -280,41 +284,77 @@
               break
             done
 
-            stopped=0
             pid="$(systemctl show -p MainPID --value "$runner" 2>/dev/null || echo 0)"
-            if [ "$pid" -gt 0 ]; then
+            if [ "${"pid:-0"}" -gt 0 ] 2>/dev/null; then
               current_user="$(stat -c %U "/proc/$pid" 2>/dev/null || true)"
               if [ -n "$current_user" ] && [ "$current_user" != "$desired" ]; then
                 echo "Migration du runner $runner : $current_user -> $desired"
-                systemctl stop "$runner"
-                stopped=1
-                for dir in "$state_dir" "$work_dir" "$log_dir"; do
-                  [ -e "$dir" ] && chown -R "$desired:$desired" "$dir"
-                done
+                if ! systemctl stop "$runner"; then
+                  echo "Échec de l'arrêt de $runner" >&2
+                  failed=1
+                fi
               fi
             fi
+
+            # Migrer l'ownership même si le runner était déjà arrêté ou a
+            # disparu entre les deux lectures de MainPID. Une erreur de chown
+            # ne doit pas empêcher le redémarrage du runner ni le réarmement
+            # des timers.
+            for dir in "$state_dir" "$work_dir" "$log_dir"; do
+              if [ -e "$dir" ]; then
+                owner="$(stat -c %U "$dir" 2>/dev/null || true)"
+                group="$(stat -c %G "$dir" 2>/dev/null || true)"
+                if [ "$owner" != "$desired" ] || [ "$group" != "$desired" ]; then
+                  if ! chown -R "$desired:$desired" "$dir"; then
+                    echo "Échec du chown de $dir" >&2
+                    failed=1
+                  fi
+                fi
+              fi
+            done
 
             # Réarmer les timers de sauvegarde/drill laissés arrêtés par le
             # job de transition (le script ci-deploy ne peut plus utiliser
-            # sudo une fois le NOPASSWD de logikdev retiré). À faire avant
-            # de redémarrer le runner : son ExecStartPre réinitialise le
-            # StateDirectory et pourrait effacer le fichier d'attente.
-            failed=0
-            if [ -s "$pending" ]; then
-              while IFS= read -r timer; do
-                [ -n "$timer" ] || continue
-                if ! systemctl start "$timer"; then
-                  echo "Échec du réarmement du timer $timer" >&2
+            # sudo une fois le NOPASSWD de logikdev retiré). Fichier root-owned
+            # dans /run et noms de timers validés.
+            if [ -e "$pending" ] || [ -L "$pending" ]; then
+              if [ -L "$pending" ] || [ ! -f "$pending" ] \
+                || [ "$(stat -c %u "$pending" 2>/dev/null || echo -1)" != "0" ]; then
+                echo "Fichier de timers invalide : $pending" >&2
+                failed=1
+              else
+                timers_failed=0
+                while IFS= read -r timer; do
+                  [ -n "$timer" ] || continue
+                  if ! [[ "$timer" =~ ^(restic-backups|pgbackrest)-[A-Za-z0-9_.@-]+\.timer$ ]] \
+                    && [ "$timer" != "restic-verify.timer" ] \
+                    && [ "$timer" != "postgres-restore-drill.timer" ]; then
+                    echo "Timer ignoré (nom inattendu) : $timer" >&2
+                    timers_failed=1
+                    continue
+                  fi
+                  if ! systemctl start "$timer"; then
+                    echo "Échec du réarmement du timer $timer" >&2
+                    timers_failed=1
+                  fi
+                done < "$pending"
+                if [ "$timers_failed" -eq 0 ]; then
+                  if ! rm -f "$pending"; then
+                    echo "Échec de suppression de $pending" >&2
+                    failed=1
+                  fi
+                else
                   failed=1
                 fi
-              done < "$pending"
-              if [ "$failed" -eq 0 ]; then
-                rm -f "$pending"
               fi
             fi
 
-            if [ "$stopped" -eq 1 ]; then
-              systemctl start "$runner"
+            # Toujours s'assurer que le service tourne sous le nouveau compte
+            # (start est un no-op s'il est déjà actif), même si le chown ou un
+            # timer a échoué.
+            if ! systemctl start "$runner"; then
+              echo "Échec du démarrage de $runner" >&2
+              failed=1
             fi
             exit "$failed"
           '';

@@ -11,10 +11,9 @@ set -euo pipefail
 timeout="${CI_DEPLOY_TIMEOUT_SECONDS:-1800}"
 poll="${CI_DEPLOY_POLL_SECONDS:-30}"
 stopped=()
-# StateDirectory du runner (premier élément de STATE_DIRECTORY).
-state_dir="${STATE_DIRECTORY:-/var/lib/github-runner/hyper}"
-state_dir="${state_dir%%:*}"
-pending_timers="$state_dir/ci-deploy-stopped-timers"
+# Liste root-owned hors d'un répertoire inscriptible par logikdev (remplie
+# avant le switch, lue par le service de migration si logikdev perd sudo).
+pending_timers="/run/ci-deploy-stopped-timers"
 
 restart_timers() {
   local rc=$?
@@ -31,10 +30,8 @@ restart_timers() {
     runner_user="$(systemctl show -p User --value github-runner-hyper.service 2>/dev/null || true)"
     current_user="$(id -un)"
     if [ -n "$runner_user" ] && [ "$runner_user" != "$current_user" ]; then
-      if printf '%s\n' "${stopped[@]}" > "$pending_timers"; then
-        echo "Migration du runner ($current_user -> $runner_user) : réarmement des timers délégué au service de migration."
-        exit "$rc"
-      fi
+      echo "Migration du runner ($current_user -> $runner_user) : réarmement des timers délégué au service de migration."
+      exit "$rc"
     fi
     for t in "${stopped[@]}"; do
       if ! sudo systemctl start "$t"; then
@@ -42,6 +39,7 @@ restart_timers() {
         failures=1
       fi
     done
+    sudo rm -f "$pending_timers" 2>/dev/null || true
   fi
   if [ "$failures" -ne 0 ] && [ "$rc" -eq 0 ]; then
     rc=1
@@ -114,7 +112,19 @@ deploy_transition() {
   sudo "$toplevel/bin/switch-to-configuration" switch
 }
 
-if id github-deploy >/dev/null 2>&1; then
+is_transition=0
+if ! id github-deploy >/dev/null 2>&1; then
+  is_transition=1
+fi
+
+if [ "$is_transition" -eq 1 ] && [ "${#stopped[@]}" -gt 0 ]; then
+  if ! printf '%s\n' "${stopped[@]}" | sudo tee "$pending_timers" >/dev/null; then
+    echo "Échec de l'écriture de la liste des timers (transition)." >&2
+    exit 1
+  fi
+fi
+
+if [ "$is_transition" -eq 0 ]; then
   homelab-deploy --skip-sync
 else
   deploy_transition
