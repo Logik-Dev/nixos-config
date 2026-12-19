@@ -2,8 +2,9 @@ name: Architecture audit
 
 # Audit architecture périodique sur main (workflow_dispatch + timer systemd sur
 # hyper via `gh workflow run`). Le scan et l'agent tournent sur hyper-pr
-# (sandboxé, sans jeton d'écriture) ; le publieur tourne sur hyper (logikdev)
-# avec le PAT agenix github-audit-token (Issues: read/write uniquement). Une
+# (sandboxé, sans jeton d'écriture) ; le publieur tourne sur hyper-audit
+# (github-audit) avec le PAT agenix github-audit-token (Issues: read/write
+# uniquement). Une
 # issue créée déclenche kaneo-relay (issues.opened) -> tâche Kaneo, sans doublon
 # grâce au marqueur architecture-audit-key.
 on:
@@ -141,7 +142,7 @@ jobs:
     name: publier les issues
     needs: [scan, auditor]
     if: needs.scan.result == 'success' && needs.auditor.result == 'success' && github.repository == 'Logik-Dev/nixos-config' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, linux, x64, hyper]
+    runs-on: [self-hosted, linux, x64, hyper-audit]
     timeout-minutes: 15
     permissions:
       contents: read

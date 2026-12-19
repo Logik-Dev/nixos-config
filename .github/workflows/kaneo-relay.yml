@@ -1,8 +1,8 @@
 name: Kaneo relay
 
 # Relais GitHub -> Kaneo sans exposition entrante (ports du routeur fermés).
-# Ce workflow tourne sur le runner self-hosted hyper depuis la branche par
-# défaut uniquement : aucun fichier workflow contrôlé par une branche de PR
+# Ce workflow tourne sur le runner self-hosted hyper-relay depuis la branche
+# par défaut uniquement : aucun fichier workflow contrôlé par une branche de PR
 # n'est déclenché. issues/issue_comment sont relayés en temps réel (payload
 # authentique) ; pull_request/push sont rattrapés toutes les 5 min par le
 # timer systemd `kaneo-relay-poll` sur hyper (l'API GitHub Events est lue et
@@ -23,7 +23,7 @@ jobs:
   direct:
     name: relay issues/commentaires
     if: github.repository == 'Logik-Dev/nixos-config' && (github.event_name == 'issues' || github.event_name == 'issue_comment')
-    runs-on: [self-hosted, linux, x64, hyper]
+    runs-on: [self-hosted, linux, x64, hyper-relay]
     timeout-minutes: 5
     env:
       KANEO_GITHUB_INSTALLATION_ID: "193819527"
