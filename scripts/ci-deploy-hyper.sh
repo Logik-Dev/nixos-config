@@ -154,6 +154,10 @@ deploy_transition() {
     echo "Toplevel sans switch-to-configuration : $toplevel" >&2
     return 1
   fi
+  # `$toplevel` est un chemin de store, accepté comme installable par
+  # `nix build` ; `--profile` pointe /nix/var/nix/profiles/system vers ce
+  # toplevel déjà réalisé sans reconstruire (`--no-link` évite seulement le
+  # lien `result` dans le cwd). Même idiome que `nh` pour le profil système.
   sudo "$nix_bin" build --no-link --profile /nix/var/nix/profiles/system "$toplevel"
   sudo "$toplevel/bin/switch-to-configuration" switch
 }

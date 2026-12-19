@@ -96,7 +96,8 @@ _: {
           # systemd-logind : ni stop ni restart sur changement de
           # configuration. Le nouveau binaire et la nouvelle unit prennent
           # effet au prochain redémarrage explicite
-          # (`sudo systemctl restart opencode-remote`) ou au reboot.
+          # (`sudo systemctl restart opencode-remote.service`, suffixe requis
+          # par la règle sudo NOPASSWD exacte) ou au reboot.
           restartIfChanged = false;
           stopIfChanged = false;
 

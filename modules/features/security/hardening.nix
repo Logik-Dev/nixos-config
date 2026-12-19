@@ -24,6 +24,8 @@
       {
         users = [ "logikdev" ];
         commands = [
+          # sudoers matche la chaîne d'arguments exacte : le suffixe
+          # `.service` fait partie de la commande autorisée.
           {
             command = "/run/current-system/sw/bin/systemctl restart opencode-remote.service";
             options = [ "NOPASSWD" ];

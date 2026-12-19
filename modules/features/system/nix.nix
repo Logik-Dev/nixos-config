@@ -36,6 +36,15 @@ in
       # effectively root-equivalent. Keep only root on NixOS: logikdev (wheel)
       # runs network-facing services and agents, so it must not hold daemon
       # trust.
+      #
+      # `homelab-deploy hyper` from m4 does not need that trust: nh evaluates
+      # the flake locally, then copies the derivation closure over ssh-ng. On
+      # Nix 2.34 every path in that closure is content-addressed (.drv files as
+      # text-addressed, sources as fixed-output), and the remote daemon accepts
+      # content-addressed paths without a signature. Verified on hyper: a CA
+      # drv/source copy succeeds as an untrusted client while an unsigned
+      # non-CA path is rejected. Keep it that way: a non-CA path in a remote
+      # deploy would need signing keys or a build on the target.
       nix.settings.trusted-users = [ "root" ];
       nix.gc.automatic = true;
       nix.gc.dates = "weekly";
